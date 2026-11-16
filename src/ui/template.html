@@ -1,0 +1,465 @@
+<main id="dropZone">
+  <!-- Tam Ekran Kabuğu: Osiloskop üst kontrol çubuğu + Hata + Senkronize Üst/Alt Grafik (FR-09) -->
+  <div id="scopeShell">
+    <!-- Sade Osiloskop Üst Kontrol Çubuğu (Bölüm 2: Yalnızca Temel Kontroller) -->
+    <header class="scope-topbar">
+      <div class="brand-group">
+        <span class="brand-title">Waveform Analyzer</span>
+        <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
+        <span id="convBadge" class="badge badge-status" style="display:none">Dönüşüm: —</span>
+      </div>
+
+      <div class="topbar-controls">
+        <!-- 1. REC / CSV Dosyası Açma -->
+        <label class="file-btn-label" title="Bilgisayardan REC veya CSV osiloskop kaydı aç (Sürükle-bırak destekli)">
+          📂 Dosya Aç
+          <input id="file" type="file" accept=".REC,.rec,.CSV,.csv">
+        </label>
+
+        <!-- 2. Örnek Kayıt Seçimi -->
+        <span class="ctrl-inline">Örnek:
+          <select id="demo" title="Örnek kayıt seçimi">
+            <option value="">— Çalışma Dosyası —</option>
+            <option value="SAMPLE_NOISY" selected>SAMPLE_NOISY.rec (36 kare)</option>
+            <option value="SAMPLE_CLEAN">SAMPLE_CLEAN.rec (75 kare)</option>
+            <option value="SAMPLE_FRAME1">SAMPLE_FRAME1.csv (1 kare)</option>
+          </select>
+        </span>
+
+        <span class="topbar-sep"></span>
+
+        <!-- 3. Tüm Kayıt Görünümüne Dönme & 4. Otomatik Dikey Ölçek -->
+        <button id="reset" title="Tüm kayıt görünümüne dön (Kısayol: R)">⟲ Tüm Kayıt</button>
+        <button id="autoY" title="Görünür sinyale otomatik dikey sığdır (Kısayol: F)">↕ Oto Y</button>
+        <button id="ch1Y" title="CH1 dikey yakın görünüm">CH1 Y</button>
+        <button id="ch2Y" title="CH2 dikey yakın görünüm">CH2 Y</button>
+
+        <span class="topbar-sep"></span>
+
+        <!-- 5. Kompakt V/div ve Merkez Gerilimi Kontrolü -->
+        <span class="ctrl-inline">
+          <select id="viewDiv" title="Ekran dikey görüntü ölçeği (V/div — ölçüm verisini değiştirmez)">
+            <option value="2">2 V/div</option>
+            <option value="1" selected>1 V/div</option>
+            <option value="0.5">500 mV/div</option>
+            <option value="0.2">200 mV/div</option>
+            <option value="0.1">100 mV/div</option>
+            <option value="0.08">80 mV/div</option>
+            <option value="0.04">40 mV/div</option>
+            <option value="0.02">20 mV/div</option>
+            <option value="0.01">10 mV/div</option>
+            <option value="0.005">5 mV/div</option>
+          </select>
+          <span>Merkez:</span>
+          <input id="viewCenter" type="number" step="any" value="5" title="Dikey merkez gerilimi (V)">
+          <button id="applyDiv" title="V/div ve merkez gerilimini ekrana uygula">Uygula</button>
+        </span>
+
+        <span class="topbar-sep"></span>
+
+        <!-- 8. A/B Ölçüm İmleçleri -->
+        <button id="cursorABtn" title="Üst grafikte tıklanan noktaya A imlecini koy (Shift+Tık)">İmleç A</button>
+        <button id="cursorBBtn" title="Üst grafikte tıklanan noktaya B imlecini koy (Alt+Tık)">İmleç B</button>
+        <button id="cursorClearBtn" title="A/B ölçüm imleçlerini temizle">✕</button>
+
+        <span class="topbar-sep"></span>
+
+        <!-- Şüpheli Bölge Hızlı Gezinme -->
+        <button id="prevClue" title="Önceki inceleme adayına git">◀ Aday</button>
+        <button id="nextClue" title="Sonraki inceleme adayına git">Aday ▶</button>
+
+        <!-- 7. Tam Ekran & 9. Gelişmiş Ayarları Açma -->
+        <button id="fullscreen" aria-pressed="false" title="Grafik ekranını tam ekrana al (ESC ile çık)">⛶ Tam ekran</button>
+        <button id="toggleAdvancedBtn" class="adv-toggle-btn" aria-expanded="false" title="Gelişmiş analiz modlarını, ürün bilgilerini ve teknik tabloları aç/kapat">
+          ⚙️ Gelişmiş Ayarlar <span id="clueCountBadge" class="badge badge-warn" style="margin-left:3px">0</span>
+        </button>
+      </div>
+    </header>
+
+    <div id="err" role="alert"></div>
+
+    <!-- Ana Osiloskop Görünümü (Varsayılan ekranda maksimum alan kaplayan iki senkron grafik) -->
+    <div id="scopePanel">
+      <!-- Kompakt Ölçüm ve İstatistik Şeridi -->
+      <div class="readout-strip">
+        <div id="statsText">Yükleniyor...</div>
+        <div class="live-readouts">
+          <span id="hoverReadout">Fareyle sinyalin üzerinde gezinerek nokta değerlerini okuyun.</span>
+          <span id="cursorReadout"><strong>A/B İmleç:</strong> Shift+Tık (A) · Alt+Tık (B)</span>
+        </div>
+      </div>
+
+      <!-- Tıklanan Şüpheli Olay / İnceleme Adayı Özeti (Bölüm 6: Yalnızca işaretçiye tıklandığında açılır) -->
+      <div id="selectedCandidateCard" class="candidate-card">
+        <div id="selectedCandidateContent" class="candidate-card-grid"></div>
+        <div class="row">
+          <button id="candCardMarkBtn" class="sm primary">📌 Notlara Ekle</button>
+          <button id="candCardCloseBtn" class="sm">✕ Kapat</button>
+        </div>
+      </div>
+
+      <!-- İki Büyük Senkronize Grafik (Üst: Fiziksel Gerilim V, Alt: Yerel Dalgalanma mV) -->
+      <div id="plot"></div>
+    </div>
+  </div>
+
+  <!-- PROGRESSIVE DISCLOSURE: Gelişmiş Ayarlar, Ürün Bilgileri ve Teknik Tablolar (Varsayılan Olarak Gizli — Bölüm 3) -->
+  <section id="advancedDrawer" class="advanced-drawer" aria-hidden="true">
+    <!-- 1. İsteğe Bağlı Ürün Bilgileri ve Eşdeğer Konum Dalgalanması Paneli (Bölüm 7) -->
+    <div class="panel">
+      <div class="row-between">
+        <div>
+          <strong>Ürün Bilgileri ve Eşdeğer Konum Dalgalanması Hesabı (İsteğe Bağlı)</strong>
+          <span class="hint" style="margin-left:8px">Girildiğinde gerilim dalgalanması mV, %FS ve eşdeğer mm olarak gösterilir (ölçülmüş mekanik konum veya lineerite hatası değildir).</span>
+        </div>
+        <div class="row">
+          <label>Etkin Ölçüm Stroku (mm)
+            <input id="prodStrokeMm" type="number" min="1" step="any" placeholder="Örn: 100">
+          </label>
+          <label>Nominal Çıkış Aralığı (V)
+            <input id="prodFsV" type="number" min="0.1" step="any" placeholder="Örn: 10">
+          </label>
+          <label>Teknik Dalgalanma Toleransı (mV)
+            <input id="prodTolMv" type="number" min="1" step="any" placeholder="Opsiyonel">
+          </label>
+          <button id="prodApplyBtn" class="primary">Uygula</button>
+          <button id="prodClearBtn">Temizle</button>
+        </div>
+      </div>
+      <div id="prodSummaryText" class="hint" style="margin-top:6px;font-weight:600;color:#0f766e"></div>
+    </div>
+
+    <!-- 2. Gelişmiş Görünüm, Analiz Modları, Blok Genişliği ve Navigasyon Kontrolleri -->
+    <div class="panel">
+      <strong>Gelişmiş Görünüm, Analiz Modu ve Gezinme Seçenekleri</strong>
+      <div class="row-between" style="margin-top:8px">
+        <div class="row">
+          <label>Alt Panel Analiz Modu
+            <select id="lowerMode">
+              <option value="variation" selected>1. Yerel Dalgalanma (P5–P95 &amp; Min–Max mV)</option>
+              <option value="outlier">2. Anlık Sıçrama Farkı (Min–Max − P5–P95 mV)</option>
+              <option value="pair_spread">3. Çift-İçi Fark &amp; Adım (|V[2k]−V[2k+1]| mV)</option>
+              <option value="sample_residual">4. Nokta Bazlı Trend Sapması (Residual r_j mV)</option>
+              <option value="velocity">5. Nominal Gerilim Eğimi (dV/dt V/nom.s)</option>
+            </select>
+          </label>
+          <label>Analiz Blok Genişliği
+            <select id="blockSizeSelect">
+              <option value="16">16 nokta</option>
+              <option value="32">32 nokta</option>
+              <option value="64" selected>64 nokta (Varsayılan)</option>
+              <option value="128">128 nokta</option>
+              <option value="256">256 nokta</option>
+            </select>
+          </label>
+          <label>Üst Grafik Eksen Modu
+            <select id="upperAxisMode">
+              <option value="shared" selected>Ortak Dikey Eksen (V)</option>
+              <option value="dual">Bağımsız Çift Eksen (CH1 Sol V · CH2 Sağ V)</option>
+            </select>
+          </label>
+          <label>Fare Sürükleme Modu
+            <select id="dragModeSelect">
+              <option value="zoom" selected>Kutu Zoom (X+Y)</option>
+              <option value="x">Sadece Yatay (X) Zoom</option>
+              <option value="y">Sadece Dikey (Y) Zoom</option>
+              <option value="pan">Kaydır (Pan)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="row">
+          <label>Y alt (V)
+            <input id="ymin" type="number" step="any">
+          </label>
+          <label>Y üst (V)
+            <input id="ymax" type="number" step="any">
+          </label>
+          <button id="applyY">Y Uygula</button>
+          <label>Dikey bölme
+            <select id="viewDivCount">
+              <option value="8" selected>8 div</option>
+              <option value="10">10 div</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="row-between" style="margin-top:8px">
+        <div class="row">
+          <label class="inline-check">
+            <input id="bounds" type="checkbox" checked>Kare sınırlarını göster
+          </label>
+          <label class="inline-check">
+            <input id="showCluePins" type="checkbox" checked>Şüpheli bölge işaretçilerini göster
+          </label>
+          <label class="inline-check">
+            <input id="showMarkers" type="checkbox">Örnek noktalarını göster
+          </label>
+          <label class="inline-check">
+            <input id="showTrend" type="checkbox">Türetilmiş yerel trend çizgisi
+          </label>
+          <label class="inline-check">
+            <input id="detailedStats" type="checkbox" checked>Detaylı istatistik
+          </label>
+        </div>
+
+        <div class="row">
+          <button id="prevFrame" class="sm">◀ Kare</button>
+          <input id="frame" type="number" min="1" value="1" style="width:64px">
+          <button id="goto" class="sm">Kareye Git</button>
+          <button id="nextFrame" class="sm">Kare ▶</button>
+          <button id="prevBlock" class="sm">◀ Blok</button>
+          <button id="nextBlock" class="sm">Blok ▶</button>
+        </div>
+      </div>
+
+      <div class="row-between" style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0">
+        <div class="row">
+          <strong>Kanal Rolü:</strong>
+          <label style="flex-direction:row;align-items:center;gap:4px">
+            <span class="ch1-text">CH1:</span>
+            <select id="roleCh1">
+              <option value="auto">Otomatik Öneri</option>
+              <option value="reference">Besleme / Sabit Referans</option>
+              <option value="wiper">Cetvel Çıkışı (Değişken)</option>
+              <option value="unknown">Bilinmiyor</option>
+            </select>
+          </label>
+          <label style="flex-direction:row;align-items:center;gap:4px">
+            <span class="ch2-text">CH2:</span>
+            <select id="roleCh2">
+              <option value="auto">Otomatik Öneri</option>
+              <option value="wiper">Cetvel Çıkışı (Değişken)</option>
+              <option value="reference">Besleme / Sabit Referans</option>
+              <option value="unknown">Bilinmiyor</option>
+            </select>
+          </label>
+          <span id="roleHint" class="hint" style="margin:0"></span>
+        </div>
+
+        <div class="row">
+          <button id="mark" class="primary sm">📌 Görünür Aralığı Notla İşaretle</button>
+          <button id="export" class="sm">Notları CSV İndir</button>
+          <select id="exportScope">
+            <option value="all">Tüm kayıt</option>
+            <option value="visible">Görünür aralık</option>
+          </select>
+          <button id="rawExport" class="accent sm">Ham + Gerilim CSV İndir</button>
+        </div>
+      </div>
+
+      <!-- Satır İçi Not Ekleme Formu -->
+      <div id="markForm" class="mark-form" style="margin-top:8px">
+        <label>Değerlendirme
+          <select id="markVerdict">
+            <option value="İnceleme Adayı">İnceleme Adayı</option>
+            <option value="Şüpheli Sıçrama / Kontak Adayı">Şüpheli Sıçrama / Kontak Adayı</option>
+            <option value="Kayıt / Cihaz Ayar Artefaktı">Kayıt / Cihaz Ayar Artefaktı</option>
+            <option value="Normal Değişim">Normal Değişim</option>
+          </select>
+        </label>
+        <label style="flex:1;min-width:220px">Not
+          <input id="markNoteInput" type="text" value="İncelenecek bölge">
+        </label>
+        <button id="markSaveBtn" class="primary sm">Kaydet</button>
+        <button id="markCancelBtn" class="sm">İptal</button>
+      </div>
+    </div>
+
+    <!-- 3. Şüpheli Olay Listesi ve Top 10 Değişim Tablosu -->
+    <div class="two-col-panels">
+      <div class="panel">
+        <div class="row-between">
+          <div>
+            <strong>Şüpheli Bölge / İnceleme Adayı Listesi</strong>
+            <span class="badge badge-warn" style="margin-left:4px">Arıza Kararı Değildir</span>
+          </div>
+          <div class="row">
+            <select id="scanModeSelect" title="Tarama hassasiyeti">
+              <option value="sensitive" selected>Hassas Tarama</option>
+              <option value="balanced">Dengeli Tarama</option>
+              <option value="strict">Yalnızca Belirgin Sapmalar</option>
+            </select>
+            <select id="candFilterCh">
+              <option value="all">Tüm Kanallar</option>
+              <option value="0">CH1</option>
+              <option value="1">CH2</option>
+            </select>
+            <select id="candFilterSev">
+              <option value="all">Tüm Adaylar</option>
+              <option value="high">Belirgin Aday</option>
+              <option value="medium">Orta Aday</option>
+              <option value="low">İnceleme Adayı</option>
+            </select>
+            <select id="candFilterCat">
+              <option value="all">Tüm Nedenler</option>
+              <option value="isolated_spike">Ani Gerilim Sıçraması</option>
+              <option value="sudden_dropout">Kontak Kesintisi / Kopma</option>
+              <option value="local_instability">Yerel Kalınlık Artışı</option>
+              <option value="sustained_high_ripple">Sürekli Yüksek Dalgalanma</option>
+              <option value="reference_variation">Referans/Besleme Kararsızlığı</option>
+              <option value="adc_saturation">Ölçüm Sınırı (ADC Doyum)</option>
+            </select>
+          </div>
+        </div>
+
+        <details style="margin-top:6px">
+          <summary>Hassasiyet ve eşik değerleri (isteğe bağlı)</summary>
+          <div class="row" style="margin-top:6px">
+            <label>Ani Sıçrama (mV)
+              <input id="scanSpikeMv" type="number" min="20" step="10" value="165">
+            </label>
+            <label>Seviye Kopması (mV)
+              <input id="scanDropoutMv" type="number" min="40" step="20" value="240">
+            </label>
+            <label>Yerel Kalınlık (mV)
+              <input id="scanInstabMv" type="number" min="40" step="20" value="215">
+            </label>
+            <label>Referans Dalgalanma (mV)
+              <input id="scanRefMv" type="number" min="80" step="20" value="280">
+            </label>
+            <button id="scanApply" class="sm primary">Uygula</button>
+            <button id="scanReset" class="sm">Varsayılan</button>
+          </div>
+        </details>
+
+        <div class="table-scroll">
+          <table id="candidatesTable">
+            <thead>
+              <tr>
+                <th>Kanal</th>
+                <th>Konum</th>
+                <th>Şüphe Nedeni</th>
+                <th>Ölçülen Sapma · LSB · Diğer Kanal</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <strong>Top 10 Yerel Değişim Tablosu</strong>
+        <p class="hint">Eşiklerden bağımsız olarak yerel sinyal dalgalanması en yüksek 10 blok.</p>
+        <div class="table-scroll">
+          <table id="topBlocksTable">
+            <thead>
+              <tr>
+                <th>Kanal</th>
+                <th>Kare · Blok</th>
+                <th>P5–P95 (mV)</th>
+                <th>Min–Max (mV)</th>
+                <th>Eğim &amp; Diğer Kanal</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. Mikro-Örnek ve ADC Çift Denetçisi -->
+    <details class="panel">
+      <summary>
+        <span>Mikro-Örnek ve ADC Çift Denetçisi</span>
+        <span id="sampleInspectorTitle" class="badge badge-status" style="margin-left:8px">Kare 1 · Noktalar 1–64</span>
+      </summary>
+      <div class="row-between" style="margin-top:6px">
+        <span class="hint">UNI-T kayıtlarındaki ardışık çiftlerin min/max zarfı olup olmadığı kesinleşmediğinden ham kayıt dizisi olduğu gibi korunur.</span>
+        <label class="inline-check">
+          <input id="onlyNotableSamples" type="checkbox">Yalnızca yüksek sapmalı örnekleri göster
+        </label>
+      </div>
+      <div class="table-scroll" style="max-height:220px">
+        <table id="sampleInspectorTable">
+          <thead>
+            <tr>
+              <th>Kare · Nokta #</th>
+              <th>Nominal (s)</th>
+              <th>CH1 Ham Kod</th>
+              <th>CH1 Gerilim (V)</th>
+              <th>CH1 Sapma (mV)</th>
+              <th>CH1 Çift Farkı</th>
+              <th>CH2 Ham Kod</th>
+              <th>CH2 Gerilim (V)</th>
+              <th>CH2 Sapma (mV)</th>
+              <th>CH2 Çift Farkı</th>
+              <th>İmleç</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+
+    <!-- 5. Kayıt Sınırları ve Manuel İnceleme Notları -->
+    <div class="two-col-panels">
+      <div class="panel">
+        <strong>Kayıt Sınırları ve Cihaz Ayar Değişiklikleri</strong>
+        <div class="table-scroll">
+          <table id="flags">
+            <thead>
+              <tr>
+                <th>Kare geçişi</th>
+                <th>REC zaman damgası</th>
+                <th>Bulgu</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <strong>Manuel İnceleme İşaretleri</strong>
+        <div class="table-scroll">
+          <table id="events">
+            <thead>
+              <tr>
+                <th>Aralık (nominal s)</th>
+                <th>Kare / Örnek</th>
+                <th>Değerlendirme</th>
+                <th>Not</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. REC Metadata, Gerilim Dönüşümü / Kalibrasyon ve CSV Çapraz Doğrulama -->
+    <details class="panel">
+      <summary>REC Metadata, Gerilim Dönüşümü (Manuel Kalibrasyon) ve CSV Çapraz Doğrulama</summary>
+      <div id="warn" class="warn" style="margin-top:6px"></div>
+      <div class="metrics" id="meta"></div>
+      <div class="row-between" style="margin-top:10px;padding-top:8px;border-top:1px solid #e2e8f0">
+        <div class="row">
+          <label>Kanal ve kayıt ayar grubu
+            <select id="calGroup"></select>
+          </label>
+          <label>Çözünürlük (mV/kod)
+            <input id="calStep" type="number" min="0.000001" step="any">
+          </label>
+          <label>0 V ham kodu
+            <input id="calZero" type="number" step="any">
+          </label>
+          <button id="calApply">Dönüşümü uygula</button>
+          <button id="calReset">Dosyadaki dönüşüme dön</button>
+        </div>
+        <div class="row">
+          <label>CSV çapraz doğrulaması
+            <input id="csvCheckFile" type="file" accept=".CSV,.csv">
+          </label>
+        </div>
+      </div>
+      <div id="calInfo" class="hint"></div>
+      <div id="crossCheckInfo" class="hint" style="font-weight:600;color:#166534"></div>
+    </details>
+  </section>
+</main>

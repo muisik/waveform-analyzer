@@ -1,22 +1,32 @@
 /**
- * Waveform Analyzer — Simplified Oscilloscope UI & Progressive Disclosure Controller (src/ui/viewer.js)
+ * Waveform Analyzer — Three-Tab Desktop & Offline Controller (src/ui/viewer.js)
  *
- * Main Screen Flow:
- *   Open File -> View Signal -> Zoom -> Inspect Suspected Region -> Measure
- * Progressive Disclosure:
- *   Advanced analysis modes, block size, thresholds, product parameters (%FS / equivalent mm),
- *   candidate tables, micro-sample inspector, metadata, and calibration are hidden by default
- *   inside #advancedDrawer and accessible via #toggleAdvancedBtn.
+ * Flow:
+ *   Open File -> Select Product/Stroke -> View Signal -> Inspect Grouped Findings -> Record Evaluation
+ *
+ * UI Structure:
+ *   - Tab 1 (İnceleme): Maximized dual synchronized plots, compact stats strip, role-labeled legend, band click zoom
+ *   - Tab 2 (Bulgular): Unified grouped findings table, priority filter (never discards low priority), stroke clusters, notes
+ *   - Tab 3 (Kayıt Bilgileri): Metadata, frame boundaries, CSV cross-check, micro-sample inspector, exports
+ *   - Separate Modal Settings Popup: General/View, Channel Roles, Product & Healthy Reference Profiles, Sensitivity, Calibration
+ *   - Custom Cursor-Centered Inverse Wheel Zoom (1/1.2 <-> 1.2), Middle-Button Pan, Box Zoom, Shift+Wheel X, Ctrl+Wheel Y
  */
 
 import { parseREC } from '../io/rec-parser.js';
 import { parseCSV } from '../io/csv-parser.js';
 import { CONVERSION_STATUS_LABELS } from '../calibration/voltage.js';
 import {
+  CHANNEL_ROLES,
   CHANNEL_ROLE_LABELS,
+  normalizeChannelRole,
   DEFAULT_SCANNER_OPTIONS,
   SENSITIVITY_PRESETS
 } from '../analysis/events.js';
+import {
+  PRODUCT_PRESETS,
+  getProductPresetById,
+  buildReferenceProfileFromSession
+} from '../model/profiles.js';
 import { locateByNominalX } from '../time/nominal-axis.js';
 import { createRecordingSession } from '../model/recording.js';
 import { exportMeasurementsCSV } from '../export/measurements.js';
@@ -25,23 +35,51 @@ import { exportAnnotationsCSV } from '../export/annotations.js';
 const $ = id => document.getElementById(id);
 const COLORS = ['#2563eb', '#d97706']; // CH1 Blue, CH2 Amber/Orange
 const TREND_COLORS = ['#1e3a8a', '#92400e'];
+const ZOOM_IN_FACTOR = 1 / 1.2;
+const ZOOM_OUT_FACTOR = 1.2;
+const SETTINGS_STORAGE_KEY = 'wf_analyzer_settings_v2';
+
+const FACTORY_DEFAULTS = Object.freeze({
+  lowerMode: 'variation',
+  upperAxisMode: 'shared',
+  viewDivCount: 8,
+  bounds: true,
+  showCluePins: true,
+  showMarkers: false,
+  showTrend: false,
+  scanMode: 'balanced',
+  blockSize: 64,
+  scanSpikeMv: 165,
+  scanDropoutMv: 210,
+  scanInstabMv: 140,
+  scanSustainedMv: 140,
+  prodPresetId: 'custom',
+  prodFamily: 'Genel',
+  prodStrokeMm: null,
+  prodFsV: null,
+  prodResKOhm: null,
+  prodTolMv: null,
+  selectedRefProfileId: '',
+  referenceProfiles: []
+});
 
 const PLOTLY_CONFIG = {
   responsive: true,
   displaylogo: false,
-  scrollZoom: true,
-  doubleClick: 'reset+autosize',
+  scrollZoom: false, // Replaced with deterministic cursor-centered exact-inverse wheel handler
+  doubleClick: false, // Replaced with deterministic auto-scale double-click handler
   modeBarButtonsToRemove: ['select2d', 'lasso2d']
 };
 
 let session = null;
 let view = [0, 1];
 let yrange = [0, 10];
-let y2range = null;
+let y2range = null; // Independent Y range for lower fluctuation plot
 let yrangeCh2Dual = [0, 10];
 let marks = [];
 let changingPlot = false;
 let plotListenersAttached = false;
+let customMouseAttached = false;
 let visibleChannels = [true, true];
 let activeHighlightBlock = null;
 let selectedCandidate = null;
@@ -52,6 +90,101 @@ let currentBlockCursorIndex = 0;
 let currentClueCursorIndex = -1;
 let inspectedNeighborhood = { frameIndex: 0, startSampleIndex: 0, count: 64, peakSampleNumber: null };
 let cachedSampleFrame1Csv = null;
+let activeTab = 'review'; // 'review' | 'findings' | 'info'
+let plotDirty = false;
+let activeBandList = []; // Synced with shapes drawn on plot for click hit-testing
+let strokeClusterFilterIds = null; // Optional Set of finding ids when filtering by stroke cluster
+let expandedDetailIds = new Set();
+let savedRefProfiles = [];
+let suppressPlotClickUntil = 0;
+
+function loadStoredSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...FACTORY_DEFAULTS };
+    const parsed = JSON.parse(raw);
+    return { ...FACTORY_DEFAULTS, ...parsed };
+  } catch (_) {
+    return { ...FACTORY_DEFAULTS };
+  }
+}
+
+function persistSettings() {
+  try {
+    const payload = {
+      lowerMode: $('lowerMode').value,
+      upperAxisMode: $('upperAxisMode').value,
+      viewDivCount: Number($('viewDivCount').value) || 8,
+      bounds: $('bounds').checked,
+      showCluePins: $('showCluePins').checked,
+      showMarkers: $('showMarkers').checked,
+      showTrend: $('showTrend').checked,
+      scanMode: $('scanModeSelect').value,
+      blockSize: Number($('blockSizeSelect').value) || 64,
+      scanSpikeMv: Number($('scanSpikeMv').value) || 165,
+      scanDropoutMv: Number($('scanDropoutMv').value) || 210,
+      scanInstabMv: Number($('scanInstabMv').value) || 140,
+      scanSustainedMv: Number($('scanSustainedMv').value) || 140,
+      prodPresetId: $('prodPresetQuick').value || 'custom',
+      prodFamily: $('prodFamily').value || 'Genel',
+      prodStrokeMm: Number($('prodStrokeMm').value) || null,
+      prodFsV: Number($('prodFsV').value) || null,
+      prodResKOhm: Number($('prodResKOhm').value) || null,
+      prodTolMv: Number($('prodTolMv').value) || null,
+      selectedRefProfileId: $('refProfileSelect').value || '',
+      referenceProfiles: savedRefProfiles
+    };
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
+  } catch (_) {
+    // Ignore storage quota / sandbox restrictions cleanly
+  }
+}
+
+function applySettingsToDom(cfg) {
+  $('lowerMode').value = cfg.lowerMode || 'variation';
+  $('upperAxisMode').value = cfg.upperAxisMode || 'shared';
+  $('viewDivCount').value = String(cfg.viewDivCount || 8);
+  $('bounds').checked = cfg.bounds !== false;
+  $('showCluePins').checked = cfg.showCluePins !== false;
+  $('showMarkers').checked = Boolean(cfg.showMarkers);
+  $('showTrend').checked = Boolean(cfg.showTrend);
+  $('scanModeSelect').value = cfg.scanMode || 'balanced';
+  $('blockSizeSelect').value = String(cfg.blockSize || 64);
+  $('scanSpikeMv').value = String(cfg.scanSpikeMv || 165);
+  $('scanDropoutMv').value = String(cfg.scanDropoutMv || 210);
+  $('scanInstabMv').value = String(cfg.scanInstabMv || 140);
+  $('scanSustainedMv').value = String(cfg.scanSustainedMv || 140);
+  $('prodPresetQuick').value = cfg.prodPresetId || 'custom';
+  $('prodFamily').value = cfg.prodFamily || 'Genel';
+  $('prodStrokeMm').value = cfg.prodStrokeMm ? String(cfg.prodStrokeMm) : '';
+  $('prodFsV').value = cfg.prodFsV ? String(cfg.prodFsV) : '';
+  $('prodResKOhm').value = cfg.prodResKOhm ? String(cfg.prodResKOhm) : '';
+  $('prodTolMv').value = cfg.prodTolMv ? String(cfg.prodTolMv) : '';
+  savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
+  renderRefProfileOptions(cfg.selectedRefProfileId || '');
+  updateAxisToggleLabel();
+}
+
+function renderRefProfileOptions(selectedId = '') {
+  const sel = $('refProfileSelect');
+  sel.replaceChildren();
+  const noneOpt = document.createElement('option');
+  noneOpt.value = '';
+  noneOpt.textContent = '— Seçili Referans Yok —';
+  sel.append(noneOpt);
+
+  for (const prof of savedRefProfiles) {
+    const opt = document.createElement('option');
+    opt.value = prof.id;
+    opt.textContent = prof.name;
+    sel.append(opt);
+  }
+  sel.value = savedRefProfiles.some(p => p.id === selectedId) ? selectedId : '';
+  const activeProf = savedRefProfiles.find(p => p.id === sel.value) || null;
+  $('refProfileDetail').textContent = activeProf
+    ? `Kaynak: ${activeProf.sourceRecordingName} (${activeProf.family || 'Genel'}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${activeProf.resistanceKOhm ? ` · ${activeProf.resistanceKOhm} kΩ` : ''})`
+    : 'Doğrulanmış sağlam referans ölçümünü yükleyip buradan profil oluşturabilirsiniz.';
+}
 
 async function decompressBase64Gzip(b64) {
   const binaryStr = atob(b64);
@@ -81,10 +214,9 @@ async function loadEmbeddedFixture(key) {
 
   if (entry.kind === 'REC') {
     return parseREC(rawBytes.buffer, entry.name, { isDemo: true });
-  } else {
-    const text = new TextDecoder('utf-8').decode(rawBytes);
-    return parseCSV(text, entry.name, { isDemo: true });
   }
+  const text = new TextDecoder('utf-8').decode(rawBytes);
+  return parseCSV(text, entry.name, { isDemo: true });
 }
 
 async function getSampleFrame1Companion() {
@@ -100,23 +232,60 @@ async function getSampleFrame1Companion() {
   return null;
 }
 
-function getFilteredCandidates() {
-  if (!session || !session.candidateScan) return [];
+function getChannelRoleLabel(c) {
+  if (!session) return `CH${c + 1}`;
+  const eff = normalizeChannelRole(session.effectiveRoles[c]);
+  if (eff === CHANNEL_ROLES.NOISE) return `CH${c + 1} · Noise Kanalı`;
+  if (eff === CHANNEL_ROLES.WIPER) return `CH${c + 1} · Cetvel Çıkışı`;
+  return `CH${c + 1} (Rol Belirsiz)`;
+}
+
+function updateAxisToggleLabel() {
+  const isDual = $('upperAxisMode').value === 'dual';
+  $('axisModeToggleBtn').textContent = isDual ? 'Çift Y Eksen' : 'Ortak Y';
+  $('axisModeToggleBtn').classList.toggle('active-mode', isDual);
+
+  if (session) {
+    const r0 = normalizeChannelRole(session.effectiveRoles[0]);
+    const r1 = normalizeChannelRole(session.effectiveRoles[1]);
+    $('ch1Y').textContent = r0 === CHANNEL_ROLES.NOISE ? 'CH1 Noise Y' : r0 === CHANNEL_ROLES.WIPER ? 'CH1 Cetvel Y' : 'CH1 Y';
+    $('ch2Y').textContent = r1 === CHANNEL_ROLES.WIPER ? 'CH2 Cetvel Y' : r1 === CHANNEL_ROLES.NOISE ? 'CH2 Noise Y' : 'CH2 Y';
+  }
+}
+
+function getAllFindings() {
+  return session && session.candidateScan ? session.candidateScan.findings || [] : [];
+}
+
+function getPriorityFindingsForPlotAndNav() {
+  const all = getAllFindings();
+  const priority = all.filter(f => !f.isSustainedSummary && (f.priorityTier === 'high' || f.priorityTier === 'medium'));
+  return priority.length > 0 ? priority : all.filter(f => !f.isSustainedSummary).slice(0, 10);
+}
+
+function getFilteredFindings() {
+  const all = getAllFindings();
+  const tierFilter = $('candFilterTier').value;
+  if (tierFilter === 'topblocks') return [];
+
   const chFilter = $('candFilterCh').value;
-  const sevFilter = $('candFilterSev').value;
   const catFilter = $('candFilterCat').value;
 
-  return session.candidateScan.candidates.filter(item => {
-    if (chFilter !== 'all' && String(item.channelIndex) !== chFilter) return false;
-    if (sevFilter !== 'all' && item.severity !== sevFilter) return false;
+  return all.filter(item => {
+    if (strokeClusterFilterIds && !strokeClusterFilterIds.has(item.id)) return false;
+    if (tierFilter === 'priority' && item.priorityTier === 'low') return false;
+    if (tierFilter === 'high' && item.priorityTier !== 'high') return false;
+    if (chFilter === '0' && item.channelIndex !== 0) return false;
+    if (chFilter === '1' && item.channelIndex !== 1) return false;
+    if (chFilter === 'both' && !item.coincidentChannels) return false;
     if (catFilter !== 'all' && item.category !== catFilter) return false;
     return true;
   });
 }
 
-function formatEquivSuffix(deltaMv) {
-  if (!session) return '';
-  const eq = session.formatEquivalentPosition(deltaMv);
+function formatEquivSuffix(deltaMv, channelIndex = null) {
+  if (!session || !Number.isFinite(deltaMv)) return '';
+  const eq = session.formatEquivalentPosition(deltaMv, channelIndex);
   return eq.formattedText ? ` · ${eq.formattedText}` : '';
 }
 
@@ -126,11 +295,10 @@ function formatPointInspectorHtml(pt) {
   const rawPart =
     pt.rawCode !== null
       ? `Kod: <strong>${pt.rawCode}</strong> (${pt.effectiveStepMv} mV/kod)`
-      : `CSV fiziksel V`;
-  const recTimePart =
-    pt.recFrameTimeSec !== null
-      ? ` · REC t: ${pt.recFrameTimeSec.toFixed(3)} s`
-      : '';
+      : pt.effectiveStepMv
+        ? `CSV V (Başlık adımı: ${pt.effectiveStepMv} mV)`
+        : `CSV fiziksel V (çözünürlük bilinmiyor)`;
+  const recTimePart = pt.recFrameTimeSec !== null ? ` · REC t: ${pt.recFrameTimeSec.toFixed(3)} s` : '';
   const resPart =
     pt.localResidualMv !== null
       ? ` · Yerel sapma: ${pt.localResidualMv >= 0 ? '+' : ''}${pt.localResidualMv.toFixed(1)} mV`
@@ -144,10 +312,6 @@ function formatPointInspectorHtml(pt) {
   );
 }
 
-/**
- * Display the concise Clicked Candidate Card (Section 6:
- * Kanal, Konum: kare ve örnek no, Ölçülen sapma (mV + %FS/mm), LSB karşılığı, Şüphe nedeni, Diğer kanalın eşzamanlı davranışı).
- */
 function showCandidateCard(cand) {
   selectedCandidate = cand;
   const card = $('selectedCandidateCard');
@@ -159,20 +323,26 @@ function showCandidateCard(cand) {
 
   const chClass = cand.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
   const devMv = cand.measuredDeviationMv ?? cand.deltaMv ?? 0;
-  const lsbVal = cand.lsbEquivalent ?? (cand.stepMv ? devMv / cand.stepMv : null);
-  const eqText = formatEquivSuffix(devMv);
-  const lsbText = lsbVal !== null ? `${lsbVal.toFixed(1)} LSB (${cand.stepMv || '?'} mV/kod)` : '—';
-  const reasonText = cand.suspicionReason || cand.metricText;
-  const otherText = cand.otherChannelBehavior || cand.crossChannelNote || '—';
+  const lsbVal = cand.lsbEquivalent;
+  const eqText = formatEquivSuffix(devMv, cand.channelIndex);
+  const lsbText =
+    lsbVal !== null && Number.isFinite(lsbVal)
+      ? `${lsbVal.toFixed(1)} LSB (${cand.stepMv} mV/kod)`
+      : 'LSB bilinmiyor (CSV)';
+  const ratioText =
+    cand.baselineValueMv > 0
+      ? `${cand.baselineRatio.toFixed(2)}× taban (${cand.baselineValueMv.toFixed(0)} mV)`
+      : '—';
+  const strokeText = cand.strokeRegionSummary ? ` | Strok: ${cand.strokeRegionSummary}` : '';
 
   content.innerHTML =
-    `<span class="badge badge-warn">İnceleme Adayı</span>` +
-    `<span class="candidate-card-item"><strong>Kanal:</strong> <span class="${chClass}">${cand.channelName}</span></span>` +
-    `<span class="candidate-card-item"><strong>Konum:</strong> Kare ${cand.frameNumber}, Örnek #${cand.peakSampleNumber || cand.startSampleNumber} (Blok #${cand.startSampleNumber}–${cand.endSampleNumber})</span>` +
-    `<span class="candidate-card-item"><strong>Ölçülen Sapma:</strong> ${devMv.toFixed(0)} mV${eqText}</span>` +
-    `<span class="candidate-card-item"><strong>LSB Karşılığı:</strong> ${lsbText}</span>` +
-    `<span class="candidate-card-item"><strong>Şüphe Nedeni:</strong> ${cand.categoryLabel} — ${reasonText}</span>` +
-    `<span class="candidate-card-item"><strong>Diğer Kanal:</strong> ${otherText}</span>`;
+    `<span class="badge ${cand.priorityTier === 'high' ? 'badge-danger' : 'badge-warn'}">${cand.priorityLabel || 'İnceleme Bölgesi'}</span>` +
+    `<span class="candidate-card-item"><strong>Kanal:</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${CHANNEL_ROLE_LABELS[cand.channelRole] || '—'})</span>` +
+    `<span class="candidate-card-item"><strong>Konum:</strong> Kare ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (Tepe #${cand.peakSampleNumber})</span>` +
+    `<span class="candidate-card-item"><strong>Ölçülen Sapma:</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
+    `<span class="candidate-card-item"><strong>Ayrışma:</strong> ${ratioText}</span>` +
+    `<span class="candidate-card-item"><strong>Tür:</strong> ${cand.categoryLabel}${strokeText}</span>` +
+    `<span class="candidate-card-item"><strong>Diğer Kanal:</strong> ${cand.otherChannelBehavior || '—'}</span>`;
 
   card.classList.add('open');
 }
@@ -204,7 +374,9 @@ function updateCursorReadout() {
   const dT = cursorB.nominalTimeSec - cursorA.nominalTimeSec;
   const stepMv = cursorA.effectiveStepMv || cursorB.effectiveStepMv || null;
   const lsbText = stepMv ? ` · ${(absMv / stepMv).toFixed(2)} LSB` : '';
-  const eqSuffix = formatEquivSuffix(absMv);
+  const sameWiperChan =
+    cursorA.channelIndex === cursorB.channelIndex ? cursorA.channelIndex : null;
+  const eqSuffix = sameWiperChan !== null ? formatEquivSuffix(absMv, sameWiperChan) : '';
 
   el.innerHTML =
     `${fmtSingle('A', cursorA)} → ${fmtSingle('B', cursorB)} | ` +
@@ -227,7 +399,8 @@ function buildTraces() {
     const upper = session.buildUpperRenderTrace(c, view);
     const lower = session.buildLowerVariationTraces(c, lowerMode, view);
     const group = `ch${c}`;
-    const chName = `CH${c + 1}`;
+    const roleLegendName = getChannelRoleLabel(c);
+    const chShort = `CH${c + 1}`;
     const yAxisName = upperAxisMode === 'dual' && c === 1 ? 'y3' : 'y';
 
     const upperTrace = {
@@ -237,12 +410,12 @@ function buildTraces() {
       y: upper.y,
       yaxis: yAxisName,
       customdata: upper.pointIds,
-      name: upper.isDownsampled ? `${chName} (Özet zarf)` : chName,
+      name: upper.isDownsampled ? `${roleLegendName} (Zarf)` : roleLegendName,
       legendgroup: group,
       visible: isVis,
       connectgaps: false,
       line: { color: COLORS[c], width: 1.15, simplify: false },
-      hovertemplate: `%{y:.4f} V<br>Nominal: %{x:.5f} s<extra>${chName}</extra>`
+      hovertemplate: `%{y:.4f} V<br>Nominal: %{x:.5f} s<extra>${roleLegendName}</extra>`
     };
     if (showMarkers) {
       upperTrace.marker = { color: COLORS[c], size: 4 };
@@ -257,12 +430,12 @@ function buildTraces() {
         x: trend.x,
         y: trend.y,
         yaxis: yAxisName,
-        name: `${chName} türetilmiş yerel trend`,
+        name: `${chShort} türetilmiş yerel trend`,
         legendgroup: group,
         showlegend: false,
         visible: isVis,
         connectgaps: false,
-        line: { color: TREND_COLORS[c], width: 1.4, dash: 'dot', simplify: false },
+        line: { color: TREND_COLORS[c], width: 1.35, dash: 'dot', simplify: false },
         hoverinfo: 'skip'
       });
     }
@@ -277,12 +450,12 @@ function buildTraces() {
       legendgroup: group,
       showlegend: false,
       visible: isVis,
-      name: `${chName} ${lower.lineLabel}`,
-      line: { color: COLORS[c], width: lowerMode === 'sample_residual' ? 1.0 : 1.4, simplify: false },
+      name: `${chShort} ${lower.lineLabel}`,
+      line: { color: COLORS[c], width: lowerMode === 'sample_residual' ? 1.0 : 1.35, simplify: false },
       connectgaps: false,
       hovertemplate:
         `<strong>%{y:.1f}</strong> (${lower.lineLabel})<br>` +
-        `Kare %{customdata[0]} · Noktalar %{customdata[1]}–%{customdata[2]}<extra>${chName}</extra>`
+        `Kare %{customdata[0]} · Noktalar %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
     });
 
     if (lower.markerY) {
@@ -296,23 +469,24 @@ function buildTraces() {
         legendgroup: group,
         showlegend: false,
         visible: isVis,
-        name: `${chName} ${lower.markerLabel}`,
-        marker: { color: COLORS[c], size: 5, symbol: 'circle-open', opacity: 0.7 },
+        name: `${chShort} ${lower.markerLabel}`,
+        marker: { color: COLORS[c], size: 4.5, symbol: 'circle-open', opacity: 0.65 },
         hovertemplate:
           `<strong>%{y:.1f} mV</strong> (${lower.markerLabel})<br>` +
-          `Kare %{customdata[0]} · Noktalar %{customdata[1]}–%{customdata[2]}<extra>${chName}</extra>`
+          `Kare %{customdata[0]} · Noktalar %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
       });
     }
   }
 
-  // Small, subtle, non-distracting localized event markers on the plot (Section 6)
+  // Clickable region markers synced on BOTH upper panel and lower panel for priority findings
+  activeBandList = [];
   if (showCluePins) {
-    const filteredCands = getFilteredCandidates()
-      .filter(item => item.category !== 'sustained_high_ripple')
-      .slice(0, 20);
+    const plotBands = getPriorityFindingsForPlotAndNav().slice(0, 25);
+    activeBandList = plotBands;
+
     for (let c = 0; c < 2; c++) {
-      const chCands = filteredCands.filter(item => item.channelIndex === c && Number.isFinite(item.peakX));
-      if (!chCands.length) continue;
+      const chBands = plotBands.filter(item => item.channelIndex === c && Number.isFinite(item.peakX));
+      if (!chBands.length) continue;
 
       const isVis = visibleChannels[c] ? true : 'legendonly';
       const yAxisName = upperAxisMode === 'dual' && c === 1 ? 'y3' : 'y';
@@ -320,29 +494,52 @@ function buildTraces() {
       out.push({
         type: 'scatter',
         mode: 'markers',
-        x: chCands.map(item => item.peakX),
-        y: chCands.map(item => item.peakY),
+        x: chBands.map(item => item.peakX),
+        y: chBands.map(item => item.peakY),
         yaxis: yAxisName,
-        customdata: chCands.map(item => ({
-          isCluePin: true,
-          candidate: item
-        })),
-        name: `CH${c + 1} İnceleme Adayları`,
+        customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
+        name: `CH${c + 1} İnceleme Bölgeleri`,
         legendgroup: `ch${c}`,
         showlegend: false,
         visible: isVis,
         marker: {
           color: COLORS[c],
-          size: 6,
+          size: 7,
           symbol: 'circle-open',
-          opacity: 0.75,
+          opacity: 0.85,
           line: { width: 1.8, color: '#dc2626' }
         },
-        hovertemplate: chCands.map(
+        hovertemplate: chBands.map(
           item =>
-            `<strong>[${item.channelName} · Kare ${item.frameNumber} #${item.peakSampleNumber}]</strong><br>` +
-            `${item.categoryLabel}: ${(item.measuredDeviationMv || item.deltaMv).toFixed(0)} mV<br>` +
-            `<em>Yakınlaşmak ve detayı görmek için tıklayın</em><extra>Aday</extra>`
+            `<strong>[${item.channelName} · Kare ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
+            `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV (${item.priorityLabel})<br>` +
+            `<em>Bölgeye yakınlaşmak için tıklayın</em><extra>İnceleme Bölgesi</extra>`
+        )
+      });
+
+      // Mirror band center handle onto lower panel so users can click suspected regions in either graph
+      out.push({
+        type: 'scatter',
+        mode: 'markers',
+        x: chBands.map(item => (item.startX + item.endX) * 0.5),
+        y: chBands.map(item => Math.max(20, item.measuredDeviationMv)),
+        yaxis: 'y2',
+        customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
+        name: `CH${c + 1} Alt Bölge İşareti`,
+        legendgroup: `ch${c}`,
+        showlegend: false,
+        visible: isVis,
+        marker: {
+          color: '#dc2626',
+          size: 6,
+          symbol: 'diamond-open',
+          opacity: 0.78
+        },
+        hovertemplate: chBands.map(
+          item =>
+            `<strong>[${item.channelName} · Kare ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
+            `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV<br>` +
+            `<em>Bölgeye yakınlaşmak için tıklayın</em><extra>İnceleme Bölgesi</extra>`
         )
       });
     }
@@ -366,7 +563,32 @@ function buildShapes() {
         x1: windows[i].start,
         y0: 0,
         y1: 1,
-        line: { color: 'rgba(100,116,139,0.20)', width: 1, dash: 'dot' },
+        line: { color: 'rgba(100,116,139,0.18)', width: 1, dash: 'dot' },
+        layer: 'below'
+      });
+    }
+  }
+
+  // Translucent suspected-region bands spanning BOTH upper & lower synchronized plots
+  if ($('showCluePins').checked && activeBandList.length > 0) {
+    for (const b of activeBandList) {
+      const isSelected = selectedCandidate && selectedCandidate.id === b.id;
+      const fill = isSelected
+        ? 'rgba(220,38,38,0.18)'
+        : b.priorityTier === 'high'
+          ? 'rgba(220,38,38,0.09)'
+          : 'rgba(217,119,6,0.08)';
+      const lineColor = isSelected ? '#b91c1c' : b.priorityTier === 'high' ? 'rgba(220,38,38,0.45)' : 'rgba(217,119,6,0.38)';
+      s.push({
+        type: 'rect',
+        xref: 'x',
+        yref: 'paper',
+        x0: b.startX,
+        x1: b.endX,
+        y0: 0,
+        y1: 1,
+        fillcolor: fill,
+        line: { color: lineColor, width: isSelected ? 1.6 : 0.8 },
         layer: 'below'
       });
     }
@@ -410,7 +632,7 @@ function buildShapes() {
       y0: 0,
       y1: 1,
       fillcolor: 'rgba(37,99,235,0.09)',
-      line: { color: '#2563eb', width: 1.2, dash: 'dot' },
+      line: { color: '#2563eb', width: 1.3, dash: 'dot' },
       layer: 'below'
     });
   }
@@ -447,28 +669,16 @@ function buildShapes() {
 function getLowerModeDescription() {
   const mode = $('lowerMode').value;
   if (mode === 'outlier') {
-    return {
-      yAxisTitle: 'Sıçrama Farkı (mV)',
-      caption: 'Yerel Sıçrama Farkı (Min–Max − P5–P95 · mV)'
-    };
+    return { yAxisTitle: 'Sıçrama Farkı (mV)', caption: 'Yerel Sıçrama Farkı (Min–Max − P5–P95 · mV)' };
   }
   if (mode === 'pair_spread') {
-    return {
-      yAxisTitle: 'Çift Farkı (mV)',
-      caption: 'Çift-İçi Fark |V[2k]−V[2k+1]| (mV)'
-    };
+    return { yAxisTitle: 'Çift Farkı (mV)', caption: 'Çift-İçi Fark |V[2k]−V[2k+1]| (mV — tanısal gözlem)' };
   }
   if (mode === 'sample_residual') {
-    return {
-      yAxisTitle: 'Residual r_j (mV)',
-      caption: 'Nokta Bazlı Trendden Sapma r_j (mV)'
-    };
+    return { yAxisTitle: 'Residual r_j (mV)', caption: 'Nokta Bazlı Trend Sapması r_j (mV)' };
   }
   if (mode === 'velocity') {
-    return {
-      yAxisTitle: 'Eğim (V/nom.s)',
-      caption: 'Nominal Gerilim Eğimi dV/dt (V/nominal s — gerçek mekanik hız değildir)'
-    };
+    return { yAxisTitle: 'Eğim (V/nom.s)', caption: 'Nominal Gerilim Eğimi dV/dt (V/nominal s — fiziksel hız değildir)' };
   }
   return {
     yAxisTitle: 'Yerel dalgalanma (mV)',
@@ -483,11 +693,11 @@ function buildAnnotations() {
       xref: 'paper',
       yref: 'paper',
       x: 0,
-      y: 0.28,
+      y: 0.275,
       xanchor: 'left',
       showarrow: false,
       text: lowerMeta.caption,
-      font: { size: 11.5, color: '#475569' }
+      font: { size: 11, color: '#475569' }
     }
   ];
 
@@ -526,51 +736,40 @@ function buildAnnotations() {
 
 function buildPlotLayout() {
   const upperAxisMode = $('upperAxisMode').value;
-  const dragMode = $('dragModeSelect').value;
   const lowerMeta = getLowerModeDescription();
-
-  let plotlyDragMode = 'zoom';
-  let xFixed = false;
-  let yFixed = false;
-  if (dragMode === 'pan') {
-    plotlyDragMode = 'pan';
-  } else if (dragMode === 'x') {
-    plotlyDragMode = 'zoom';
-    yFixed = true;
-  } else if (dragMode === 'y') {
-    plotlyDragMode = 'zoom';
-    xFixed = true;
-  }
 
   const layout = {
     paper_bgcolor: '#ffffff',
     plot_bgcolor: '#ffffff',
-    margin: { l: 64, r: upperAxisMode === 'dual' ? 64 : 18, t: 24, b: 42 },
-    legend: { orientation: 'h', y: 1.04, x: 0, groupclick: 'togglegroup' },
+    margin: { l: 62, r: upperAxisMode === 'dual' ? 62 : 16, t: 26, b: 40 },
+    legend: { orientation: 'h', y: 1.05, x: 0, groupclick: 'togglegroup' },
     hovermode: 'closest',
-    dragmode: plotlyDragMode,
+    dragmode: 'zoom', // Left button drag = box zoom by default
     xaxis: {
       anchor: 'y2',
       title: 'Nominal kayıt süresi (s)',
       range: view,
       autorange: false,
       gridcolor: '#e2e8f0',
-      fixedrange: xFixed
+      fixedrange: false
     },
     yaxis: {
       domain: [0.32, 1],
-      title: upperAxisMode === 'dual' ? 'CH1 Gerilim (V)' : 'Gerilim (V)',
+      title: upperAxisMode === 'dual' ? `${getChannelRoleLabel(0)} (V)` : 'Gerilim (V)',
       range: yrange,
       autorange: false,
       gridcolor: '#e2e8f0',
-      fixedrange: yFixed
+      fixedrange: false
     },
     yaxis2: {
       domain: [0, 0.24],
       title: lowerMeta.yAxisTitle,
       range: y2range || undefined,
       autorange: y2range ? false : true,
-      rangemode: $('lowerMode').value === 'sample_residual' || $('lowerMode').value === 'velocity' ? 'normal' : 'tozero',
+      rangemode:
+        $('lowerMode').value === 'sample_residual' || $('lowerMode').value === 'velocity'
+          ? 'normal'
+          : 'tozero',
       gridcolor: '#e2e8f0',
       fixedrange: false
     },
@@ -583,40 +782,68 @@ function buildPlotLayout() {
       domain: [0.32, 1],
       overlaying: 'y',
       side: 'right',
-      title: 'CH2 Gerilim (V)',
+      title: `${getChannelRoleLabel(1)} (V)`,
       range: yrangeCh2Dual,
       autorange: false,
       showgrid: false,
-      fixedrange: yFixed
+      fixedrange: false
     };
   }
 
   return layout;
 }
 
-function updateStats() {
+/**
+ * Render compact channel summary pills (typical, P95, max local fluctuation in mV;
+ * equivalent %FS & mm ONLY for Wiper channel, NEVER Noise channel).
+ */
+function updateCompactSummaryStrip() {
+  const strip = $('compactChannelStrip');
   if (!session) return;
-  const detailed = $('detailedStats').checked;
 
-  const parts = [0, 1].map(c => {
-    const visTag = visibleChannels[c] ? '' : ' [Gizli]';
-    const s = session.computeVisibleStats(c, view, detailed);
-    if (!s) return `CH${c + 1}${visTag}: veri yok`;
+  const chips = [0, 1].map(c => {
+    const s = session.computeVisibleStats(c, view, false);
+    const vis = visibleChannels[c];
+    const roleLabel = getChannelRoleLabel(c);
+    const role = normalizeChannelRole(session.effectiveRoles[c]);
+    const pillClass = vis ? 'ch-pill' : 'ch-pill hidden-ch';
 
-    const eqSuffix = formatEquivSuffix(s.deltaMv);
-    let base =
-      `CH${c + 1}${visTag}: ${s.min.toFixed(3)}–${s.max.toFixed(3)} V ` +
-      `(Δ ${s.delta.toFixed(3)} V / ${s.deltaMv.toFixed(0)} mV${eqSuffix}) · ` +
-      `${s.n.toLocaleString('tr-TR')} nokta`;
-
-    if (detailed && s.medianBlockP90Mv !== null) {
-      base += ` · Yerel P5–P95 med: ${s.medianBlockP90Mv.toFixed(0)} mV`;
+    if (!s) {
+      return (
+        `<span class="${pillClass}" data-toggle-ch="${c}" title="Görünürlüğü aç/kapa">` +
+        `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
+        `<strong>${roleLabel}</strong>: veri yok</span>`
+      );
     }
-    return base;
+
+    const typMv = s.medianBlockP90Mv !== null ? `${s.medianBlockP90Mv.toFixed(0)}` : '—';
+    const p95Mv = s.p95BlockP90Mv !== null ? `${s.p95BlockP90Mv.toFixed(0)}` : '—';
+    const maxMv = s.maxBlockPpMv !== null ? `${s.maxBlockPpMv.toFixed(0)}` : `${s.deltaMv.toFixed(0)}`;
+    const maxEq =
+      role === CHANNEL_ROLES.WIPER && s.maxBlockPpMv !== null
+        ? formatEquivSuffix(s.maxBlockPpMv, c)
+        : '';
+
+    return (
+      `<span class="${pillClass}" data-toggle-ch="${c}" title="Kanalı aç/kapa (Görünür aralık: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ${s.n.toLocaleString('tr-TR')} örnek)">` +
+      `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
+      `<strong>${roleLabel}:</strong> ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ` +
+      `Tipik ${typMv} / P95 ${p95Mv} / Maks ${maxMv} mV${maxEq}` +
+      `</span>`
+    );
   });
 
-  $('statsText').textContent =
-    `Aralık: ${view[0].toFixed(3)}–${view[1].toFixed(3)} s  |  ${parts.join('  |  ')}`;
+  strip.innerHTML =
+    chips.join('') +
+    `<span class="hint" style="margin:0">${view[0].toFixed(2)}–${view[1].toFixed(2)} s</span>`;
+
+  for (const el of strip.querySelectorAll('[data-toggle-ch]')) {
+    el.onclick = async () => {
+      const ci = Number(el.getAttribute('data-toggle-ch'));
+      visibleChannels[ci] = !visibleChannels[ci];
+      await refreshPlotPreservingViewport();
+    };
+  }
 }
 
 function updateProductSummary() {
@@ -624,20 +851,22 @@ function updateProductSummary() {
   const el = $('prodSummaryText');
   const cfg = session.productConfig;
   if (!cfg.fullScaleV && !cfg.strokeMm && !cfg.toleranceMv) {
-    el.textContent = '';
+    el.textContent = 'Strok ve nominal aralık seçildiğinde eşdeğer mm dalgalanması yalnızca Cetvel Çıkışı kanalına uygulanır (Noise kanalına uygulanmaz).';
     return;
   }
 
-  const b0 = session.candidateScan.channelBaselines[0];
-  const b1 = session.candidateScan.channelBaselines[1];
-  const eq0 = session.formatEquivalentPosition(b0.medianPpMv);
-  const eq1 = session.formatEquivalentPosition(b1.medianPpMv);
+  const roles = session.effectiveRoles;
+  const parts = [0, 1].map(c => {
+    const r = normalizeChannelRole(roles[c]);
+    const b = session.candidateScan.channelBaselines[c];
+    if (r === CHANNEL_ROLES.NOISE) {
+      return `CH${c + 1} (Noise): med ${b.medianPpMv.toFixed(0)} mV (konuma çevrilmez)`;
+    }
+    const eq = session.formatEquivalentPosition(b.medianPpMv, c);
+    return `CH${c + 1} (${CHANNEL_ROLE_LABELS[r]}): med ${b.medianPpMv.toFixed(0)} mV (${eq.formattedText || '—'})`;
+  });
 
-  el.textContent =
-    `Ürün Eşdeğer Dalgalanma Özeti: ` +
-    `CH1 medyan min–max ${b0.medianPpMv.toFixed(0)} mV (${eq0.formattedText || '—'})  |  ` +
-    `CH2 medyan min–max ${b1.medianPpMv.toFixed(0)} mV (${eq1.formattedText || '—'}) ` +
-    `— Not: Bu değerler gerilimden türetilmiş eşdeğer konum dalgalanmasıdır; ölçülmüş mekanik konum veya lineerite hatası değildir.`;
+  el.textContent = `${parts.join('  |  ')} — Eşdeğer konum dalgalanması ölçülmüş mekanik hata değildir.`;
 }
 
 async function setY(range, tickOpts = null) {
@@ -716,10 +945,9 @@ async function zoomX(a, b, highlightBlock = null) {
   }
 
   changingPlot = true;
-  const traces = buildTraces();
-  await Plotly.react('plot', traces, buildPlotLayout(), PLOTLY_CONFIG);
+  await Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG);
   changingPlot = false;
-  updateStats();
+  updateCompactSummaryStrip();
 }
 
 async function zoomFrame(frameIndex, around = false) {
@@ -728,6 +956,7 @@ async function zoomFrame(frameIndex, around = false) {
   const idx = Math.max(0, Math.min(windows.length - 1, frameIndex));
   $('frame').value = idx + 1;
   const startIdx = around ? Math.max(0, idx - 1) : idx;
+  if (activeTab !== 'review') await switchTab('review');
   await zoomX(windows[startIdx].start, windows[idx].end, null);
   await fitY();
   renderSampleInspector(idx, 0, session.blockSize, null);
@@ -743,6 +972,7 @@ async function zoomToBlock(
   peakSampleNumber = null
 ) {
   if (!session) return;
+  if (activeTab !== 'review') await switchTab('review');
   const blockSpan = Math.max(0.004, endX - startX);
   const contextPad = blockSpan * 1.5;
   const a = Math.max(0, startX - contextPad);
@@ -756,8 +986,30 @@ async function zoomToBlock(
   });
   await fitY(channelIndex);
 
-  const count = Math.max(16, endSampleNumber - startSampleNumber + 1);
+  const count = Math.max(16, Math.min(128, endSampleNumber - startSampleNumber + 1));
   renderSampleInspector(frameNumber - 1, startSampleNumber - 1, count, peakSampleNumber);
+}
+
+async function zoomToFinding(item) {
+  if (!item) return;
+  showCandidateCard(item);
+  await zoomToBlock(
+    item.frameNumber,
+    item.startSampleNumber,
+    item.endSampleNumber,
+    item.startX,
+    item.endX,
+    item.coincidentChannels ? undefined : item.channelIndex,
+    item.peakSampleNumber
+  );
+  const pt = session.inspectPoint(
+    item.channelIndex,
+    item.frameIndex,
+    (item.peakSampleNumber || item.startSampleNumber) - 1
+  );
+  if (pt) {
+    $('hoverReadout').innerHTML = formatPointInspectorHtml(pt);
+  }
 }
 
 async function stepBlock(delta) {
@@ -787,7 +1039,7 @@ async function stepBlock(delta) {
 }
 
 async function stepClue(delta) {
-  const cands = getFilteredCandidates();
+  const cands = getPriorityFindingsForPlotAndNav();
   if (!cands.length) return;
   if (currentClueCursorIndex < 0) {
     currentClueCursorIndex = delta >= 0 ? 0 : cands.length - 1;
@@ -795,24 +1047,7 @@ async function stepClue(delta) {
     currentClueCursorIndex = (currentClueCursorIndex + delta + cands.length) % cands.length;
   }
   const item = cands[currentClueCursorIndex];
-  showCandidateCard(item);
-  await zoomToBlock(
-    item.frameNumber,
-    item.startSampleNumber,
-    item.endSampleNumber,
-    item.startX,
-    item.endX,
-    item.channelIndex,
-    item.peakSampleNumber
-  );
-  const pt = session.inspectPoint(
-    item.channelIndex,
-    item.frameIndex,
-    (item.peakSampleNumber || item.startSampleNumber) - 1
-  );
-  if (pt) {
-    $('hoverReadout').innerHTML = formatPointInspectorHtml(pt);
-  }
+  await zoomToFinding(item);
 }
 
 function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNumber = null) {
@@ -866,7 +1101,11 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
       const chToUse = visibleChannels[1] ? 1 : 0;
       cursorA = session.inspectPoint(chToUse, frameIndex, r.sampleIndex);
       updateCursorReadout();
-      await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+      if (activeTab === 'review') {
+        await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+      } else {
+        plotDirty = true;
+      }
     };
 
     const btnB = document.createElement('button');
@@ -877,7 +1116,11 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
       const chToUse = visibleChannels[1] ? 1 : 0;
       cursorB = session.inspectPoint(chToUse, frameIndex, r.sampleIndex);
       updateCursorReadout();
-      await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+      if (activeTab === 'review') {
+        await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+      } else {
+        plotDirty = true;
+      }
     };
 
     tdCur.append(btnA, btnB);
@@ -919,6 +1162,7 @@ function syncCalibrationReadout() {
 
   if (!g) {
     $('calInfo').textContent = 'CSV kaydı doğrudan fiziksel gerilim değerleri içerir; ham ADC kodu dönüşümü uygulanmaz.';
+    $('calStatusSummary').textContent = $('calInfo').textContent;
     return;
   }
 
@@ -932,9 +1176,11 @@ function syncCalibrationReadout() {
       ? g.frameNumbers.join(', ')
       : `${g.frameNumbers.slice(0, 10).join(', ')} ... (${g.frameNumbers.length} kare)`;
 
-  $('calInfo').textContent =
+  const txt =
     `Kareler: ${frameListPreview}  |  Formül: V = (ham_kod − ${params.zero}) × ${params.step} / 1000  |  ` +
     `Durum: ${CONVERSION_STATUS_LABELS[params.status] || params.status} (${params.status})`;
+  $('calInfo').textContent = txt;
+  $('calStatusSummary').textContent = txt;
 }
 
 function updateMetadataAndHeader() {
@@ -951,18 +1197,20 @@ function updateMetadataAndHeader() {
   }
 
   const convBadge = $('convBadge');
+  convBadge.style.display = 'inline-flex';
   if (rec.kind === 'CSV') {
     convBadge.textContent = 'Dönüşüm: csv_voltage';
   } else if (session.calibrationOverrides.size > 0) {
     convBadge.textContent = 'Dönüşüm: manual_unverified';
   } else if (session.crossCheckReport && session.crossCheckReport.verified) {
-    convBadge.textContent = `Dönüşüm: csv_cross_checked (Kare ${session.crossCheckReport.matchedFrameNumber})`;
+    convBadge.textContent = `Dönüşüm: CSV doğrulamalı (K${session.crossCheckReport.matchedFrameNumber})`;
   } else {
     convBadge.textContent = 'Dönüşüm: file_metadata_inferred';
   }
 
-  const allCands = session.candidateScan ? session.candidateScan.candidates : [];
-  $('clueCountBadge').textContent = `${allCands.length} aday`;
+  const counts = session.candidateScan.priorityCounts || { high: 0, medium: 0, low: 0, total: 0 };
+  const prioCount = counts.high + counts.medium;
+  $('clueCountBadge').textContent = `${prioCount} öncelikli / ${counts.total}`;
 
   const ccEl = $('crossCheckInfo');
   if (session.crossCheckReport) {
@@ -983,15 +1231,18 @@ function updateMetadataAndHeader() {
 
   const metaEl = $('meta');
   metaEl.replaceChildren();
-
   const totalPerCh = session.totalSamplesPerChannel;
-  const totalAll = totalPerCh * 2;
   const ts = session.timestampSummary;
 
   const staleText =
     rec.staleSlotInfo && (rec.staleSlotInfo.staleNonEmptySlotsCh1 > 0 || rec.staleSlotInfo.staleNonEmptySlotsCh2 > 0)
       ? `${rec.staleSlotInfo.staleNonEmptySlotsCh1} eski slot yoksayıldı`
       : `Kapasite: ${rec.capacity} slot`;
+
+  const step0 = session.candidateScan.channelBaselines[0].typicalStepMv;
+  const step1 = session.candidateScan.channelBaselines[1].typicalStepMv;
+  const resText =
+    `CH1: ${step0 !== null ? step0 + ' mV/adım' : 'Bilinmiyor'} · CH2: ${step1 !== null ? step1 + ' mV/adım' : 'Bilinmiyor'}`;
 
   const cards = [
     {
@@ -1000,28 +1251,28 @@ function updateMetadataAndHeader() {
       sub: `${rec.kind} · Parmak izi: ${rec.fingerprint} · ${staleText}`
     },
     {
-      title: 'Geçerli Kare / Örnek Sayısı',
-      main: `${rec.frames.length} kare · ${totalPerCh.toLocaleString('tr-TR')} nokta/kanal`,
-      sub: `Toplam ${totalAll.toLocaleString('tr-TR')} ölçüm · Blok: ${session.blockSize} nokta`
+      title: 'Kare / Örnek Sayısı',
+      main: `${rec.frames.length} kare · ${totalPerCh.toLocaleString('tr-TR')} örnek/kanal`,
+      sub: `Toplam ${(totalPerCh * 2).toLocaleString('tr-TR')} ölçüm · Alt grafik bloku: ${session.blockSize} nokta`
     },
     {
-      title: 'Nominal Toplam Pencere',
-      main: `${session.extent[1].toFixed(3)} s`,
-      sub: `Kare başına ${rec.frames[0].span.toFixed(3)} s nominal ekran penceresi`
-    },
-    {
-      title: 'REC Zaman Sayacı (Göreli)',
-      main: ts ? `${ts.totalTimestampSpanSec.toFixed(6)} s` : 'Yok (CSV)',
+      title: 'Nominal Süre vs REC Zaman Sayacı',
+      main: `${session.extent[1].toFixed(3)} s nominal`,
       sub: ts
-        ? `Medyan Δt: ${ts.medianDeltaSec ? ts.medianDeltaSec.toFixed(4) + ' s' : '—'} · Max Δt: ${ts.maxDeltaSec ? ts.maxDeltaSec.toFixed(3) + ' s' : '—'} · CH2−CH1: ${ts.medianCh2MinusCh1Us.toFixed(1)} µs`
-        : `Örnekleme başlığı: ${(rec.fs / 1000).toFixed(0)} kSa/s`
+        ? `REC span: ${ts.totalTimestampSpanSec.toFixed(6)} s · Med Δt: ${ts.medianDeltaSec ? ts.medianDeltaSec.toFixed(4) + ' s' : '—'} · CH2−CH1: ${ts.medianCh2MinusCh1Us.toFixed(1)} µs`
+        : `CSV tek ekran kaydı (40 kSa/s başlık)`
+    },
+    {
+      title: 'Ölçüm Çözünürlüğü ve Kanal Rolleri',
+      main: resText,
+      sub: `${getChannelRoleLabel(0)} | ${getChannelRoleLabel(1)}`
     },
     {
       title: 'Çift Sırası Gözlemi (Kare 1)',
       main: session.pairOrderingSummary
         ? `v[2k]≥v[2k+1]: CH1 ${session.pairOrderingSummary[0].firstGeSecondCount}/${session.pairOrderingSummary[0].totalPairs} · CH2 ${session.pairOrderingSummary[1].firstGeSecondCount}/${session.pairOrderingSummary[1].totalPairs}`
         : '—',
-      sub: 'Min/max zarfı olup olmadığı kesinleşmediğinden ham sıra korunur'
+      sub: 'Min/max zarf ihtimali doğrulanmadığından ham sıra korunur'
     }
   ];
 
@@ -1041,146 +1292,210 @@ function updateMetadataAndHeader() {
 
   $('warn').textContent =
     rec.kind === 'REC'
-      ? 'Not: Kareler kayıt sırasıyla nominal ekran süresinde (0,5 s/kare) gösterilir; gerçek kesintisiz edinim zamanı değildir. ' +
-        'UNI-T kayıtlarındaki ardışık çiftlerin min/max zarfı olup olmadığı kesinleşmediğinden ham kayıt dizisi olduğu gibi korunur. ' +
-        'Grafikteki işaretçiler arıza kararı değil, inceleme adayıdır.'
-      : 'CSV tek ekran kaydıdır. X ekseni Time Base × 10 ekran penceresi varsayımıyla oluşturulmuştur.';
+      ? 'Bilgi Notu: X ekseni kayıt sırasına göre nominal ekran penceresidir (0,5 s/kare); kesintisiz fiziksel edinim zamanı veya mekanik hız değildir. ' +
+        'Noise kanalının elektriksel kuplaj katsayısı bilinmediğinden bu kanal doğrudan konum hatasına dönüştürülmez. ' +
+        'Bulgular otomatik arıza/sağlam hükmü değil, önceliklendirilmiş inceleme bölgeleridir.'
+      : 'CSV tek ekran kaydıdır. Başlıkta Amplitude resolution yoksa yapay ADC çözünürlüğü üretilmez.';
 
-  const rs = session.roleSuggestion;
   const eff = session.effectiveRoles;
+  const rs = session.roleSuggestion;
   $('roleHint').textContent =
-    `CH1 = ${CHANNEL_ROLE_LABELS[eff[0]]} · CH2 = ${CHANNEL_ROLE_LABELS[eff[1]]} (${rs.reasons[1]})`;
+    `Aktif Roller: CH1 = ${CHANNEL_ROLE_LABELS[eff[0]]} · CH2 = ${CHANNEL_ROLE_LABELS[eff[1]]} (${rs.reasons[0]})`;
 
+  updateAxisToggleLabel();
   updateProductSummary();
+  updateCompactSummaryStrip();
 }
 
-function renderAnalysisTables() {
-  if (!session) return;
+function renderFindingsTab() {
+  if (!session || !session.candidateScan) return;
   const scan = session.candidateScan;
+  const le = scan.layerEval;
 
-  const candTbody = $('candidatesTable').querySelector('tbody');
-  candTbody.replaceChildren();
+  // Render Layer A/B/C status badges concisely
+  $('layerSummaryBadges').innerHTML =
+    `<span class="badge badge-status" title="${le.layerA.label}">Katman A: ${le.layerA.highCount} Yüksek · ${le.layerA.mediumCount} Orta · ${le.layerA.lowCount} Düşük</span>` +
+    `<span class="badge ${le.layerB.status === 'elevated_vs_reference' ? 'badge-danger' : 'badge-muted'}" title="${le.layerB.detail}">Katman B: ${le.layerB.hasReference ? le.layerB.label : 'Doğrulanmış Referans Yok'}</span>` +
+    `<span class="badge ${le.layerC.status === 'exceeds_tolerance' ? 'badge-danger' : 'badge-muted'}" title="${le.layerC.label}">Katman C: ${le.layerC.hasTolerance ? le.layerC.toleranceMv + ' mV Tol.' : 'Tolerans Tanımsız'}</span>`;
 
-  const filtered = getFilteredCandidates();
+  // Render Stroke Region Correlation Bar if applicable
+  const clusterBar = $('strokeClusterBar');
+  if (scan.strokeClusters && scan.strokeClusters.length > 0) {
+    clusterBar.style.display = 'flex';
+    clusterBar.replaceChildren();
+    const title = document.createElement('strong');
+    title.textContent = 'Tekrarlanan Strok Bölgeleri (Noise ↔ Cetvel Gerilimi):';
+    clusterBar.append(title);
 
+    for (const cl of scan.strokeClusters.slice(0, 5)) {
+      const btn = document.createElement('button');
+      btn.className = 'sm';
+      const active = strokeClusterFilterIds && cl.findingIds.every(id => strokeClusterFilterIds.has(id));
+      if (active) btn.classList.add('active-mode');
+      btn.textContent = `~${cl.minWiperV.toFixed(1)}–${cl.maxWiperV.toFixed(1)} V (${cl.occurrenceCount} bulgu${cl.bidirectional ? ' · ileri+geri' : ''})`;
+      btn.title = cl.summary;
+      btn.onclick = () => {
+        if (active) {
+          strokeClusterFilterIds = null;
+        } else {
+          strokeClusterFilterIds = new Set(cl.findingIds);
+          $('candFilterTier').value = 'all';
+        }
+        renderFindingsTab();
+      };
+      clusterBar.append(btn);
+    }
+
+    if (strokeClusterFilterIds) {
+      const clr = document.createElement('button');
+      clr.className = 'sm';
+      clr.textContent = 'Strok Filtresini Temizle';
+      clr.onclick = () => {
+        strokeClusterFilterIds = null;
+        renderFindingsTab();
+      };
+      clusterBar.append(clr);
+    }
+  } else {
+    clusterBar.style.display = 'none';
+  }
+
+  const tbody = $('findingsTable').querySelector('tbody');
+  tbody.replaceChildren();
+  const tierMode = $('candFilterTier').value;
+
+  if (tierMode === 'topblocks') {
+    for (const b of scan.topBlocks) {
+      const tr = document.createElement('tr');
+      tr.className = 'finding-row';
+      tr.insertCell().innerHTML = `<span class="badge badge-status">Blok</span>`;
+      const tdCh = tr.insertCell();
+      tdCh.className = b.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
+      tdCh.textContent = `${b.channelName} (${CHANNEL_ROLE_LABELS[b.channelRole]})`;
+      tr.insertCell().textContent = `En Yüksek Yerel Dalgalanma (${b.motionLabel})`;
+      tr.insertCell().textContent = `Kare ${b.frameNumber} · #${b.startSampleNumber}–${b.endSampleNumber}`;
+      const eq = formatEquivSuffix(b.ppShowMv, b.channelIndex);
+      tr.insertCell().innerHTML = `<strong>${b.ppShowMv.toFixed(0)} mV</strong> (P5–P95: ${b.p90ShowMv.toFixed(0)} mV)${eq}`;
+      tr.insertCell().textContent = b.crossChannelNote;
+      tr.insertCell().textContent = '—';
+      const tdAct = tr.insertCell();
+      const btnGo = document.createElement('button');
+      btnGo.className = 'sm primary';
+      btnGo.textContent = 'İncele';
+      btnGo.onclick = e => {
+        e.stopPropagation();
+        zoomToBlock(b.frameNumber, b.startSampleNumber, b.endSampleNumber, b.startX, b.endX, b.channelIndex, b.maxAbsResSampleNumber);
+      };
+      tdAct.append(btnGo);
+      tr.onclick = () => zoomToBlock(b.frameNumber, b.startSampleNumber, b.endSampleNumber, b.startX, b.endX, b.channelIndex, b.maxAbsResSampleNumber);
+      tbody.append(tr);
+    }
+    return;
+  }
+
+  const filtered = getFilteredFindings();
   for (const item of filtered) {
     const tr = document.createElement('tr');
-    tr.title = item.confidenceNote;
+    tr.className = 'finding-row';
+
+    const badgeCls =
+      item.priorityTier === 'high' ? 'badge-danger' : item.priorityTier === 'medium' ? 'badge-warn' : 'badge-muted';
+    const tdPrio = tr.insertCell();
+    tdPrio.innerHTML = `<span class="badge ${badgeCls}">${item.priorityLabel}</span> <small>(${item.score})</small>`;
 
     const tdCh = tr.insertCell();
     tdCh.className = item.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
-    tdCh.textContent = item.channelName;
+    tdCh.textContent = `${(item.channels || [item.channelName]).join('+')} (${CHANNEL_ROLE_LABELS[item.channelRole] || '—'})`;
+
+    const tdType = tr.insertCell();
+    const trigTag = item.groupedTriggerCount > 1 ? ` · ${item.groupedTriggerCount} tetik birleşti` : '';
+    tdType.innerHTML = `<strong>${item.categoryLabel}</strong><small style="color:#64748b">${trigTag}</small>`;
 
     const tdLoc = tr.insertCell();
-    tdLoc.innerHTML =
-      `<strong>Kare ${item.frameNumber} · #${item.peakSampleNumber || item.startSampleNumber}</strong><br>` +
-      `<small style="color:#64748b">Blok #${item.startSampleNumber}–${item.endSampleNumber}</small>`;
+    tdLoc.textContent = `K${item.frameNumber} · #${item.startSampleNumber}–${item.endSampleNumber} (Tepe #${item.peakSampleNumber})`;
 
-    const tdReason = tr.insertCell();
-    tdReason.innerHTML =
-      `<strong>${item.categoryLabel}</strong>` +
-      (item.nearSettingChange ? `<br><span class="badge badge-warn">Ayar geçişine yakın</span>` : '');
+    const devMv = item.measuredDeviationMv ?? 0;
+    const lsbTxt = item.lsbEquivalent !== null ? `${item.lsbEquivalent.toFixed(1)} LSB` : 'LSB bilinmiyor';
+    const eqTxt = formatEquivSuffix(devMv, item.channelIndex);
+    const tdDev = tr.insertCell();
+    tdDev.innerHTML = `<strong>${devMv.toFixed(0)} mV</strong> (${lsbTxt})${eqTxt}`;
 
-    const devMv = item.measuredDeviationMv ?? item.deltaMv ?? 0;
-    const eqSuffix = formatEquivSuffix(devMv);
-    const lsbVal = item.lsbEquivalent !== undefined ? `${item.lsbEquivalent.toFixed(1)} LSB` : '';
-    const tdDetail = tr.insertCell();
-    tdDetail.innerHTML =
-      `<strong>${devMv.toFixed(0)} mV</strong> (${lsbVal}${eqSuffix})<br>` +
-      `<small style="color:#475569">${item.suspicionReason || item.metricText}</small><br>` +
-      `<small style="color:#0f766e">Diğer kanal: ${item.otherChannelBehavior || item.crossChannelNote || '—'}</small>`;
+    const tdSep = tr.insertCell();
+    const baseTxt = item.baselineValueMv > 0 ? `${item.baselineRatio.toFixed(2)}× taban (${item.baselineValueMv.toFixed(0)} mV)` : '—';
+    tdSep.textContent = item.exceedsTolerance ? `${baseTxt} · Tolerans Üstü` : baseTxt;
+
+    const tdStroke = tr.insertCell();
+    tdStroke.textContent = item.strokeRegionSummary || '—';
 
     const tdAct = tr.insertCell();
-    const btnZoom = document.createElement('button');
-    btnZoom.className = 'sm primary';
-    btnZoom.textContent = 'İncele';
-    btnZoom.onclick = () => {
-      showCandidateCard(item);
-      zoomToBlock(
-        item.frameNumber,
-        item.startSampleNumber,
-        item.endSampleNumber,
-        item.startX,
-        item.endX,
-        item.channelIndex,
-        item.peakSampleNumber
-      );
+    const btnGo = document.createElement('button');
+    btnGo.className = 'sm primary';
+    btnGo.textContent = 'İncele';
+    btnGo.onclick = e => {
+      e.stopPropagation();
+      zoomToFinding(item);
     };
 
-    const btnMark = document.createElement('button');
-    btnMark.className = 'sm';
-    btnMark.style.marginLeft = '4px';
-    btnMark.textContent = 'Not';
-    btnMark.onclick = () => {
+    const btnNote = document.createElement('button');
+    btnNote.className = 'sm';
+    btnNote.style.marginLeft = '4px';
+    btnNote.textContent = 'Not';
+    btnNote.onclick = e => {
+      e.stopPropagation();
       marks.push({
         a: item.startX,
         b: item.endX,
-        channel: item.channelName,
+        channel: (item.channels || [item.channelName]).join('+'),
         startFrame: item.frameNumber,
         startSample: item.startSampleNumber,
         endFrame: item.frameNumber,
         endSample: item.endSampleNumber,
         axisType: 'nominal_time_s',
-        verdict: `İnceleme Adayı (${item.categoryLabel})`,
-        note: `${item.channelName} Kare ${item.frameNumber} #${item.peakSampleNumber}: ${devMv.toFixed(0)} mV (${lsbVal})`
+        verdict: `İnceleme (${item.categoryLabel})`,
+        note: `${item.channelName} K${item.frameNumber} #${item.startSampleNumber}-${item.endSampleNumber}: ${devMv.toFixed(0)} mV`
       });
       renderMarksTable();
-      Plotly.relayout('plot', { shapes: buildShapes() });
+      plotDirty = true;
     };
 
-    tdAct.append(btnZoom, btnMark);
-    candTbody.append(tr);
+    const btnDet = document.createElement('button');
+    btnDet.className = 'sm';
+    btnDet.style.marginLeft = '4px';
+    btnDet.textContent = expandedDetailIds.has(item.id) ? '▲' : 'ⓘ';
+    btnDet.title = 'Teknik ayrıntıyı aç/kapa';
+    btnDet.onclick = e => {
+      e.stopPropagation();
+      if (expandedDetailIds.has(item.id)) expandedDetailIds.delete(item.id);
+      else expandedDetailIds.add(item.id);
+      renderFindingsTab();
+    };
+
+    tdAct.append(btnGo, btnNote, btnDet);
+    tr.onclick = () => zoomToFinding(item);
+    tbody.append(tr);
+
+    if (expandedDetailIds.has(item.id)) {
+      const dtr = document.createElement('tr');
+      dtr.className = 'finding-detail-row';
+      const dtd = dtr.insertCell();
+      dtd.colSpan = 8;
+      dtd.innerHTML =
+        `<strong>Neden:</strong> ${item.suspicionReason} · ` +
+        `<strong>Ölçekler:</strong> ${(item.scalesMatched || []).join(', ') || '—'} · ` +
+        `<strong>Diğer Kanal:</strong> ${item.otherChannelBehavior || '—'} · ` +
+        `<strong>Güvenilirlik:</strong> ${item.confidenceNote}`;
+      tbody.append(dtr);
+    }
   }
 
   if (filtered.length === 0) {
-    const tr = candTbody.insertRow();
+    const tr = tbody.insertRow();
     const td = tr.insertCell();
-    td.colSpan = 5;
-    td.textContent = 'Seçili filtrelerde inceleme adayı bulunmadı.';
-  }
-
-  // Top 10 Local Variation Blocks Table
-  const topTbody = $('topBlocksTable').querySelector('tbody');
-  topTbody.replaceChildren();
-
-  for (const b of scan.topBlocks) {
-    const tr = document.createElement('tr');
-
-    const tdCh = tr.insertCell();
-    tdCh.className = b.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
-    tdCh.textContent = b.channelName;
-
-    const tdLoc = tr.insertCell();
-    tdLoc.textContent = `Kare ${b.frameNumber} · #${b.startSampleNumber}–${b.endSampleNumber}`;
-
-    const tdP90 = tr.insertCell();
-    tdP90.innerHTML = `<strong>${b.p90Mv.toFixed(1)} mV</strong>`;
-
-    const eqPp = formatEquivSuffix(b.ppMv);
-    const tdPp = tr.insertCell();
-    tdPp.innerHTML = `<strong>${b.ppMv.toFixed(1)} mV</strong>${eqPp ? `<br><small>${eqPp.slice(3)}</small>` : ''}`;
-
-    const tdMot = tr.insertCell();
-    tdMot.innerHTML =
-      `${b.motionLabel}` +
-      (b.crossChannelNote ? `<br><small style="color:#64748b">${b.crossChannelNote}</small>` : '');
-
-    const tdAct = tr.insertCell();
-    const btnGo = document.createElement('button');
-    btnGo.className = 'sm';
-    btnGo.textContent = 'Bloğa Git';
-    btnGo.onclick = () =>
-      zoomToBlock(
-        b.frameNumber,
-        b.startSampleNumber,
-        b.endSampleNumber,
-        b.startX,
-        b.endX,
-        b.channelIndex,
-        b.maxAbsResSampleNumber
-      );
-    tdAct.append(btnGo);
-    topTbody.append(tr);
+    td.colSpan = 8;
+    td.textContent =
+      tierMode === 'priority' && scan.findings.length > 0
+        ? `Yüksek veya orta öncelikli bulgu yok (${scan.findings.length} düşük öncelikli gözlem mevcut — 'Tüm Bulgular' filtresiyle görüntüleyebilirsiniz).`
+        : 'Seçili filtrelerde bulgu bulunmadı.';
   }
 }
 
@@ -1224,25 +1539,67 @@ function renderMarksTable() {
     tr.insertCell().textContent = `${m.a.toFixed(3)} – ${m.b.toFixed(3)} s`;
     tr.insertCell().textContent =
       m.startFrame && m.endFrame
-        ? `Kare ${m.startFrame} (#${m.startSample}) → Kare ${m.endFrame} (#${m.endSample})`
-        : '—';
-    tr.insertCell().textContent = m.verdict || 'İnceleme Notu';
-    tr.insertCell().textContent = m.note;
+        ? `${m.channel || 'CH1+CH2'} · K${m.startFrame} (#${m.startSample}) → K${m.endFrame} (#${m.endSample})`
+        : m.channel || '—';
+
+    const tdVerdict = tr.insertCell();
+    const selVerdict = document.createElement('select');
+    for (const vOpt of [
+      'İnceleme Adayı',
+      'Şüpheli Temas / Noise',
+      'Tekrarlanan Strok Bölgesi',
+      'Kayıt / Cihaz Ayar Artefaktı',
+      'Normal Değişim',
+      'Çözüldü'
+    ]) {
+      const o = document.createElement('option');
+      o.value = vOpt;
+      o.textContent = vOpt;
+      selVerdict.append(o);
+    }
+    if (!Array.from(selVerdict.options).some(o => o.value === m.verdict)) {
+      const o = document.createElement('option');
+      o.value = m.verdict || 'İnceleme Notu';
+      o.textContent = m.verdict || 'İnceleme Notu';
+      selVerdict.append(o);
+    }
+    selVerdict.value = m.verdict || 'İnceleme Adayı';
+    selVerdict.onchange = () => {
+      m.verdict = selVerdict.value;
+    };
+    tdVerdict.append(selVerdict);
+
+    const tdNote = tr.insertCell();
+    const inpNote = document.createElement('input');
+    inpNote.type = 'text';
+    inpNote.style.width = '100%';
+    inpNote.value = m.note || '';
+    inpNote.onchange = () => {
+      m.note = inpNote.value;
+    };
+    tdNote.append(inpNote);
 
     const td = tr.insertCell();
     const btnGo = document.createElement('button');
     btnGo.className = 'sm';
     btnGo.textContent = 'Git';
-    btnGo.onclick = () => zoomX(m.a, m.b);
+    btnGo.onclick = async () => {
+      await switchTab('review');
+      await zoomX(m.a, m.b);
+    };
 
     const btnDel = document.createElement('button');
     btnDel.className = 'sm';
     btnDel.style.marginLeft = '4px';
     btnDel.textContent = 'Sil';
-    btnDel.onclick = () => {
+    btnDel.onclick = async () => {
       marks.splice(i, 1);
       renderMarksTable();
-      Plotly.relayout('plot', { shapes: buildShapes() });
+      if (activeTab === 'review') {
+        await Plotly.relayout('plot', { shapes: buildShapes() });
+      } else {
+        plotDirty = true;
+      }
     };
     td.append(btnGo, btnDel);
   }
@@ -1257,17 +1614,345 @@ function renderMarksTable() {
 
 async function refreshPlotPreservingViewport() {
   if (!session) return;
+  if (activeTab !== 'review') {
+    plotDirty = true;
+    return;
+  }
   const traces = buildTraces();
   changingPlot = true;
   await Plotly.react('plot', traces, buildPlotLayout(), PLOTLY_CONFIG);
   changingPlot = false;
-  updateStats();
+  plotDirty = false;
+  updateCompactSummaryStrip();
+}
+
+async function switchTab(tabName) {
+  if (tabName === activeTab) return;
+  activeTab = tabName;
+
+  $('tabBtnReview').classList.toggle('active', tabName === 'review');
+  $('tabBtnReview').setAttribute('aria-selected', String(tabName === 'review'));
+  $('tabReview').classList.toggle('active', tabName === 'review');
+
+  $('tabBtnFindings').classList.toggle('active', tabName === 'findings');
+  $('tabBtnFindings').setAttribute('aria-selected', String(tabName === 'findings'));
+  $('tabFindings').classList.toggle('active', tabName === 'findings');
+
+  $('tabBtnInfo').classList.toggle('active', tabName === 'info');
+  $('tabBtnInfo').setAttribute('aria-selected', String(tabName === 'info'));
+  $('tabInfo').classList.toggle('active', tabName === 'info');
+
+  if (tabName === 'review' && session) {
+    await new Promise(r => requestAnimationFrame(r));
+    if (plotDirty) {
+      await refreshPlotPreservingViewport();
+    } else {
+      const p = $('plot');
+      if (p && p._fullLayout) {
+        changingPlot = true;
+        await Plotly.Plots.resize(p);
+        const rel = {
+          'xaxis.range': view,
+          'xaxis.autorange': false,
+          'yaxis.range': yrange,
+          'yaxis.autorange': false
+        };
+        if (y2range) {
+          rel['yaxis2.range'] = y2range;
+          rel['yaxis2.autorange'] = false;
+        }
+        if ($('upperAxisMode').value === 'dual') {
+          rel['yaxis3.range'] = yrangeCh2Dual;
+          rel['yaxis3.autorange'] = false;
+        }
+        await Plotly.relayout(p, rel);
+        changingPlot = false;
+      }
+    }
+  }
+}
+
+/**
+ * Compute cursor-anchored mathematical inverse zoom range.
+ * Factor ZOOM_IN_FACTOR = 1/1.2, ZOOM_OUT_FACTOR = 1.2 -> exact algebraic inverse around fixed anchor.
+ */
+function scaleRangeAtFraction(curRange, normFraction, factor, boundsLimit = null, minSpan = 1e-6) {
+  const span = curRange[1] - curRange[0];
+  if (!(span > 0)) return curRange;
+  const u = Math.max(0, Math.min(1, normFraction));
+  const anchor = curRange[0] + u * span;
+  const newSpan = Math.max(minSpan, span * factor);
+  let r0 = anchor - u * newSpan;
+  let r1 = anchor + (1 - u) * newSpan;
+
+  if (boundsLimit) {
+    const [bMin, bMax] = boundsLimit;
+    if (newSpan >= bMax - bMin) {
+      return [bMin, bMax];
+    }
+    if (r0 < bMin) {
+      r1 = Math.min(bMax, r1 + (bMin - r0));
+      r0 = bMin;
+    } else if (r1 > bMax) {
+      r0 = Math.max(bMin, r0 - (r1 - bMax));
+      r1 = bMax;
+    }
+  }
+  return [r0, r1];
+}
+
+function getPlotSubplotGeometry(plotEl, clientX, clientY) {
+  if (!plotEl || !plotEl._fullLayout || !plotEl._fullLayout.xaxis || !plotEl._fullLayout.yaxis) {
+    return null;
+  }
+  const fl = plotEl._fullLayout;
+  const rect = plotEl.getBoundingClientRect();
+  const xa = fl.xaxis;
+  const ya1 = fl.yaxis;
+  const ya2 = fl.yaxis2;
+
+  const relX = clientX - rect.left - xa._offset;
+  const relY = clientY - rect.top;
+  const inX = relX >= -4 && relX <= xa._length + 4;
+  const ux = xa._length > 0 ? Math.max(0, Math.min(1, relX / xa._length)) : 0.5;
+
+  let targetPanel = 'upper';
+  let activeYa = ya1;
+  if (ya2 && relY >= ya2._offset - 4) {
+    targetPanel = 'lower';
+    activeYa = ya2;
+  } else if (relY < ya1._offset - 4) {
+    targetPanel = 'upper';
+    activeYa = ya1;
+  }
+
+  const yOffsetInSubplot = relY - activeYa._offset;
+  const uy = activeYa._length > 0 ? Math.max(0, Math.min(1, 1 - yOffsetInSubplot / activeYa._length)) : 0.5;
+
+  return { fl, xa, ya1, ya2, activeYa, targetPanel, inX, ux, uy };
+}
+
+function attachCustomPlotMouseInteractions(plotEl) {
+  if (customMouseAttached || !plotEl) return;
+  customMouseAttached = true;
+
+  let panState = null;
+  let panRafId = 0;
+  let pendingPanClient = null;
+  let leftDragStart = null;
+
+  // Deterministic Cursor-Centered Wheel Zoom (Exact Inverse: 1/1.2 <-> 1.2)
+  plotEl.addEventListener(
+    'wheel',
+    async e => {
+      if (!session || e.deltaY === 0) return;
+      const geo = getPlotSubplotGeometry(plotEl, e.clientX, e.clientY);
+      if (!geo) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const factor = e.deltaY < 0 ? ZOOM_IN_FACTOR : ZOOM_OUT_FACTOR;
+      const zoomOnlyX = e.shiftKey && !e.ctrlKey;
+      const zoomOnlyY = e.ctrlKey && !e.shiftKey;
+      const doX = zoomOnlyX || !zoomOnlyY;
+      const doY = zoomOnlyY || !zoomOnlyX;
+
+      const relayoutPayload = {};
+
+      if (doX) {
+        view = scaleRangeAtFraction(view, geo.ux, factor, session.extent, 1e-4);
+        relayoutPayload['xaxis.range'] = view;
+        relayoutPayload['xaxis.autorange'] = false;
+      }
+
+      if (doY) {
+        if (geo.targetPanel === 'lower') {
+          const curY2 =
+            y2range ||
+            (geo.ya2 && Array.isArray(geo.ya2.range) ? [Number(geo.ya2.range[0]), Number(geo.ya2.range[1])] : [0, 200]);
+          y2range = scaleRangeAtFraction(curY2, geo.uy, factor, null, 1e-2);
+          relayoutPayload['yaxis2.range'] = y2range;
+          relayoutPayload['yaxis2.autorange'] = false;
+        } else {
+          yrange = scaleRangeAtFraction(yrange, geo.uy, factor, null, 1e-4);
+          $('ymin').value = yrange[0].toFixed(4);
+          $('ymax').value = yrange[1].toFixed(4);
+          relayoutPayload['yaxis.range'] = yrange;
+          relayoutPayload['yaxis.autorange'] = false;
+          relayoutPayload['yaxis.tickmode'] = 'auto';
+          relayoutPayload['yaxis.dtick'] = null;
+          if ($('upperAxisMode').value === 'dual') {
+            yrangeCh2Dual = scaleRangeAtFraction(yrangeCh2Dual, geo.uy, factor, null, 1e-4);
+            relayoutPayload['yaxis3.range'] = yrangeCh2Dual;
+            relayoutPayload['yaxis3.autorange'] = false;
+          }
+        }
+      }
+
+      changingPlot = true;
+      await Plotly.relayout(plotEl, relayoutPayload);
+      changingPlot = false;
+
+      if (doX && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
+        await refreshPlotPreservingViewport();
+      } else {
+        updateCompactSummaryStrip();
+      }
+    },
+    { passive: false }
+  );
+
+  // Prevent Chromium middle-button autoscroll & handle middle-button Pan + band click detection
+  plotEl.addEventListener('mousedown', e => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!session) return;
+      const geo = getPlotSubplotGeometry(plotEl, e.clientX, e.clientY);
+      if (!geo) return;
+
+      const curY2 =
+        y2range ||
+        (geo.ya2 && Array.isArray(geo.ya2.range) ? [Number(geo.ya2.range[0]), Number(geo.ya2.range[1])] : [0, 200]);
+
+      panState = {
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startView: [...view],
+        targetPanel: geo.targetPanel,
+        startY: geo.targetPanel === 'lower' ? [...curY2] : [...yrange],
+        startYDual: [...yrangeCh2Dual],
+        xLen: Math.max(1, geo.xa._length),
+        yLen: Math.max(1, geo.activeYa._length)
+      };
+      document.body.style.userSelect = 'none';
+    } else if (e.button === 0) {
+      leftDragStart = { x: e.clientX, y: e.clientY };
+    }
+  });
+
+  plotEl.addEventListener('auxclick', e => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (!panState) return;
+    e.preventDefault();
+    pendingPanClient = { x: e.clientX, y: e.clientY };
+    if (panRafId) return;
+    panRafId = requestAnimationFrame(async () => {
+      panRafId = 0;
+      if (!panState || !pendingPanClient || !session) return;
+      const dxPx = pendingPanClient.x - panState.startClientX;
+      const dyPx = pendingPanClient.y - panState.startClientY;
+
+      const xSpan = panState.startView[1] - panState.startView[0];
+      const dxData = -(dxPx / panState.xLen) * xSpan;
+      let nx0 = panState.startView[0] + dxData;
+      let nx1 = panState.startView[1] + dxData;
+      const maxExt = session.extent[1];
+      if (nx0 < 0) {
+        nx1 = Math.min(maxExt, nx1 - nx0);
+        nx0 = 0;
+      } else if (nx1 > maxExt) {
+        nx0 = Math.max(0, nx0 - (nx1 - maxExt));
+        nx1 = maxExt;
+      }
+      view = [nx0, nx1];
+
+      const ySpan = panState.startY[1] - panState.startY[0];
+      const dyData = (dyPx / panState.yLen) * ySpan;
+      const ny0 = panState.startY[0] + dyData;
+      const ny1 = panState.startY[1] + dyData;
+
+      const update = {
+        'xaxis.range': view,
+        'xaxis.autorange': false
+      };
+
+      if (panState.targetPanel === 'lower') {
+        y2range = [ny0, ny1];
+        update['yaxis2.range'] = y2range;
+        update['yaxis2.autorange'] = false;
+      } else {
+        yrange = [ny0, ny1];
+        $('ymin').value = yrange[0].toFixed(4);
+        $('ymax').value = yrange[1].toFixed(4);
+        update['yaxis.range'] = yrange;
+        update['yaxis.autorange'] = false;
+        if ($('upperAxisMode').value === 'dual') {
+          const y3Span = panState.startYDual[1] - panState.startYDual[0];
+          const dy3 = (dyPx / panState.yLen) * y3Span;
+          yrangeCh2Dual = [panState.startYDual[0] + dy3, panState.startYDual[1] + dy3];
+          update['yaxis3.range'] = yrangeCh2Dual;
+          update['yaxis3.autorange'] = false;
+        }
+      }
+
+      changingPlot = true;
+      await Plotly.relayout(plotEl, update);
+      changingPlot = false;
+      updateCompactSummaryStrip();
+    });
+  });
+
+  window.addEventListener('mouseup', async e => {
+    if (e.button === 1 && panState) {
+      e.preventDefault();
+      panState = null;
+      pendingPanClient = null;
+      document.body.style.userSelect = '';
+      if (session && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
+        await refreshPlotPreservingViewport();
+      } else {
+        updateCompactSummaryStrip();
+      }
+    }
+  });
+
+  // Clicking anywhere inside a translucent suspected-region band zooms right to that band
+  plotEl.addEventListener('click', async e => {
+    if (!session || e.button !== 0 || cursorMode || e.shiftKey || e.altKey || e.ctrlKey) return;
+    if (Date.now() < suppressPlotClickUntil) return;
+    if (leftDragStart) {
+      const dist = Math.hypot(e.clientX - leftDragStart.x, e.clientY - leftDragStart.y);
+      leftDragStart = null;
+      if (dist > 5) return; // was a drag/box-zoom
+    }
+    if (!$('showCluePins').checked || !activeBandList.length) return;
+
+    const geo = getPlotSubplotGeometry(plotEl, e.clientX, e.clientY);
+    if (!geo || !geo.inX) return;
+
+    const clickX = view[0] + geo.ux * (view[1] - view[0]);
+    const tolX = (view[1] - view[0]) * 0.006;
+    const matchedBand = activeBandList.find(b => clickX >= b.startX - tolX && clickX <= b.endX + tolX);
+    if (matchedBand) {
+      await zoomToFinding(matchedBand);
+    }
+  });
+
+  // Double-click -> Auto-scale cleanly across X and Y
+  plotEl.addEventListener('dblclick', async e => {
+    if (!session) return;
+    e.preventDefault();
+    showCandidateCard(null);
+    y2range = null;
+    await zoomX(session.extent[0], session.extent[1], null);
+    await fitY();
+  });
 }
 
 function ensurePlotListeners() {
   if (plotListenersAttached) return;
   const plotEl = $('plot');
   if (!plotEl || typeof plotEl.on !== 'function') return;
+
+  attachCustomPlotMouseInteractions(plotEl);
 
   plotEl.on('plotly_relayout', async e => {
     if (changingPlot || !session) return;
@@ -1311,7 +1996,7 @@ function ensurePlotListeners() {
     if (xChanged && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
       await refreshPlotPreservingViewport();
     } else {
-      updateStats();
+      updateCompactSummaryStrip();
     }
   });
 
@@ -1324,7 +2009,7 @@ function ensurePlotListeners() {
         visibleChannels[1] = tr.visible !== 'legendonly' && tr.visible !== false;
       }
     }
-    updateStats();
+    updateCompactSummaryStrip();
   });
 
   plotEl.on('plotly_hover', e => {
@@ -1341,7 +2026,7 @@ function ensurePlotListeners() {
       );
       if (info) {
         $('hoverReadout').innerHTML =
-          `<strong>[Aday: ${cand.categoryLabel}]</strong> ` + formatPointInspectorHtml(info);
+          `<strong>[${cand.categoryLabel}]</strong> ` + formatPointInspectorHtml(info);
       }
       return;
     }
@@ -1371,30 +2056,19 @@ function ensurePlotListeners() {
     const pt = e.points[0];
     const chIdx = pt.data.legendgroup === 'ch1' ? 1 : 0;
 
-    // Click on a suspected event marker -> zoom to region & show concise summary card (Section 6)
     if (pt.customdata && pt.customdata.isCluePin) {
-      const cand = pt.customdata.candidate;
-      showCandidateCard(cand);
-      await zoomToBlock(
-        cand.frameNumber,
-        cand.startSampleNumber,
-        cand.endSampleNumber,
-        cand.startX,
-        cand.endX,
-        cand.channelIndex,
-        cand.peakSampleNumber
-      );
+      suppressPlotClickUntil = Date.now() + 180;
+      await zoomToFinding(pt.customdata.candidate);
       return;
     }
 
-    // Click on bottom panel -> zoom directly to that block
     if (pt.data.yaxis === 'y2' && Array.isArray(pt.customdata)) {
+      suppressPlotClickUntil = Date.now() + 180;
       const [frameNum, sStart, sEnd, startX, endX] = pt.customdata;
       await zoomToBlock(frameNum, sStart, sEnd, startX, endX, chIdx);
       return;
     }
 
-    // Click on upper panel -> place Cursor A/B or inspect sample neighborhood
     if (typeof pt.customdata === 'number' && pt.customdata >= 0) {
       const frameIdx = Math.floor(pt.customdata / 10000);
       const sampleIdx = pt.customdata % 10000;
@@ -1432,6 +2106,29 @@ function ensurePlotListeners() {
   plotListenersAttached = true;
 }
 
+function getCurrentProductConfigFromDom() {
+  return {
+    presetId: $('prodPresetQuick').value || 'custom',
+    family: $('prodFamily').value.trim() || 'Genel',
+    strokeMm: Number($('prodStrokeMm').value) || null,
+    fullScaleV: Number($('prodFsV').value) || null,
+    resistanceKOhm: Number($('prodResKOhm').value) || null,
+    toleranceMv: Number($('prodTolMv').value) || null
+  };
+}
+
+function getCurrentScannerOptionsFromDom() {
+  const mode = $('scanModeSelect').value || 'balanced';
+  const preset = SENSITIVITY_PRESETS[mode] || SENSITIVITY_PRESETS.balanced;
+  return {
+    ...preset,
+    spikeMinMv: Math.max(20, Number($('scanSpikeMv').value) || preset.spikeMinMv),
+    stepMinMv: Math.max(40, Number($('scanDropoutMv').value) || preset.stepMinMv),
+    thickMinMv: Math.max(40, Number($('scanInstabMv').value) || preset.thickMinMv),
+    sustainedRippleMinMv: Math.max(40, Number($('scanSustainedMv').value) || preset.sustainedRippleMinMv)
+  };
+}
+
 async function loadRecording(recording) {
   let companion = null;
   if (recording.kind === 'REC' && recording.name.toUpperCase().includes('SAMPLE_NOISY')) {
@@ -1439,21 +2136,21 @@ async function loadRecording(recording) {
   }
 
   const chosenBlockSize = Number($('blockSizeSelect').value) || 64;
-  const chosenScanMode = $('scanModeSelect').value || 'sensitive';
-  const strokeMm = Number($('prodStrokeMm').value) || null;
-  const fullScaleV = Number($('prodFsV').value) || null;
-  const toleranceMv = Number($('prodTolMv').value) || null;
+  const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
 
   session = createRecordingSession(recording, {
     companionCsvRecording: companion,
     blockSize: chosenBlockSize,
-    scannerOptions: SENSITIVITY_PRESETS[chosenScanMode] || SENSITIVITY_PRESETS.sensitive,
-    productConfig: { strokeMm, fullScaleV, toleranceMv }
+    scannerOptions: getCurrentScannerOptionsFromDom(),
+    productConfig: getCurrentProductConfigFromDom(),
+    referenceProfile: activeRef
   });
 
   visibleChannels = [true, true];
   activeHighlightBlock = null;
   y2range = null;
+  strokeClusterFilterIds = null;
+  expandedDetailIds.clear();
   showCandidateCard(null);
   cursorA = null;
   cursorB = null;
@@ -1467,7 +2164,7 @@ async function loadRecording(recording) {
   updateMetadataAndHeader();
   renderFlagsTable();
   renderMarksTable();
-  renderAnalysisTables();
+  renderFindingsTab();
   updateCursorReadout();
 
   $('frame').max = recording.frames.length;
@@ -1489,20 +2186,24 @@ async function loadRecording(recording) {
   $('ymin').value = yrange[0].toFixed(4);
   $('ymax').value = yrange[1].toFixed(4);
 
-  const traces = buildTraces();
-  changingPlot = true;
-  await Plotly.react('plot', traces, buildPlotLayout(), PLOTLY_CONFIG);
-  changingPlot = false;
+  if (activeTab === 'review') {
+    changingPlot = true;
+    await Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG);
+    changingPlot = false;
+    plotDirty = false;
+  } else {
+    plotDirty = true;
+  }
 
   ensurePlotListeners();
-  updateStats();
+  updateCompactSummaryStrip();
 
-  const topCand = session.candidateScan.candidates[0];
+  const topCand = session.candidateScan.findings[0];
   if (topCand) {
     renderSampleInspector(
       topCand.frameIndex,
       topCand.startSampleNumber - 1,
-      session.blockSize,
+      Math.min(128, session.blockSize),
       topCand.peakSampleNumber
     );
   } else {
@@ -1531,20 +2232,159 @@ async function handleUserFile(file) {
 }
 
 export async function initApp() {
-  // Progressive Disclosure Drawer Toggle
-  const advDrawer = $('advancedDrawer');
-  const advBtn = $('toggleAdvancedBtn');
-  advBtn.onclick = () => {
-    const isOpen = advDrawer.classList.toggle('open');
-    advDrawer.setAttribute('aria-hidden', String(!isOpen));
-    advBtn.setAttribute('aria-expanded', String(isOpen));
-    if (isOpen) {
-      advDrawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  applySettingsToDom(loadStoredSettings());
+
+  // Tab Navigation (Preserves active recording, zoom viewport, visibility, selection)
+  $('tabBtnReview').onclick = () => switchTab('review');
+  $('tabBtnFindings').onclick = () => switchTab('findings');
+  $('tabBtnInfo').onclick = () => switchTab('info');
+
+  // Settings Modal Open / Save / Factory Reset / Close (Preserves Viewport)
+  const backdrop = $('settingsModalBackdrop');
+  const openSettings = () => {
+    backdrop.classList.add('open');
+    backdrop.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+  };
+  const closeSettings = () => {
+    backdrop.classList.remove('open');
+    backdrop.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('modal-open');
+  };
+
+  $('openSettingsBtn').onclick = openSettings;
+  $('closeSettingsTopBtn').onclick = closeSettings;
+  $('settingsCancelBtn').onclick = closeSettings;
+  backdrop.onclick = e => {
+    if (e.target === backdrop) closeSettings();
+  };
+
+  async function applyAllSettingsFromModal() {
+    if (session) {
+      const r1 = $('roleCh1').value;
+      const r2 = $('roleCh2').value;
+      session.setChannelRole(0, r1 === 'auto' ? null : r1);
+      session.setChannelRole(1, r2 === 'auto' ? null : r2);
+
+      const newBlock = Number($('blockSizeSelect').value) || 64;
+      session.setBlockSize(newBlock);
+      session.setProductConfig(getCurrentProductConfigFromDom());
+      const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
+      session.setReferenceProfile(activeRef);
+      session.updateScannerOptions(getCurrentScannerOptionsFromDom());
+
+      currentClueCursorIndex = -1;
+      updateMetadataAndHeader();
+      renderFindingsTab();
+      updateCursorReadout();
+      if (selectedCandidate) showCandidateCard(selectedCandidate);
+      await refreshPlotPreservingViewport();
+    }
+    persistSettings();
+  }
+
+  $('settingsSaveBtn').onclick = async () => {
+    await applyAllSettingsFromModal();
+    closeSettings();
+  };
+
+  $('settingsFactoryResetBtn').onclick = async () => {
+    try {
+      localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    } catch (_) {}
+    applySettingsToDom(FACTORY_DEFAULTS);
+    if (session) {
+      $('roleCh1').value = 'auto';
+      $('roleCh2').value = 'auto';
+      session.resetCalibrationOverride();
+      await applyAllSettingsFromModal();
+      syncCalibrationReadout();
     }
   };
 
-  // Candidate Card Close & Add Note Buttons
+  // Topbar Product / Stroke Quick Selector
+  $('prodPresetQuick').onchange = async () => {
+    const preset = getProductPresetById($('prodPresetQuick').value);
+    if (preset.id !== 'custom') {
+      $('prodFamily').value = preset.family;
+      $('prodStrokeMm').value = preset.strokeMm ? String(preset.strokeMm) : '';
+      $('prodFsV').value = preset.fullScaleV ? String(preset.fullScaleV) : '';
+      if (preset.resistanceKOhm) $('prodResKOhm').value = String(preset.resistanceKOhm);
+    } else {
+      $('prodFamily').value = 'Genel';
+      $('prodStrokeMm').value = '';
+      $('prodFsV').value = '';
+      $('prodResKOhm').value = '';
+    }
+    if (session) {
+      session.setProductConfig(getCurrentProductConfigFromDom());
+      updateMetadataAndHeader();
+      renderFindingsTab();
+      updateCursorReadout();
+      if (selectedCandidate) {
+        const refreshed = getAllFindings().find(x => x.id === selectedCandidate.id) || selectedCandidate;
+        showCandidateCard(refreshed);
+      }
+      await refreshPlotPreservingViewport();
+    }
+    persistSettings();
+  };
+
+  // Reference Profile Creation & Deletion (Layer B)
+  $('createRefProfileBtn').onclick = async () => {
+    if (!session) return;
+    const prof = buildReferenceProfileFromSession(session, getCurrentProductConfigFromDom());
+    savedRefProfiles.push(prof);
+    renderRefProfileOptions(prof.id);
+    session.setReferenceProfile(prof);
+    persistSettings();
+    renderFindingsTab();
+    updateMetadataAndHeader();
+  };
+
+  $('deleteRefProfileBtn').onclick = async () => {
+    const selId = $('refProfileSelect').value;
+    if (!selId) return;
+    savedRefProfiles = savedRefProfiles.filter(p => p.id !== selId);
+    renderRefProfileOptions('');
+    if (session) {
+      session.setReferenceProfile(null);
+      renderFindingsTab();
+    }
+    persistSettings();
+  };
+
+  $('refProfileSelect').onchange = async () => {
+    renderRefProfileOptions($('refProfileSelect').value);
+    if (session) {
+      const prof = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
+      session.setReferenceProfile(prof);
+      renderFindingsTab();
+    }
+    persistSettings();
+  };
+
+  // Scan mode preset updates manual default fields smoothly inside Settings
+  $('scanModeSelect').onchange = () => {
+    const preset = SENSITIVITY_PRESETS[$('scanModeSelect').value] || SENSITIVITY_PRESETS.balanced;
+    $('scanSpikeMv').value = String(preset.spikeMinMv);
+    $('scanDropoutMv').value = String(preset.stepMinMv);
+    $('scanInstabMv').value = String(preset.thickMinMv);
+    $('scanSustainedMv').value = String(preset.sustainedRippleMinMv);
+  };
+
+  // Instant Axis Mode Toggle in Tab 1 Subbar
+  $('axisModeToggleBtn').onclick = async () => {
+    $('upperAxisMode').value = $('upperAxisMode').value === 'dual' ? 'shared' : 'dual';
+    updateAxisToggleLabel();
+    await refreshPlotPreservingViewport();
+    await fitY();
+    persistSettings();
+  };
+
+  // Selected Region Card Buttons
   $('candCardCloseBtn').onclick = () => showCandidateCard(null);
+  $('candCardGoFindingsBtn').onclick = () => switchTab('findings');
   $('candCardMarkBtn').onclick = () => {
     if (!session || !selectedCandidate) return;
     const item = selectedCandidate;
@@ -1552,45 +2392,17 @@ export async function initApp() {
     marks.push({
       a: item.startX,
       b: item.endX,
-      channel: item.channelName,
+      channel: (item.channels || [item.channelName]).join('+'),
       startFrame: item.frameNumber,
       startSample: item.startSampleNumber,
       endFrame: item.frameNumber,
       endSample: item.endSampleNumber,
       axisType: 'nominal_time_s',
       verdict: `İnceleme Adayı (${item.categoryLabel})`,
-      note: `${item.channelName} Kare ${item.frameNumber} #${item.peakSampleNumber}: ${devMv.toFixed(0)} mV`
+      note: `${item.channelName} K${item.frameNumber} #${item.peakSampleNumber}: ${devMv.toFixed(0)} mV`
     });
     renderMarksTable();
     Plotly.relayout('plot', { shapes: buildShapes() });
-  };
-
-  // Optional Product Info Panel (Section 7)
-  $('prodApplyBtn').onclick = async () => {
-    if (!session) return;
-    session.setProductConfig({
-      strokeMm: Number($('prodStrokeMm').value) || null,
-      fullScaleV: Number($('prodFsV').value) || null,
-      toleranceMv: Number($('prodTolMv').value) || null
-    });
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    updateCursorReadout();
-    if (selectedCandidate) showCandidateCard(selectedCandidate);
-    await refreshPlotPreservingViewport();
-  };
-
-  $('prodClearBtn').onclick = async () => {
-    if (!session) return;
-    $('prodStrokeMm').value = '';
-    $('prodFsV').value = '';
-    $('prodTolMv').value = '';
-    session.setProductConfig({ strokeMm: null, fullScaleV: null, toleranceMv: null });
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    updateCursorReadout();
-    if (selectedCandidate) showCandidateCard(selectedCandidate);
-    await refreshPlotPreservingViewport();
   };
 
   // File Input & Drag-and-Drop
@@ -1626,10 +2438,11 @@ export async function initApp() {
     }
   };
 
-  // Navigation Controls
+  // Scope Navigation Controls
   $('reset').onclick = async () => {
     if (!session) return;
     showCandidateCard(null);
+    y2range = null;
     await zoomX(session.extent[0], session.extent[1], null);
     await fitY();
   };
@@ -1641,28 +2454,6 @@ export async function initApp() {
   $('prevClue').onclick = () => stepClue(-1);
   $('nextClue').onclick = () => stepClue(1);
 
-  // Advanced View & Analysis Mode Selectors
-  $('dragModeSelect').onchange = () => refreshPlotPreservingViewport();
-  $('upperAxisMode').onchange = async () => {
-    await refreshPlotPreservingViewport();
-    await fitY();
-  };
-  $('lowerMode').onchange = () => {
-    y2range = null;
-    refreshPlotPreservingViewport();
-  };
-
-  $('blockSizeSelect').onchange = async () => {
-    if (!session) return;
-    session.setBlockSize(Number($('blockSizeSelect').value));
-    currentClueCursorIndex = -1;
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    renderSampleInspector(inspectedNeighborhood.frameIndex, 0, session.blockSize, null);
-    await refreshPlotPreservingViewport();
-  };
-
-  // Y-Axis & Display V/div Controls
   $('autoY').onclick = () => fitY();
   $('ch1Y').onclick = () => fitY(0);
   $('ch2Y').onclick = () => fitY(1);
@@ -1687,16 +2478,35 @@ export async function initApp() {
     });
   };
 
-  $('plot').addEventListener('dblclick', () => {
-    Plotly.relayout('plot', { 'yaxis.dtick': null, 'yaxis.tickmode': 'auto' });
-  });
-
-  // View Overlay Checkboxes
-  $('bounds').onchange = () => Plotly.relayout('plot', { shapes: buildShapes() });
-  $('showCluePins').onchange = () => refreshPlotPreservingViewport();
-  $('showMarkers').onchange = () => refreshPlotPreservingViewport();
-  $('showTrend').onchange = () => refreshPlotPreservingViewport();
-  $('detailedStats').onchange = () => updateStats();
+  // Instant Setting Live Updates
+  $('upperAxisMode').onchange = async () => {
+    updateAxisToggleLabel();
+    await refreshPlotPreservingViewport();
+    await fitY();
+    persistSettings();
+  };
+  $('lowerMode').onchange = () => {
+    y2range = null;
+    refreshPlotPreservingViewport();
+    persistSettings();
+  };
+  $('bounds').onchange = () => {
+    if (activeTab === 'review') Plotly.relayout('plot', { shapes: buildShapes() });
+    else plotDirty = true;
+    persistSettings();
+  };
+  $('showCluePins').onchange = () => {
+    refreshPlotPreservingViewport();
+    persistSettings();
+  };
+  $('showMarkers').onchange = () => {
+    refreshPlotPreservingViewport();
+    persistSettings();
+  };
+  $('showTrend').onchange = () => {
+    refreshPlotPreservingViewport();
+    persistSettings();
+  };
   $('onlyNotableSamples').onchange = () =>
     renderSampleInspector(
       inspectedNeighborhood.frameIndex,
@@ -1705,19 +2515,10 @@ export async function initApp() {
       inspectedNeighborhood.peakSampleNumber
     );
 
-  // Channel Role Selectors
-  const onRoleChange = async () => {
-    if (!session) return;
-    const r1 = $('roleCh1').value;
-    const r2 = $('roleCh2').value;
-    session.setChannelRole(0, r1 === 'auto' ? null : r1);
-    session.setChannelRole(1, r2 === 'auto' ? null : r2);
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    await refreshPlotPreservingViewport();
-  };
-  $('roleCh1').onchange = onRoleChange;
-  $('roleCh2').onchange = onRoleChange;
+  // Findings Tab Filters
+  $('candFilterTier').onchange = () => renderFindingsTab();
+  $('candFilterCh').onchange = () => renderFindingsTab();
+  $('candFilterCat').onchange = () => renderFindingsTab();
 
   // Dual Cursor (A/B) Controls
   $('cursorABtn').onclick = () => {
@@ -1742,7 +2543,7 @@ export async function initApp() {
     await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
   };
 
-  // Manual Calibration Controls
+  // Manual Calibration Controls in Settings Modal
   $('calGroup').onchange = syncCalibrationReadout;
   $('calApply').onclick = async () => {
     if (!session) return;
@@ -1753,7 +2554,7 @@ export async function initApp() {
     syncCalibrationReadout();
     updateMetadataAndHeader();
     renderFlagsTable();
-    renderAnalysisTables();
+    renderFindingsTab();
     await refreshPlotPreservingViewport();
   };
   $('calReset').onclick = async () => {
@@ -1763,11 +2564,11 @@ export async function initApp() {
     syncCalibrationReadout();
     updateMetadataAndHeader();
     renderFlagsTable();
-    renderAnalysisTables();
+    renderFindingsTab();
     await refreshPlotPreservingViewport();
   };
 
-  // Companion CSV Cross-Check Input
+  // Companion CSV Cross-Check Input in Tab 3
   $('csvCheckFile').onchange = async e => {
     const f = e.target.files[0];
     if (!f || !session) return;
@@ -1777,66 +2578,11 @@ export async function initApp() {
       session.setCompanionCSV(csvRec);
       syncCalibrationReadout();
       updateMetadataAndHeader();
+      renderFindingsTab();
       await refreshPlotPreservingViewport();
     } catch (err) {
       $('err').textContent = `CSV doğrulama hatası: ${err.message}`;
     }
-  };
-
-  // Candidate Scanner Sensitivity Preset & Filters
-  $('scanModeSelect').onchange = async () => {
-    if (!session) return;
-    const mode = $('scanModeSelect').value;
-    const preset = SENSITIVITY_PRESETS[mode] || SENSITIVITY_PRESETS.sensitive;
-    $('scanSpikeMv').value = preset.outlierMinMv;
-    $('scanDropoutMv').value = preset.dropoutMinMv;
-    $('scanInstabMv').value = preset.instabilityMinMv;
-    $('scanRefMv').value = preset.refSwingMinMv;
-    session.updateScannerOptions(preset);
-    currentClueCursorIndex = -1;
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    await refreshPlotPreservingViewport();
-  };
-
-  const onFilterChange = async () => {
-    currentClueCursorIndex = -1;
-    renderAnalysisTables();
-    if ($('showCluePins').checked) {
-      await refreshPlotPreservingViewport();
-    }
-  };
-  $('candFilterCh').onchange = onFilterChange;
-  $('candFilterSev').onchange = onFilterChange;
-  $('candFilterCat').onchange = onFilterChange;
-
-  $('scanApply').onclick = async () => {
-    if (!session) return;
-    session.updateScannerOptions({
-      outlierMinMv: Math.max(10, Number($('scanSpikeMv').value) || 165),
-      dropoutMinMv: Math.max(20, Number($('scanDropoutMv').value) || 240),
-      instabilityMinMv: Math.max(20, Number($('scanInstabMv').value) || 215),
-      refSwingMinMv: Math.max(40, Number($('scanRefMv').value) || 280)
-    });
-    currentClueCursorIndex = -1;
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    await refreshPlotPreservingViewport();
-  };
-
-  $('scanReset').onclick = async () => {
-    if (!session) return;
-    $('scanModeSelect').value = 'sensitive';
-    const preset = SENSITIVITY_PRESETS.sensitive;
-    $('scanSpikeMv').value = preset.outlierMinMv;
-    $('scanDropoutMv').value = preset.dropoutMinMv;
-    $('scanInstabMv').value = preset.instabilityMinMv;
-    $('scanRefMv').value = preset.refSwingMinMv;
-    session.updateScannerOptions(DEFAULT_SCANNER_OPTIONS);
-    currentClueCursorIndex = -1;
-    updateMetadataAndHeader();
-    renderAnalysisTables();
-    await refreshPlotPreservingViewport();
   };
 
   // Marking & Annotations
@@ -1847,10 +2593,16 @@ export async function initApp() {
       $('markNoteInput').select();
     }
   };
+  $('addMarkFromFindingsBtn').onclick = async () => {
+    await switchTab('review');
+    $('markForm').classList.add('open');
+    $('markNoteInput').focus();
+    $('markNoteInput').select();
+  };
   $('markCancelBtn').onclick = () => {
     $('markForm').classList.remove('open');
   };
-  $('markSaveBtn').onclick = () => {
+  $('markSaveBtn').onclick = async () => {
     if (!session) return;
     const note = $('markNoteInput').value.trim() || 'İncelenecek bölge';
     const verdict = $('markVerdict').value;
@@ -1870,11 +2622,15 @@ export async function initApp() {
     });
     $('markForm').classList.remove('open');
     renderMarksTable();
-    Plotly.relayout('plot', { shapes: buildShapes() });
+    if (activeTab === 'review') {
+      await Plotly.relayout('plot', { shapes: buildShapes() });
+    } else {
+      plotDirty = true;
+    }
   };
 
   // CSV Exports
-  $('export').onclick = () => {
+  const triggerNotesExport = () => {
     if (!session) return;
     const csvContent = exportAnnotationsCSV(session, marks);
     const url = URL.createObjectURL(new Blob([csvContent], { type: 'text/csv;charset=utf-8' }));
@@ -1884,6 +2640,8 @@ export async function initApp() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  $('export').onclick = triggerNotesExport;
+  $('exportNotesBtn').onclick = triggerNotesExport;
 
   $('rawExport').onclick = () => {
     if (!session) return;
@@ -1900,8 +2658,12 @@ export async function initApp() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // Keyboard Shortcuts
+  // Keyboard Shortcuts & ESC handlers
   document.addEventListener('keydown', async e => {
+    if (e.key === 'Escape' && backdrop.classList.contains('open')) {
+      closeSettings();
+      return;
+    }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (!session) return;
@@ -1930,12 +2692,13 @@ export async function initApp() {
     } else if (e.key === 'r' || e.key === 'R') {
       e.preventDefault();
       showCandidateCard(null);
+      y2range = null;
       await zoomX(session.extent[0], session.extent[1], null);
       await fitY();
     }
   });
 
-  // Fullscreen Support (FR-09: keeps main plot, lower plot, legend, and scale/center controls together)
+  // Fullscreen Support preserving X/Y viewport across transitions
   const scopeShell = $('scopeShell');
   const fullscreenButton = $('fullscreen');
   function scopeExpanded() {
@@ -1946,13 +2709,22 @@ export async function initApp() {
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
       const p = $('plot');
-      if (!p || !p._fullLayout) return;
+      if (!p || !p._fullLayout || activeTab !== 'review') return;
       const targetH = scopeExpanded()
-        ? Math.max(360, p.clientHeight)
-        : Math.max(540, window.innerHeight - 122);
-      Plotly.relayout(p, { height: targetH, autosize: true })
+        ? Math.max(360, p.parentElement.clientHeight)
+        : Math.max(520, window.innerHeight - 165);
+      changingPlot = true;
+      Plotly.relayout(p, {
+        height: targetH,
+        autosize: true,
+        'xaxis.range': view,
+        'yaxis.range': yrange
+      })
         .then(() => Plotly.Plots.resize(p))
-        .catch(console.warn);
+        .catch(console.warn)
+        .finally(() => {
+          changingPlot = false;
+        });
     });
   }
   function updateScopeFullscreenState() {
@@ -1962,6 +2734,7 @@ export async function initApp() {
     resizeScope();
   }
   fullscreenButton.onclick = async () => {
+    if (activeTab !== 'review') await switchTab('review');
     if (document.fullscreenElement === scopeShell) {
       await document.exitFullscreen();
       return;
@@ -1996,6 +2769,7 @@ export async function initApp() {
     }).observe(scopeShell);
   }
 
+  // WebView2 Safe File Transfer Listener
   async function handleWebMessageFile(msg) {
     if (!msg || typeof msg.name !== 'string' || typeof msg.gzipBase64 !== 'string') return;
     try {
@@ -2028,6 +2802,7 @@ export async function initApp() {
     });
   }
 
+  // Initial Recording Boot (Embedded Fixtures or Empty Production State)
   const embeddedMap = window.__WF_EMBEDDED_FIXTURES__ || {};
   const availableKeys = Object.keys(embeddedMap);
 
@@ -2035,19 +2810,18 @@ export async function initApp() {
     const initialRec = await loadEmbeddedFixture('SAMPLE_NOISY');
     await loadRecording(initialRec);
   } else {
-    // Production build without embedded company demo fixtures
     const demoSel = $('demo');
     demoSel.replaceChildren();
     const emptyOpt = document.createElement('option');
     emptyOpt.value = '';
     emptyOpt.textContent = '— Çalışma Dosyası —';
     demoSel.append(emptyOpt);
-    if (demoSel.parentElement) {
-      demoSel.parentElement.style.display = 'none';
+    if ($('demoWrap')) {
+      $('demoWrap').style.display = 'none';
     }
     $('sourceBadge').className = 'badge badge-status';
     $('sourceBadge').textContent = 'Dosya Bekleniyor';
-    $('statsText').textContent =
+    $('compactChannelStrip').textContent =
       "Kayıt açılmadı — '📂 Dosya Aç' ile .REC / .CSV seçin veya pencereye sürükleyip bırakın.";
     await Plotly.react(
       'plot',
@@ -2055,7 +2829,7 @@ export async function initApp() {
       {
         paper_bgcolor: '#ffffff',
         plot_bgcolor: '#ffffff',
-        margin: { l: 64, r: 18, t: 24, b: 42 },
+        margin: { l: 62, r: 16, t: 26, b: 40 },
         xaxis: { title: 'Nominal kayıt süresi (s)', range: [0, 1], gridcolor: '#e2e8f0' },
         yaxis: { domain: [0.32, 1], title: 'Gerilim (V)', range: [0, 10], gridcolor: '#e2e8f0' },
         yaxis2: { domain: [0, 0.24], title: 'Yerel dalgalanma (mV)', range: [0, 200], gridcolor: '#e2e8f0' },
@@ -2073,6 +2847,7 @@ export async function initApp() {
       },
       PLOTLY_CONFIG
     );
+    ensurePlotListeners();
   }
 
   if (window.chrome && window.chrome.webview) {

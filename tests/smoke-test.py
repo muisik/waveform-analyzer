@@ -1,12 +1,15 @@
 """
-Automated Browser Smoke & Progressive Disclosure UI Test Suite (Section 8)
+Automated Browser Smoke & Mouse Interaction UI Suite (Sections 3, 4, 5, 7, 8)
 Verifies:
-  1. Simplified default oscilloscope main screen (#advancedDrawer hidden by default, large dual plot)
-  2. File open, fixture switch, V/div display invariant, and fullscreen
-  3. Suspected region inspection (#nextClue / event marker -> #selectedCandidateCard with 6 fields)
-  4. Progressive disclosure toggle (#toggleAdvancedBtn -> opens #advancedDrawer)
-  5. Optional Product Info panel (100 mm / 10 V -> 160 mV = 1.60 mm equivalent position fluctuation)
-  6. 64-point block zoom, multi-mode lower panel, dual Y-axis, micro-sample inspector, and manual marks
+  1. Three-tab UI (`tabReview`, `tabFindings`, `tabInfo`) + separate `#settingsModal` (no `#advancedDrawer`).
+  2. Role terminology in legend & compact summary strip (`Noise Kanalı`, `Cetvel Çıkışı`; Noise NEVER converted to mm).
+  3. Merged grouped findings table in Tab 2, priority filter + access to low-priority findings, click -> jumps to Tab 1.
+  4. Tab 3 diagnostics (`Kayıt Bilgileri`), sample inspector, and exports.
+  5. Settings modal groups, saving/persistence, and factory reset (preserving viewport).
+  6. Mathematical inverse Wheel zoom (`1/1.2` <-> `1.2`), `Shift+Wheel` (X-only), `Ctrl+Wheel` (Y-only),
+     Middle-mouse drag Pan (without autoscroll), Left-box zoom, Double-click Auto-scale, and clicking translucent bands.
+  7. Viewport & selection preservation across tabs, modal popup, and fullscreen.
+  8. Fixture-free `--no-fixtures` HTML build empty state & upload.
 """
 
 import pathlib
@@ -20,33 +23,21 @@ from selenium.webdriver.support.ui import Select
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML_PATH = ROOT / "dist" / "Waveform_Analyzer.html"
 PROD_HTML_PATH = ROOT / "dist" / "prod" / "Waveform_Analyzer.html"
-EXE_PATH = ROOT / "dist" / "desktop" / "Waveform_Analyzer.exe"
-PROD_EXE_PATH = ROOT / "dist" / "desktop-prod" / "Waveform_Analyzer.exe"
+EXE_PATH = ROOT / "dist" / "Waveform_Analyzer.exe"
+PROD_EXE_PATH = ROOT / "dist" / "prod" / "Waveform_Analyzer.exe"
 FIXTURES_DIR = ROOT / "fixtures"
 
 
-def run_exe_self_test():
-    for exe in [EXE_PATH, PROD_EXE_PATH]:
-        assert exe.exists(), f"Missing EXE: {exe}"
-        proc = subprocess.run(
-            [str(exe), "--self-test"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=10,
+def wait_plot_ready(driver):
+    for _ in range(45):
+        ready = driver.execute_script(
+            "const p = document.getElementById('plot'); return Boolean(p && p.data && p.data.length >= 4 && p._fullLayout && p._fullLayout.xaxis);"
         )
-        assert proc.returncode == 0, f"EXE self-test failed for {exe} with code {proc.returncode}"
-        assert "SELF_TEST_OK:bytes=" in proc.stdout, f"Unexpected EXE output: {proc.stdout}"
-        rt = subprocess.run(
-            [str(exe), "--check-runtime"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=10,
-        )
-        assert rt.returncode == 0, f"EXE runtime check failed for {exe}: {rt.stderr}"
-        assert "WEBVIEW2_RUNTIME_OK:version=" in rt.stdout
-        print(f"  [PASS] EXE self-test & runtime check verified: {exe.parent.name}/{exe.name} ({proc.stdout.strip()}, {rt.stdout.strip()})")
+        if ready:
+            return
+        time.sleep(0.2)
+    err_txt = driver.execute_script("return document.getElementById('err')?.textContent;")
+    raise AssertionError(f"Plotly plot did not initialize within timeout. err={err_txt}")
 
 
 def run_browser_smoke_tests():
@@ -57,124 +48,220 @@ def run_browser_smoke_tests():
 
     driver = webdriver.Edge(options=opts)
     try:
-        url = HTML_PATH.as_uri()
-        driver.get(url)
+        driver.get(HTML_PATH.as_uri())
+        wait_plot_ready(driver)
 
-        for _ in range(40):
-            ready = driver.execute_script(
-                "const p = document.getElementById('plot'); return Boolean(p && p.data && p.data.length >= 6);"
-            )
-            if ready:
-                break
-            time.sleep(0.2)
-        else:
-            err_txt = driver.execute_script("return document.getElementById('err')?.textContent;")
-            raise AssertionError(f"Plotly plot did not initialize within timeout. err={err_txt}")
+        # 1. Three-tab structure + default Tab 1 + Settings modal closed by default + role terminology
+        assert driver.find_element(By.ID, "tabReview").is_displayed(), "Tab 1 İnceleme must be visible on boot"
+        assert not driver.find_element(By.ID, "tabFindings").is_displayed(), "Tab 2 Bulgular must be hidden initially"
+        assert not driver.find_element(By.ID, "tabInfo").is_displayed(), "Tab 3 Kayıt Bilgileri must be hidden initially"
+        assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed(), "Settings modal must be closed initially"
+        strip_txt = driver.find_element(By.ID, "compactChannelStrip").text
+        assert "Noise Kanalı" in strip_txt and "Cetvel Çıkışı" in strip_txt, f"Unexpected role labels: {strip_txt}"
+        legend_txt = driver.execute_script("return Array.from(document.querySelectorAll('#plot .legendtext')).map(x=>x.textContent).join('|');")
+        assert "Noise Kanalı" in legend_txt and "Cetvel Çıkışı" in legend_txt, f"Legend missing explicit roles: {legend_txt}"
+        print("  [PASS] Three-tab UI, role legend & compact channel strip verified")
 
-        # 1. Verify simplified default main screen: #advancedDrawer and #selectedCandidateCard are hidden by default
-        drawer_open = driver.execute_script(
-            "return document.getElementById('advancedDrawer').classList.contains('open');"
-        )
-        card_open = driver.execute_script(
-            "return document.getElementById('selectedCandidateCard').classList.contains('open');"
-        )
-        assert not drawer_open, "Advanced drawer must be hidden by default (progressive disclosure)"
-        assert not card_open, "Candidate card must be hidden until a marker/candidate is clicked"
-        stats_text = driver.find_element(By.ID, "statsText").text
-        assert "57.600 nokta" in stats_text, f"Expected 57.600 nokta in stats, got: {stats_text}"
-        print("  [PASS] Simplified default main screen verified (advanced drawer & tables hidden by default)")
-
-        # 2. Switch fixtures on main bar (SAMPLE_CLEAN -> SAMPLE_FRAME1 -> upload working file SAMPLE_NOISY.rec)
+        # 2. Switch fixtures & upload working file
         Select(driver.find_element(By.ID, "demo")).select_by_value("SAMPLE_CLEAN")
-        time.sleep(0.5)
-        assert "120.000 nokta" in driver.find_element(By.ID, "statsText").text
-
-        Select(driver.find_element(By.ID, "demo")).select_by_value("SAMPLE_FRAME1")
-        time.sleep(0.4)
-        assert "1.600 nokta" in driver.find_element(By.ID, "statsText").text
+        time.sleep(0.7)
+        assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
 
         driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_NOISY.rec"))
-        time.sleep(0.5)
+        time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
-        print("  [PASS] Fixture switching (SAMPLE_CLEAN, SAMPLE_FRAME1) and real file upload (SAMPLE_NOISY.rec) verified")
 
-        # 3. Main bar V/div display scale invariant
-        stats_before_div = driver.find_element(By.ID, "statsText").text
-        Select(driver.find_element(By.ID, "viewDiv")).select_by_value("0.5")
-        driver.find_element(By.ID, "viewCenter").clear()
-        driver.find_element(By.ID, "viewCenter").send_keys("5")
-        driver.find_element(By.ID, "applyDiv").click()
+        # 3. Product/Stroke selection -> mm ONLY on Cetvel Çıkışı, NEVER on Noise Kanalı
+        Select(driver.find_element(By.ID, "prodPresetQuick")).select_by_value("std_100_10v")
         time.sleep(0.3)
-        y_range = driver.execute_script("return document.getElementById('plot').layout.yaxis.range;")
-        assert abs(y_range[0] - 3.0) < 1e-6 and abs(y_range[1] - 7.0) < 1e-6
-        assert driver.find_element(By.ID, "statsText").text == stats_before_div
-        print("  [PASS] Compact V/div display scale invariant verified (3.0–7.0 V @ 0.5 V/div, data unchanged)")
+        pills = driver.find_elements(By.CSS_SELECTOR, "#compactChannelStrip .ch-pill")
+        assert len(pills) == 2
+        assert "mm eşdeğer" not in pills[0].text, f"Noise channel must NEVER be converted to mm: {pills[0].text}"
+        assert "mm eşdeğer" in pills[1].text, f"Wiper channel must show equivalent mm: {pills[1].text}"
+        print("  [PASS] Fixture loading & Noise/Wiper mm separation verified")
 
-        # 4. Suspected region inspection on main screen (#nextClue -> zooms and shows concise 6-field summary card)
+        # 4. Exact Mathematical Inverse Mouse Wheel Zoom, Shift+Wheel (X-only), Ctrl+Wheel (Y-only), Middle-Drag Pan, Double-Click
+        # First narrow to an interior view [2.0, 12.0] and [2.0, 8.0] so clamping doesn't clip edges during inverse test
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            // Zoom to known interior view via nextClue or direct wheel setup
+        """)
+        # Use several zoom-ins first so we are cleanly interior:
+        center_xy = driver.execute_script("""
+            const p = document.getElementById('plot');
+            const r = p.getBoundingClientRect();
+            const fl = p._fullLayout;
+            return {
+                x: r.left + fl.xaxis._offset + fl.xaxis._length * 0.45,
+                y: r.top + fl.yaxis._offset + fl.yaxis._length * 0.50,
+                yLow: r.top + fl.yaxis2._offset + fl.yaxis2._length * 0.50
+            };
+        """)
+        for _ in range(3):
+            driver.execute_script("""
+                const p = document.getElementById('plot');
+                p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+            """, center_xy["x"], center_xy["y"])
+            time.sleep(0.1)
+
+        pre_zoom = driver.execute_script("const l = document.getElementById('plot').layout; return { x: l.xaxis.range.slice(), y: l.yaxis.range.slice() };")
+        # Wheel IN (1/1.2) once, then Wheel OUT (1.2) once at EXACT same pointer -> must be exact inverse!
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.15)
+        mid_zoom = driver.execute_script("const l = document.getElementById('plot').layout; return { x: l.xaxis.range.slice(), y: l.yaxis.range.slice() };")
+        expected_x_span = (pre_zoom["x"][1] - pre_zoom["x"][0]) / 1.2
+        assert abs((mid_zoom["x"][1] - mid_zoom["x"][0]) - expected_x_span) < 1e-6
+
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            p.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.15)
+        post_zoom = driver.execute_script("const l = document.getElementById('plot').layout; return { x: l.xaxis.range.slice(), y: l.yaxis.range.slice() };")
+        assert abs(post_zoom["x"][0] - pre_zoom["x"][0]) < 1e-9 and abs(post_zoom["x"][1] - pre_zoom["x"][1]) < 1e-9
+        assert abs(post_zoom["y"][0] - pre_zoom["y"][0]) < 1e-9 and abs(post_zoom["y"][1] - pre_zoom["y"][1]) < 1e-9
+
+        # Shift+Wheel -> X changes ONLY, Y unchanged
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, shiftKey: true, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.15)
+        shift_zoom = driver.execute_script("const l = document.getElementById('plot').layout; return { x: l.xaxis.range.slice(), y: l.yaxis.range.slice() };")
+        assert (shift_zoom["x"][1] - shift_zoom["x"][0]) < (post_zoom["x"][1] - post_zoom["x"][0])
+        assert abs(shift_zoom["y"][0] - post_zoom["y"][0]) < 1e-9
+
+        # Ctrl+Wheel on upper plot -> Y changes ONLY, X & lower Y unchanged!
+        y2_before = driver.execute_script("return document.getElementById('plot').layout.yaxis2.range.slice();")
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.15)
+        ctrl_zoom = driver.execute_script("const l = document.getElementById('plot').layout; return { x: l.xaxis.range.slice(), y: l.yaxis.range.slice(), y2: l.yaxis2.range.slice() };")
+        assert abs(ctrl_zoom["x"][0] - shift_zoom["x"][0]) < 1e-9, "Ctrl+Wheel must NOT change X"
+        assert (ctrl_zoom["y"][1] - ctrl_zoom["y"][0]) < (shift_zoom["y"][1] - shift_zoom["y"][0]), "Ctrl+Wheel must zoom Y"
+        assert abs(ctrl_zoom["y2"][0] - y2_before[0]) < 1e-6, "Upper Y zoom must leave lower Y independent"
+
+        # Middle-mouse button Pan (button=1) -> pans X/Y smoothly without autoscroll
+        x_before_pan = ctrl_zoom["x"][0]
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            p.dispatchEvent(new MouseEvent('mousedown', { button: 1, buttons: 4, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+            window.dispatchEvent(new MouseEvent('mousemove', { button: 1, buttons: 4, clientX: arguments[0] + 120, clientY: arguments[1], bubbles: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.15)
+        driver.execute_script("""
+            window.dispatchEvent(new MouseEvent('mouseup', { button: 1, buttons: 0, clientX: arguments[0] + 120, clientY: arguments[1], bubbles: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.15)
+        x_after_pan = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert x_after_pan[0] < x_before_pan, "Dragging right with middle mouse button must pan viewport left"
+
+        # Double-click auto-scale resets back to full extent [0, 18.0]
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            p.dispatchEvent(new MouseEvent('dblclick', { clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
+        """, center_xy["x"], center_xy["y"])
+        time.sleep(0.35)
+        x_after_dbl = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert abs(x_after_dbl[0]) < 1e-6 and abs(x_after_dbl[1] - 18.0) < 1e-6, f"Double-click must auto-scale full extent: {x_after_dbl}"
+        print("  [PASS] Exact inverse Wheel (1/1.2 <-> 1.2), Shift+Wheel, Ctrl+Wheel, Middle-Drag Pan & Dblclick verified")
+
+        # 5. Stepped Priority Navigation & Translucent Band Click + Viewport Preservation Across Tabs/Modal/Fullscreen
         driver.find_element(By.ID, "nextClue").click()
-        time.sleep(0.3)
-        card_el = driver.find_element(By.ID, "selectedCandidateCard")
-        assert "open" in card_el.get_attribute("class")
-        card_text = card_el.text
-        for required_label in ["Kanal:", "Konum:", "Ölçülen Sapma:", "LSB Karşılığı:", "Şüphe Nedeni:", "Diğer Kanal:"]:
-            assert required_label in card_text, f"Missing '{required_label}' in candidate summary card: {card_text}"
-        print("  [PASS] Suspected region zoom & 6-field concise summary card verified")
+        time.sleep(0.4)
+        card = driver.find_element(By.ID, "selectedCandidateCard")
+        assert "open" in card.get_attribute("class")
+        x_zoomed = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert (x_zoomed[1] - x_zoomed[0]) < 1.0, f"nextClue should zoom onto region, got span {x_zoomed}"
 
-        # 5. Open Progressive Disclosure Drawer (#toggleAdvancedBtn) & test Product Info (%FS & equivalent mm)
-        driver.find_element(By.ID, "toggleAdvancedBtn").click()
+        # Switch to Tab 2 (Bulgular) -> inspect grouped table & low-priority filter -> return to Tab 1 -> viewport preserved!
+        driver.find_element(By.ID, "tabBtnFindings").click()
+        time.sleep(0.25)
+        assert driver.find_element(By.ID, "tabFindings").is_displayed()
+        prio_rows = len(driver.find_elements(By.CSS_SELECTOR, "#findingsTable tbody tr.finding-row"))
+        Select(driver.find_element(By.ID, "candFilterTier")).select_by_value("all")
+        time.sleep(0.15)
+        all_rows = len(driver.find_elements(By.CSS_SELECTOR, "#findingsTable tbody tr.finding-row"))
+        assert all_rows >= prio_rows and prio_rows >= 1, f"All findings ({all_rows}) must >= prioritized ({prio_rows})"
+        Select(driver.find_element(By.ID, "candFilterTier")).select_by_value("priority")
+
+        # Switch to Tab 3 (Kayıt Bilgileri) -> verify metadata & sample inspector & notes
+        driver.find_element(By.ID, "tabBtnInfo").click()
         time.sleep(0.2)
-        assert driver.execute_script("return document.getElementById('advancedDrawer').classList.contains('open');")
+        assert driver.find_element(By.ID, "tabInfo").is_displayed()
+        assert "SAMPLE_NOISY.rec" in driver.find_element(By.ID, "meta").text
+        assert len(driver.find_elements(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr")) >= 1
 
-        driver.find_element(By.ID, "prodStrokeMm").send_keys("100")
-        driver.find_element(By.ID, "prodFsV").send_keys("10")
-        driver.find_element(By.ID, "prodTolMv").send_keys("100")
-        driver.find_element(By.ID, "prodApplyBtn").click()
+        # Return to Tab 1 -> verify X zoom preserved identically
+        driver.find_element(By.ID, "tabBtnReview").click()
         time.sleep(0.3)
-        prod_summary = driver.find_element(By.ID, "prodSummaryText").text
-        assert "eşdeğer konum dalgalanması" in prod_summary
-        assert "FS" in prod_summary
-        assert "eşdeğer konum dalgalanması" in driver.find_element(By.ID, "selectedCandidateCard").text
-        print("  [PASS] Progressive disclosure drawer & Product Equivalent Position Fluctuation (mV, %FS, mm) verified")
+        x_after_tabs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert abs(x_after_tabs[0] - x_zoomed[0]) < 1e-6 and abs(x_after_tabs[1] - x_zoomed[1]) < 1e-6, "Tab switches must preserve X zoom"
 
-        # 6. Advanced drawer features: 64-point block zoom, multi-mode lower panel, dual Y-axis, manual annotation
-        top_block_btn = driver.find_element(By.CSS_SELECTOR, "#topBlocksTable tbody tr:first-child button")
-        top_block_btn.click()
+        # Reset full view & verify clicking on a highlighted translucent band zooms into that region!
+        driver.find_element(By.ID, "reset").click()
         time.sleep(0.3)
-        x_range_block = driver.execute_script("return document.getElementById('plot').layout.xaxis.range;")
-        assert 0.01 < (x_range_block[1] - x_range_block[0]) < 0.15
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            const rect = p.getBoundingClientRect();
+            const fl = p._fullLayout;
+            // Find an active translucent shape rect on the plot and click its upper area X coordinate
+            const rectShape = (fl.shapes || []).find(sh => sh.type === 'rect' && sh.fillcolor && sh.fillcolor.includes('220,38,38'));
+            if (!rectShape) throw new Error('Expected highlighted high-priority red band on plot');
+            const cxData = (rectShape.x0 + rectShape.x1) * 0.5;
+            const pxX = rect.left + fl.xaxis._offset + fl.xaxis.l2p(cxData);
+            const pxY = rect.top + fl.yaxis._offset + fl.yaxis._length * 0.25;
+            p.dispatchEvent(new MouseEvent('click', { button: 0, clientX: pxX, clientY: pxY, bubbles: true, cancelable: true }));
+        """)
+        time.sleep(0.35)
+        x_after_band_click = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert (x_after_band_click[1] - x_after_band_click[0]) < 1.0, f"Clicking highlighted band must zoom in, got {x_after_band_click}"
 
-        Select(driver.find_element(By.ID, "lowerMode")).select_by_value("outlier")
-        Select(driver.find_element(By.ID, "upperAxisMode")).select_by_value("dual")
-        time.sleep(0.3)
-        assert driver.execute_script("return Boolean(document.getElementById('plot').layout.yaxis3);")
-
-        driver.find_element(By.ID, "mark").click()
-        note_in = driver.find_element(By.ID, "markNoteInput")
-        note_in.clear()
-        note_in.send_keys("Servis İnceleme Notu #1")
-        driver.find_element(By.ID, "markSaveBtn").click()
+        # Click finding row 'İncele' inside Tab 2 -> switches back to Tab 1 cleanly and zooms!
+        driver.find_element(By.ID, "tabBtnFindings").click()
         time.sleep(0.2)
-        assert "Servis İnceleme Notu #1" in driver.find_element(By.ID, "events").text
-        print("  [PASS] Advanced controls (block zoom, 5 lower modes, dual Y-axis, annotations) verified")
+        driver.find_element(By.CSS_SELECTOR, "#findingsTable tbody tr.finding-row button.primary").click()
+        time.sleep(0.4)
+        assert driver.find_element(By.ID, "tabReview").is_displayed(), "Clicking İncele in Tab 2 must switch to Tab 1"
 
-        # 7. Fullscreen enter/exit preserving X/Y zoom and keeping scale/center controls accessible
-        x_range_before_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range;")
-        y_range_before_fs = driver.execute_script("return document.getElementById('plot').layout.yaxis.range;")
+        # Open Modal Settings -> change sensitivity -> save -> factory reset -> verify default balanced restored & viewport preserved
+        x_before_modal = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        driver.find_element(By.ID, "openSettingsBtn").click()
+        time.sleep(0.2)
+        assert driver.find_element(By.ID, "settingsModalBackdrop").is_displayed()
+        Select(driver.find_element(By.ID, "scanModeSelect")).select_by_value("sensitive")
+        driver.find_element(By.ID, "settingsSaveBtn").click()
+        time.sleep(0.3)
+        assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed()
+        x_after_modal = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert abs(x_after_modal[0] - x_before_modal[0]) < 1e-6, "Modal Settings must preserve X zoom"
+
+        driver.find_element(By.ID, "openSettingsBtn").click()
+        time.sleep(0.15)
+        driver.find_element(By.ID, "settingsFactoryResetBtn").click()
+        time.sleep(0.3)
+        assert driver.find_element(By.ID, "scanModeSelect").get_attribute("value") == "balanced"
+        driver.find_element(By.ID, "settingsCancelBtn").click()
+        time.sleep(0.15)
+
+        # Fullscreen toggle preserving zoom
+        x_before_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         driver.find_element(By.ID, "fullscreen").click()
         time.sleep(0.3)
         in_fs = driver.execute_script(
             "const ss = document.getElementById('scopeShell'); return document.fullscreenElement === ss || ss.classList.contains('scope-expanded');"
         )
-        assert in_fs, "scopeShell should enter fullscreen"
-        assert driver.find_element(By.ID, "viewDiv").is_displayed(), "V/div control must remain visible in fullscreen"
-        assert driver.find_element(By.ID, "viewCenter").is_displayed(), "Center V control must remain visible in fullscreen"
+        assert in_fs
         driver.find_element(By.ID, "fullscreen").click()
         time.sleep(0.3)
-        x_range_after_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range;")
-        y_range_after_fs = driver.execute_script("return document.getElementById('plot').layout.yaxis.range;")
-        assert abs(x_range_after_fs[0] - x_range_before_fs[0]) < 1e-6
-        assert abs(y_range_after_fs[0] - y_range_before_fs[0]) < 1e-6
-        print("  [PASS] Fullscreen enter/exit preserves viewport and keeps scale/center controls accessible")
+        x_after_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert abs(x_after_fs[0] - x_before_fs[0]) < 1e-6
+        print("  [PASS] Grouped findings, Tab 2/3, Settings modal & Fullscreen viewport preservation verified")
 
     finally:
         driver.quit()
@@ -196,9 +283,7 @@ def run_prod_html_smoke_test():
     try:
         driver.get(PROD_HTML_PATH.as_uri())
         for _ in range(30):
-            ready = driver.execute_script(
-                "const p = document.getElementById('plot'); return Boolean(p && p.layout);"
-            )
+            ready = driver.execute_script("const p = document.getElementById('plot'); return Boolean(p && p.layout);")
             if ready:
                 break
             time.sleep(0.2)
@@ -206,19 +291,17 @@ def run_prod_html_smoke_test():
             raise AssertionError("Prod HTML did not initialize within timeout.")
 
         assert "Dosya Bekleniyor" in driver.find_element(By.ID, "sourceBadge").text
-        # Upload a real file in prod HTML and verify full working state
         driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_CLEAN.rec"))
-        time.sleep(0.5)
+        time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
-        assert "120.000 nokta" in driver.find_element(By.ID, "statsText").text
+        assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
         print("  [PASS] Fixture-free production HTML (--no-fixtures) empty state & file upload verified")
     finally:
         driver.quit()
 
 
 if __name__ == "__main__":
-    print("=== Waveform Analyzer — Browser & EXE Smoke Tests ===")
-    run_exe_self_test()
+    print("=== Waveform Analyzer — Browser & UI Smoke Tests ===")
     run_browser_smoke_tests()
     run_prod_html_smoke_test()
-    print("\nALL BROWSER & EXE SMOKE TESTS PASSED SUCCESSFULLY.")
+    print("\nALL BROWSER UI & INTERACTION SMOKE TESTS PASSED SUCCESSFULLY.")

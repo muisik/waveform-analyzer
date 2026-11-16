@@ -1,113 +1,87 @@
-# Waveform & Fault Candidate Analyzer — Teknik Teslim ve Mimari Raporu
+# Waveform & Adaptive Stability Analyzer — Teknik Teslim ve Mimari Raporu
 
 **Tarih:** 16 Kasım 2026  
-**Sürüm:** v1.1 (HTTP sunucusuz C# WinForms + WebView2 masaüstü mimarisi)
+**Sürüm:** v2.0 (Adaptif Çok Ölçekli Stabilite Analizi, Olay Gruplandırma, 3 Sekmeli Arayüz ve Tek Dosya EXE Dağıtımı)
 
 ---
 
 ## 1. Yönetici Özeti ve Çözülen Problem
 
-Teknik servis ve test laboratuvarlarında doğrusal potansiyometrik sensörlerin UNI-T UTD2152S-E osiloskobuyla kaydedilen `.rec` ve `.csv` çıkışlarını çevrimdışı incelemek, sinyali ham kod düzeyine kadar büyütmek ve doğal hareket / yön değişimi / kuantalama adımlarını gerçek elektriksel kararsızlık ve kontak kesintisi adaylarından ayırmak amacıyla **Waveform & Fault Candidate Analyzer** geliştirilmiştir.
+Teknik servis ve test laboratuvarlarında doğrusal potansiyometrik sensörlerin UNI-T UTD2152S-E osiloskobuyla kaydedilen `.rec` ve `.csv` çıkışlarını 2–5 dakikalık servis inceleme hedefi içinde hızlı ve güvenilir biçimde değerlendirmek için **Waveform Analyzer v2.0** geliştirilmiştir.
 
-Uygulama; **modüler kaynak kod (`src/*`)**, her tarayıcıda çalışan **bağımsız çevrimdışı HTML** (`dist/Waveform_Analyzer.html` ve örnek kayıtsız üretim sürümü `dist/prod/Waveform_Analyzer.html`) ve herhangi bir HTTP sunucusu, TCP dinleme portu veya harici tarayıcı süreci başlatmadan gerçek Windows penceresinde çalışan **WinForms + WebView2 masaüstü uygulaması** (`dist/desktop/Waveform_Analyzer.exe` ve `--no-fixtures` üretim sürümü `dist/desktop-prod/Waveform_Analyzer.exe`) olarak paketlenmiştir.
-
----
-
-## 2. Mimari Yapı ve Katman Ayrımı
-
-Temel mimari ve sinyal doğruluk ilkelerine uygun olarak 3 katmanlı mimari uygulanmıştır:
-
-1. **Katman 1 — Ham Kayıt ve Provenance (`src/io/rec-parser.js`, `src/io/csv-parser.js`):**
-   - Orijinal `.rec` ikili (binary) dosyasının 32 baytlık başlığı, `validFrameCount` (geçerli kare sayısı), her kare/kanalın 504 baytlık blok başlığı, `BigInt` (`uint64`) zaman sayaçları ve 1.600 adet `Uint8Array` ham ADC kodu hiçbir değişikliğe uğramadan saklanır.
-   - `SAMPLE_NOISY.rec` içindeki 37–75. slotlarda yer alan 39 adet eski (stale) kayıt bloğu aktif veriye dahil edilmez; ancak tanısal metadata (`staleSlotInfo`) içinde raporlanır.
-   - Gömülü örnek kayıtlar (`SAMPLE_CLEAN.rec`, `SAMPLE_NOISY.rec`, `SAMPLE_FRAME1.csv`) v0.6'daki ön-işlenmiş JSON yerine **orijinal ikili dosyaların kayıpsız GZip sıkıştırması** olarak gömülmüştür; açıldığında gerçek `parseREC` ve `parseCSV` katmanından geçer.
-
-2. **Katman 2 — Fiziksel Birime Dönüşüm ve Çapraz Doğrulama (`src/calibration/voltage.js`):**
-   - Varsayılan REC dönüşüm formülü:
-     - `step_V = V_per_div / 25` (`step_mV = V_per_div * 40`)
-     - `zero_code = 128 - offset_code`
-     - `voltage_V = (raw_code - zero_code) * step_V`
-   - Her kare ve kanal için dönüşüm izlenebilirlik statüsü tutulur:
-     - `csv_cross_checked`: Eşlik eden CSV ile tüm 3.200 noktada `≤ 1e-9 V` farkla doğrulanan kare (`SAMPLE_NOISY.rec` Kare 1 ↔ `SAMPLE_FRAME1.csv`).
-     - `file_metadata_inferred`: Dosya başlığındaki ölçek/ofset değerinden türetilen varsayılan dönüşüm.
-     - `manual_unverified`: Kullanıcının gelişmiş panelden belirli bir `(kanal, V/div, ofset)` grubuna uyguladığı manuel kalibrasyon.
-     - `csv_voltage`: CSV dosyasından doğrudan okunan fiziksel gerilim (ham kod uydurulmaz ve yeniden kalibre edilmez).
-
-3. **Katman 3 — Görünüm, Ölçüm İmleçleri ve Yardımcı Aday Analizi (`src/time/nominal-axis.js`, `src/analysis/local-variation.js`, `src/analysis/events.js`, `src/model/recording.js`, `src/ui/viewer.js`):**
-   - Osiloskop tipi `V/div` (`2 V/div` – `5 mV/div`), merkez gerilimi ve bölme sayısı (`8 div` / `10 div`) **yalnızca Y ekseni görünümünü** değiştirir; hiçbir ölçümü, istatistiği veya dışa aktarılan veriyi etkilemez.
-   - Komşu kareler arasına `null` ayırıcı konularak doğrulanmamış kare geçişlerinde yapay çizgi çekilmesi engellenir.
+Uygulama; **modüler kaynak kod (`src/*`)**, her tarayıcıda çalışan **bağımsız çevrimdışı HTML** (`dist/Waveform_Analyzer.html` ve örnek kayıtsız üretim sürümü `dist/prod/Waveform_Analyzer.html`) ve hiçbir HTTP sunucusu, TCP portu, harici tarayıcı süreci veya harici DLL yönetimi gerektirmeden tek bir dosya olarak dağıtılabilen **tek dosya Windows `.exe` uygulaması** (`dist/desktop/Waveform_Analyzer.exe` ve `--no-fixtures` üretim sürümü `dist/desktop-prod/Waveform_Analyzer.exe`) olarak paketlenmiştir.
 
 ---
 
-## 3. v0.6 Prototipinden Taşınan, İyileştirilen ve Değiştirilen Özellikler
+## 2. Mimari Yapı ve Temel Güncellemeler (v1.1 → v2.0)
 
-| Özellik / Alan | v0.6 Prototip Durumu | v1.1 Güncel Uygulama Durumu |
+| Bileşen | v1.1 Durumu | v2.0 Güncel Uygulama |
 |---|---|---|
-| **Varsayılan Ana Ekran ve Progressive Disclosure** | Tüm tablolar, kartlar ve analiz ayarları tek sayfada sürekli açıktı. | **Sade Osiloskop Ana Ekranı:** Varsayılan ekranda yalnızca kompakt üst kontrol çubuğu (*Dosya Aç, Örnek Seçimi, Tüm Kayıt, Oto Y / CH1 Y / CH2 Y, V/div + Merkez, A/B İmleç, Aday Gezinme, Tam Ekran, Gelişmiş Ayarlar*) ile ekranın büyük bölümünü kaplayan iki senkronize grafik bulunur. Beş analiz modu, blok genişliği, hassasiyet/eşik ayarları, Top 10 tablosu, şüpheli olay listesi, mikro-örnek denetçisi, REC metadata, manuel kalibrasyon, CSV çapraz doğrulaması, ürün bilgileri ve gelişmiş CSV dışa aktarma **varsayılan olarak gizli `⚙️ Gelişmiş Ayarlar` çekmecesi** altında toplanmıştır. |
-| **Alt panel tıklaması (FR-05)** | Alt yerel değişim grafiğine tıklanınca yalnızca 1.600 noktalık tam kareye (`0,5 s`) gidiyordu. | Tıklanan bloğa (`±1,5` blok bağlam penceresiyle) doğrudan yakınlaşır, bloğu mavi vurgu bandıyla işaretler ve Y eksenini sığdırır. |
-| **İki Nokta Ölçüm İmleci (FR-10)** | Yalnızca temel hover vardı; A/B imleci yoktu. | **A ve B İki Nokta Ölçüm İmleci** eklendi (`Shift+Tık = A`, `Alt+Tık = B` veya butonla seçim). `ΔV` (V/mV), `LSB` adım farkı, `Δt` (nominal ms) ve girilmişse `%FS` / eşdeğer `mm` dalgalanmasını canlı hesaplar. |
-| **Şüpheli Bölge / İnceleme Adayı Gösterimi** | Yalnızca ölçek/zaman bayrakları (`flags`) vardı; sinyal içi aday taraması yoktu. | Altı durum (*ani gerilim sıçraması, kontak kesintisi/seviye kopması, yerel kalınlık artışı, sürekli yüksek dalgalanma, referans/besleme kararsızlığı, ölçüm sınırına ulaşma*) arka planda birlikte taranır. Grafikte küçük, dikkat dağıtmayan işaretçiler gösterilir; tıklandığında ilgili bölgeye yakınlaşır ve 6 alanlı kısa özet kartı açar (*Kanal, Konum, Ölçülen Sapma, LSB Karşılığı, Şüphe Nedeni, Diğer Kanalın Eşzamanlı Davranışı*). İnceleme adayları kesin arıza hükmü olarak sunulmaz. |
-| **Eşdeğer Konum Dalgalanması (İsteğe Bağlı)** | Yoktu. | Gelişmiş çekmecedeki isteğe bağlı ürün bilgileri paneline *Etkin ölçüm stroku (mm)*, *Nominal çıkış gerilim aralığı (V)* ve *Teknik dalgalanma toleransı (mV)* girildiğinde gerilim dalgalanması `mV`, `%FS` ve eşdeğer `mm` konum dalgalanması olarak gösterilir (ölçülmüş mekanik konum veya lineerite hatası olarak adlandırılmaz). |
-| **Gelişmiş İnceleme Modları & Çift Y Ekseni** | Tek alt panel modu (`64` nokta `P5–P95`) ve tek ortak Y ekseni vardı. | `⚙️ Gelişmiş Ayarlar` çekmecesi altında **5 Alt Panel Analiz Modu**, **5 Blok Genişliği (`16–256` nokta)**, **Bağımsız Çift Dikey Eksen (`CH1 Sol V · CH2 Sağ V`)**, **Fare Modu Seçici** ve **Mikro-Örnek & ADC Çift Denetçisi** sunulur. |
-| **Kanal Rolü Önerisi (FR-06, Böl. 7)** | Yoktu. | Veri yayılımı ve eğim davranışından otomatik rol önerisi (`Besleme / Referans Adayı`, `Cetvel Çıkışı Adayı`, kısa/sabit veride güvenli `Bilinmiyor`) ve kullanıcı rol seçimi eklendi. |
-| **Gömülü Demo Verileri (FR-16)** | 1,28 MB ön-işlenmiş JSON (`SAMPLES`), `SAMPLE_FRAME1.csv` eksikti, çalışma dosyası ayrımı yoktu. | Gerçek ikili `SAMPLE_CLEAN.rec`, `SAMPLE_NOISY.rec` ve `SAMPLE_FRAME1.csv` dosyaları kayıpsız GZip olarak gömüldü; başlıkta açık **`Örnek Fixture`** vs **`Çalışma Dosyası`** rozeti gösterilir. |
-| **Performans & 3,2M Nokta Kapasitesi** | Her nokta için 5 elemanlı JS dizisi (`customdata`) üretiliyordu; büyük kayıtlarda yüksek bellek tüketimi. | `Uint8Array` / `Float64Array` ve `O(1)` indeks tabanlı nokta okuma (`inspectPoint`). 150.000 nokta üstü görünümde kare sınırlarını ve min/max zirvelerini koruyan **render-only zarf azaltma**, yakınlaşınca **%100 ham noktalar**. |
-| **Masaüstü Dağıtım (`.exe`)** | Sadece HTML dosyasıydı (v1.0'da geçici localhost HTTP + harici tarayıcı `--app` başlatıcısı kullanılıyordu). | **Gerçek C# WinForms + WebView2 Penceresi (`dist/desktop/` ve `dist/desktop-prod/`):** HTTP sunucusu, `TcpListener` ve harici Edge/Chrome süreci kaldırıldı. Gömülü GZip HTML (~5 MB), `WebResourceRequested` üzerinden bellek içi `https://app.waveform.local/index.html` sanal kaynağından sunulur; tüm dış ağ istekleri engellenir. Dosya açma, komut satırı argümanı, sürükle-bırak, `F11` tam ekran ve `DownloadStarting` ile güvenli CSV kaydetme desteklenir. Örnek kayıtların gömülmediği `--no-fixtures` üretim paketi ayrı olarak derlenir. |
+| **Kullanıcı Arayüzü ve Akış** | Genişletilebilir alt gelişmiş çekmece + tek sayfa tabloları vardı. | **3 Sekmeli Tek Pencere Düzeni (`İnceleme`, `Bulgular`, `Kayıt Bilgileri`)** ve **ayrı Modal Ayarlar Penceresi (`⚙ Ayarlar`)**: Gelişmiş çekmece kaldırıldı. Varsayılan açılış ekranı maksimum boyutlu senkronize iki grafik, kompakt kanal özeti ve hızlı bulgu gezinmesine ayrıldı. Sekme/modal/tam-ekran geçişlerinde zoom durumu ve kanal görünürlüğü korunur. |
+| **Kanal Rolleri ve Terminoloji** | `Besleme / Sabit Referans` ve `Cetvel Çıkışı` isimlendirmesi kullanılıyordu; eşdeğer mm hesaplanırken iki kanal arasında rol kısıtı yoktu. | Terminoloji **`Noise Kanalı`** ve **`Cetvel Çıkışı`** olarak güncellendi. Otomatik rol tespiti ve manuel seçim korundu; elektriksel transfer fonksiyonu doğrulanmadığı için **`Noise Kanalı` gerilimi hiçbir zaman konum hatasına (`mm`) dönüştürülmez**. |
+| **Analiz Motoru (Katman A/B/C)** | Tek 64 noktalık blok taraması, bitişik blokları ayrı satır üretme ve `pairSpread` tetiklemeli `<1.0×` (`0,91×`, `0,94×`) yanlış kalınlaşma raporları. | **Örtüşen Çok Ölçekli Pencereler (`W = 16, 64, 256`, kare içi sınırlı):** `(kanal, rol, aktif mV/LSB adımı, hareket rejimi)` bazlı sağlam medyan/MAD referansları. Katman A (kayıt içi adaptif), Katman B (doğrulanmış sağlam referans profili karşılaştırması — `src/model/profiles.js`), Katman C (isteğe bağlı ürün toleransı). |
+| **Olay Gruplandırma ve Strok İlişkilendirme** | Bitişik bloklar ayrı ayrı 155 adaya kadar bölünüyordu. | Aynı kare içinde örtüşen/yakın olaylar (sinyal sessiz tabana dönmediyse) tek **İnceleme Bölgesi** altında birleştirilir; kare sınırları asla birleştirilmez. `Noise` anomalileri eşzamanlı `Cetvel Çıkışı` gerilim bölgesine göre gruplanarak tekrarlayan tahmini strok bölgesi olarak sunulur (eşzamanlılık/yön belirsizliği açıkça belirtilir). |
+| **Fare ve Grafik Etkileşimleri** | Standart Plotly scroll/drag kullanılıyordu. | Özel deterministik fare denetleyicisi: **Tekerlek** imleç merkezli oransal X+Y zoom (**`1/1.2` ↔ `1.2` tam matematiksel tersi**), **`Shift+Tekerlek`** sadece X, **`Ctrl+Tekerlek`** sadece Y (alt/üst bağımsız), **Orta Tuş sürükle** tarayıcı autoscroll'suz pan, **Sol sürükle** kutu zoom, **Çift Tık** otomatik ölçek, **Yarı saydam bölge bandı tıklaması** yakınlaştırma. |
+| **Masaüstü Dağıtım (`.exe`)** | `dist/desktop/` yanında 3 harici WebView2 DLL dosyası kopyalanıyordu. | **Tek Dosya EXE (`dist/desktop/Waveform_Analyzer.exe`, `1,84 MB`; `--no-fixtures` üretim `dist/desktop-prod/Waveform_Analyzer.exe`, `1,74 MB`):** Yönetilen DLL'ler RAM'den yüklenir (`AssemblyResolve`), doğal `WebView2Loader.dll` SHA-256 doğrulamasıyla yerel önbellekten pinlenir. Varsayılan son kullanıcı modunda `DevTools`, sağ-tık ve view-source kısayolları kapalıdır. |
 
 ---
 
-## 4. REC Formatı Araştırma Notları ve Bilinen Sınırlamalar (Known Limitations)
+## 3. Eski (v1.1) vs Yeni (v2.0) Algoritma Karşılaştırması
 
-1. **Gözlemlenen Blok Başlığı Alanları (504 Bayt):**
-   - `block + 0` (`uint32`): `1` (blok işaretçisi).
-   - `block + 8` (`uint64 LE`): Zaman sayacı (`SAMPLE_CLEAN` ve `SAMPLE_NOISY`'de ardışık kareler arası medyan fark `~396,6 ms`; aynı karede `CH2 − CH1` farkı `~ −67,6 µs`).
-   - `block + 20` (`uint16`): `32000` (olası iç donanım tampon boyutu adayı; doğrulanmadı).
-   - `block + 32` (`uint64 LE`): `50000000000` (`50 × 1e9`; `50 ms/div` zaman tabanı ile ilişkili aday alan).
-   - `block + 108` (`uint32`): `1600` (kayıtlı nokta sayısı).
-   - `block + 112` (`uint64 LE`): `500000000` (`/ 1e9 = 0,5 s` nominal pencere süresi).
-   - `block + 384` (`uint16`): Dikey ölçek seçici indeks adayı (`2 V/div` iken `10`, `1 V/div` iken `9`).
-   - `block + 386` (`uint16`): `mV/div` cinsinden dikey ölçek (`2000` → `2 V/div`, `1000` → `1 V/div`).
-   - `block + 398` (`int16`): Ham dönüşüm ofset kodu (`96` veya `50`).
-2. **Zaman Ekseni ve Çift Örnek Davranışı Sınırlamaları:**
-   - `40 kSa/s` örnekleme hızında 1.600 nokta `40 ms` ederken, ekran penceresi `50 ms/div × 10 = 0,5 s`'dir. Ayrıca `SAMPLE_NOISY` ilk karesinde `CH2` çiftlerinin `799/800`'ünde, `CH1` çiftlerinin `740/800`'ünde `v[2k] ≥ v[2k+1]` sıralaması gözlenmiştir. Bu durum cihazın ekran belleğine min/max çiftleri veya azaltılmış örnekler yazıyor olabileceğini gösterir.
-   - Bilinen frekanslı harici sinyal üreteciyle saha doğrulaması yapılana kadar X ekseni **nominal kayıt süresi** olarak tutulur ve µs düzeyinde olay süresi veya FFT/frekans spektrumu iddiasında bulunulmaz.
-3. **Masaüstü Çalışma Zamanı ve Mimari Sınırlamalar:**
-   - **Windows x64 ve WebView2 Runtime Gereksinimi:** Masaüstü `.exe` paketi Windows x64 ortamı için derlenir ve sistemde **Microsoft Edge WebView2 Runtime (Evergreen x64)** kurulu olmasını gerektirir (modern Windows 10/11 sistemlerde varsayılan olarak bulunur). Eksik olması durumunda uygulama sessizce çökmez; açıklayıcı bir hata penceresi açarak yerel `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` kurulum dosyasını çalıştırma veya bağımsız `.html` dosyasını açma seçeneği sunar.
-   - **Şeffaf DLL Yerleşimi (Sağlam Paketleme):** `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll` ve doğal kodlu `WebView2Loader.dll` (x64), çalışma anında `%TEMP%` klasörüne kırılgan çıkarma/gizleme hileleri yapılmadan şeffaf biçimde `dist/desktop/` (ve `dist/desktop-prod/`) klasöründe `.exe` ile yan yana tutulur. Bu nedenle `.exe` dosyası tek başına değil, bulunduğu klasörle birlikte kopyalanmalıdır (tek dosya ihtiyacı için `dist/Waveform_Analyzer.html` veya `dist/prod/Waveform_Analyzer.html` bağımsız HTML dosyaları mevcuttur).
-   - **WebView2 `NavigateToString` 2 MB Sınırı ve Sıfır HTTP/Güvenlik Garantisi:** Paketteki HTML yaklaşık 4,8–5,0 MB olduğu için `NavigateToString` kullanılamaz; bunun yerine uygulama içi `WebResourceRequested` dinleyicisi gömülü GZip HTML'i doğrudan bellek akışından (`https://app.waveform.local/index.html`) sunar ve diğer tüm dış/internet URİ'lerini HTTP 403 ile engeller. Dosya yüklemeleri HTML/JS içine metin enjekte edilerek değil, `JavaScriptSerializer` + `PostWebMessageAsJson` ikili GZip kanalından geçirilir.
-   - **Kullanıcı Profili Veri Klasörü:** WebView2 kullanıcı veri klasörü `%LOCALAPPDATA%\WaveformAnalyzer\WebView2` altında oluşturulur (salt okunur `Program Files` kurulumlarında yazma hatası oluşmasını engellemek için uygulama dizini dışındadır).
+Giderilen Bölüm 9 hataları:
+1. **`< 1.0×` Yanlış Kalınlaşma Etiketleri:** `local_thickness_increase` artık sadece kendi karşılaştırma metriğinde gerçekten `> 1.35×..1.45×` (ve MAD Z-skoru + çözünürlük sınırı) aşıldığında tetiklenir (`0` adet `≤1.0×` hatası). `pairSpread` farkları artık `local_instability` kararı üretmez.
+2. **Aktif Kalibrasyon ve CSV Çözünürlüğü:** Tüm analiz ve LSB hesapları aktif `frameConversionParams` kullanır; manuel kalibrasyon değişikliği her noktada tutarlı güncellenir. Başlığında çözünürlük olmayan CSV kayıtlarında `lsbEquivalent = null` bırakılır, hayali ADC adımı uydurulmaz.
+3. **ADC Doyum Hesabı & Ölçek Tutarlılığı:** `adc_saturation` sapması `clipCount × stepMv` yerine gerçek kare gerilim aralığını raporlar. Fiziksel öncelik skoru doğrudan mV / %FS genliği ile hesaplanır; aynı fiziksel sapma farklı `V/div` ayarında keyfi şiddet sıçraması yaşamaz.
+
+### Doğrulanmış Fixture Karşılaştırması
+
+| Kayıt | v1.1 Aday Sayısı (`Sensitive` / `Balanced` / `Strict`) | v2.0 Bulgu Sayısı (`Sensitive` / `Balanced` / `Strict`) | Vaka Doğrulama Özeti (`Balanced`) |
+|---|---|---|---|
+| **`SAMPLE_CLEAN.rec`** | `22` / `6` / `1` | `12` *(1 öncelikli + 11 düşük)* / `12` *(1 öncelikli)* / `1` | **F46 #987** (89–94 kod, **480 mV · 6,0 LSB**) tek `high` bölge `#929–1024` olarak en üstte; F61→F62 (`2→1 V/div`, `1,262 s`) ayrı sınır bayrağı (`flags`); `0` adet `≤1.0×` hatası. |
+| **`SAMPLE_NOISY.rec`** | `155` (`153 CH1, 2 CH2`) / `99` / `14` *(0.91×, 0.94× hatalı etiketler dahil)* | `49` *(37 öncelikli)* / `42` *(33 öncelikli, 134 tetik → 40 birleşik bölge)* / `41` *(12 yüksek)* | **F32 #1541** (`640 mV · 16,0 LSB` high), **F21 #465** (`560 mV · 14,0 LSB` high), **F8 #1459–1464** (`440 mV` **1 birleşik bölge `#1409–1472`**); CH2 tekrarlayan 1–2 LSB sadece `1 low` taban notu; `0` adet `≤1.0×` hatası. |
+| **`SAMPLE_FRAME1.csv`** | Rol belirsiz (`unknown`) | `1 low` (`160 mV · 2,0 LSB`, başlık adımı `80 mV`) | Kısa tek karede güvenli `Bilinmiyor` rolü; çözünürlüğü eksik CSV testinde `lsbEquivalent = null` doğrulandı. |
+
+> **Kısıtlama Notu:** Gerçek arızalı saha kayıtları henüz yetersiz olduğundan bulgular kesin arıza kararı değildir; sağlam referans profili ve ürün toleransları doğrulanana kadar yüksek öncelikli inceleme adaylarıdır.
 
 ---
 
-## 5. Çalıştırma, Derleme, Bağımlılıklar ve Test Talimatları
+## 4. Bağımlılıklar, Çalışma Zamanı Açılan Dosyalar ve Sınırlamalar
 
-### Masaüstü Uygulaması (`.exe`) ve Çevrimdışı `.html` Çalıştırma
-- **Windows Masaüstü Uygulaması (Tam Paket):** `dist/desktop/Waveform_Analyzer.exe` dosyasına çift tıklayın (gömülü örnek `.rec` kayıtlarını içerir). Uygulama yanındaki WebView2 yardımcı DLL dosyalarıyla (`Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll`) birlikte taşınmalıdır.
-- **Üretim Masaüstü Paketi (Örnek Kayıtsız / `--no-fixtures`):** `dist/desktop-prod/Waveform_Analyzer.exe` — örnek demo fixture dosyaları gömülmeden boş başlangıç durumunda açılır.
-- **Dosya Açma Yöntemleri:** Uygulama içi dosya seçici, komut satırı argümanı (`Waveform_Analyzer.exe "yol/kayit.rec"`) veya pencereye/EXE simgesine `.rec`/`.csv` sürükleyip bırakma desteklenir.
-- **Çevrimdışı Web Dosyası (`.html`):** `dist/Waveform_Analyzer.html` (örnek kayıtlı) veya `dist/prod/Waveform_Analyzer.html` (`--no-fixtures`) dosyalarını internet bağlantısı olmadan herhangi bir modern tarayıcıda doğrudan açabilirsiniz.
+- **Çalışma Zamanı Bağımlılıkları:**
+  - Windows (x64) ve işletim sisteminde yerleşik **.NET Framework 4.x (`v4.0.30319`)**.
+  - **Microsoft Edge WebView2 Runtime (Evergreen x64):** Modern Windows 10/11 sistemlerde mevcuttur. Eksikse başlangıçtaki diyalog çevrimdışı kurucu (`MicrosoftEdgeWebView2RuntimeInstallerX64.exe`) seçme veya acil çevrimdışı HTML açma seçeneği sunar.
+- **Paket İçi Açık Kaynak Kütüphaneler:**
+  - `Microsoft.Web.WebView2` (`1.0.3856.49`, BSD-3-Clause) ve `Plotly.js` (`3.3.1`, MIT) tamamen çevrimdışı gömülüdür (harici CDN/HTTP isteği yok; tüm harici ağ istekleri HTTP 403 ile engellenir).
+- **Tek Dosya EXE Davranışı ve Şeffaflık:**
+  - Yönetilen DLL'ler (`Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`) ve gömülü HTML (~5 MB GZip) çalışma anında yalnızca **RAM'den** yüklenir; diske kaynak HTML/JS yazılmaz.
+  - Windows çekirdeği doğal C++ DLL (`WebView2Loader.dll`, 161 KB) yüklemesi için gerçek bir dosya yolu gerektirdiğinden EXE yanında `WebView2Loader.dll` bulunmadığında uygulama bu imzalı DLL'i SHA-256 doğrulamasıyla `%LOCALAPPDATA%\WaveformAnalyzer\native\1.0.3856.49-x64-<hash12>\WebView2Loader.dll` yoluna açarak `LoadLibrary` ile yükler.
+  - WebView2 kullanıcı profili `%LOCALAPPDATA%\WaveformAnalyzer\WebView2Data` altında tutulur.
+  - **Güvenlik Sınırı Kabulü:** Son kullanıcı arayüzünde DevTools, sağ-tık menüsü ve tarayıcı kaynak görüntüleme kısayolları kapalıdır; ancak tek dosya istemci tarafında çalıştığı için kararlı tersine mühendislik analizine karşı mutlak koruma sağlamadığı açıkça kabul edilmektedir.
+- **Osiloskop Ölçüm Kılavuzları (Başlangıç Profili):**
+  - Türkçe: [docs/OSCILLOSCOPE_TEST_GUIDE_TR.md](docs/OSCILLOSCOPE_TEST_GUIDE_TR.md)
+  - İngilizce: [docs/OSCILLOSCOPE_TEST_GUIDE_EN.md](docs/OSCILLOSCOPE_TEST_GUIDE_EN.md)
 
-### Bağımlılıklar
-- **Çalışma Zamanı:** Windows (x64), .NET Framework 4.x (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319`) ve **Microsoft Edge WebView2 Runtime (x64 Evergreen)**.
-- **Paket İçi Kütüphaneler:**
-  - `Microsoft.Web.WebView2` (`1.0.3856.49`, BSD-3-Clause) — `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll`, `WebView2Loader.dll` (`THIRD_PARTY_LICENSES.txt` içinde lisans metni yer alır).
-  - `Plotly.js` (`3.3.1`, MIT) — tamamen paket içine gömülüdür; harici ağ/CDN isteği yapılmaz.
+---
 
-### Otomatik Testleri ve Paketi Yeniden Çalıştırma
+## 5. Çalıştırma, Derleme ve Doğrulama Komutları
+
+- **Tek Dosya EXE:** `dist/desktop/Waveform_Analyzer.exe` (örnek kayıtlı) veya `dist/desktop-prod/Waveform_Analyzer.exe` (`--no-fixtures`, üretim/boş başlangıç). Yanında DLL taşımadan tek başına çalışır.
+- **Bağımsız HTML:** `dist/Waveform_Analyzer.html` ve `dist/prod/Waveform_Analyzer.html` (`--no-fixtures`).
+
 ```powershell
-# 1. Bağımsız Python fixture doğrulaması
-python verify_fixtures.py
-
-# 2. Birim, regresyon, negatif parser, kalibrasyon invariant ve performans testleri
+# 1. Birim, regresyon, sentetik stabilite, grup/ölçek tutarlılığı ve 3,2M nokta performans testleri (17 paket)
 node tests/run-tests.js
 
-# 3. Tam paket ve örnek kayıtsız (--no-fixtures) üretim paketlerini derleme
+# 2. Bağımsız Python fixture doğrulaması
+python verify_fixtures.py
+
+# 3. HTML ve tek dosya EXE paketlerini yeniden derleme (tam & üretim)
 node scripts/build-bundle.js
 node scripts/build-bundle.js --no-fixtures
 
-# 4. Offline HTML ve EXE başlangıç/runtime smoke testleri
+# 4. Headless tarayıcı UI, 3 sekme, modal ayarlar & ters fare etkileşim testleri
 python tests/smoke-test.py
 
-# 5. Gerçek Windows WebView2 masaüstü doğrulaması (0 TCP portu, UI, injection savunması, temiz kapanış)
+# 5. İzole klasörde tek-EXE, DevTools=False, 0 TCP portu, XSS savunması ve temiz WM_CLOSE testi
 python tests/verify-desktop.py
 ```

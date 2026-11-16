@@ -64,10 +64,11 @@ export const MANUAL_SECTIONS = [
             { label: 'Kutu Zoom ve Çift Tıklama', desc: 'Sol fare tuşuyla sürükleyerek dikdörtgen kutu zoom yapın; grafik üzerinde çift tıklayarak otomatik tüm kayıt görünümüne ve Oto-Y ölçeğe dönün.' },
             { label: 'A/B Ölçüm İmleçleri', desc: '"İmleç A" / "İmleç B" butonlarıyla veya doğrudan üst grafikte Shift+Tık (A) ve Alt+Tık (ya da Ctrl+Tık) (B) ile iki örnek işaretleyin (Kayıt Bilgileri mikro-denetçisinde de A/B butonları mevcuttur). ΔV (V ve mV), aktif LSB karşılığı, Δt (nominal ms) ve Cetvel kanalında %FS / eşdeğer mm hesaplanır. "✕" imleçleri temizler.' },
             { label: 'Önceki / Sonraki İnceleme Bölgesi', desc: '"◀ Bulgu / Bulgu ▶" butonlarıyla öncelikli bölgeler arasında gezinin veya grafik üzerindeki yarı saydam kırmızı/turuncu bantlara ve işaretçilere tıklayarak ilgili bölgeye doğrudan yakınlaşıp özet kartını açın.' },
-            { label: 'Bulguların Değerlendirilmesi', desc: '"🔎 Bulgular" sekmesi tüm gruplandırılmış inceleme bölgelerini ve tekrarlanan strok kümelerini listeler. Varsayılan "Öncelikli Bulgular" görünümü yanında "Tüm Bulgular (Düşük Öncelikliler Dahil)" seçeneğiyle hiçbir kayıt gizlice elenmeden incelenebilir; "İncele" butonu İnceleme sekmesine dönüp bölgeye odaklanır.' },
+            { label: 'Bulgular, Strok Haritası ve Konumsal Gruplar', desc: '"🔎 Bulgular" sekmesi en üstte Position Output geriliminden türetilen %0–100 (ve etkin strok girildiyse mm) yatay strok inceleme haritasını gösterir; gri bölgeler ölçüm kapsamı dışındadır ve sağlıklı varsayılmaz. İleri-geri geçişlerde benzer strok bölgesinde tekrarlayan Noise olayları konumsal grup olarak özetlenir; bir banda tıklayınca ilişkili tüm olayların kare/örnek linkleri açılır. Konumu belirlenemeyen olaylar ayrı listelenir.' },
             { label: 'Manuel İşaretleme ve Not Alma', desc: '"📌 İşaretle" butonu (veya özet karttaki "📌 Notlara Ekle" / Bulgular satırındaki "Not" butonu) değerlendirme etiketi ve serbest metin notu kaydeder. Notlar Bulgular sekmesinin alt tablosundan düzenlenebilir, konuma atlanabilir veya silinebilir.' },
             { label: 'Tam Ekran', desc: '"⛶ Tam ekran" butonu mevcut zoom/kanal durumunu koruyarak grafiği tam pencereye/ekrana genişletir; ESC veya aynı buton ile çıkılır.' },
-            { label: 'Veri Dışa Aktarma', desc: '"🔎 Bulgular" ve "📋 Kayıt Bilgileri" sekmelerinden inceleme notlarını CSV olarak ("⬇ İnceleme Notları CSV İndir"), ham kodlar ve kalibrasyon izlenebilirliğiyle tüm veya görünür verileri "⬇ Ham Kod + Gerilim CSV İndir" ile dışa aktarın (CSV kaynaklarında ham kod uydurulmaz).' },
+            { label: 'Görsel ve PDF Kanıt Dışa Aktarma', desc: 'İnceleme sekmesindeki "📤 Dışa Aktar" menüsünden Görünür Aralığı PNG, Seçili Bölgeyi PNG, Tüm Kaydı PNG veya Seçili Bölgeyi 1 sayfalık yüksek çözünürlüklü PDF olarak kaydedin. Çıktı tüm uygulama ekranının görüntüsü değil; beyaz arka planlı grafik + ürün/kanal/strok/ölçüm teknik kanıt sayfasıdır ve mevcut zoom durumunu bozmaz. "📋 Kayıt Bilgileri" içinden CSV ham/ölçüm dışa aktarma da yapılabilir.' },
+            { label: 'Rapora Bulgu Ekleme ve Yarı Otomatik PDF Raporu', desc: 'Bulgular tablosundan ("+ Rapor"), konumsal grup kartından ("📋 Grubu Rapora Ekle"), özet karttan veya grafikte seçili manuel görünür aralıktan ("➕ Aktif Grafik Aralığını Rapora Ekle") istediğiniz bulguları rapor kuyruğuna ekleyin. "📑 Rapor Hazırla" penceresinde TR/EN dil ve opsiyonel personel değerlendirmesi ("Değerlendirme yapılmadı" varsayılan; "Uygun / Uygun değil / Ek inceleme gerekli") ile tek veya çok sayfalı PDF rapor üretin. Yazılım otomatik sağlam/arıza kararı vermez.' },
             { label: 'Ayarları Varsayılanlara Döndürme', desc: '"⚙ Ayarlar" penceresi altındaki "↺ Fabrika Varsayılanlarına Dön" butonu görünüm, adaptif tarama, ürün profili ve manuel kalibrasyon ayarlarını sıfırlar.' }
           ]
         },
@@ -100,10 +101,11 @@ export const MANUAL_SECTIONS = [
             { label: 'Box Zoom & Double-Click', desc: 'Drag left mouse button for rectangular box zoom; double-click canvas for automatic full X + Y fit.' },
             { label: 'A/B Measurement Cursors', desc: 'Click "İmleç A / B" or Shift+Click (A) / Alt+Click (B) on the upper plot (also A/B buttons in Tab 3 micro-inspector). Displays ΔV (V, mV), active LSB, nominal Δt (ms), and %FS / equivalent mm for Position Output. "✕" clears.' },
             { label: 'Prev / Next Finding & Bands', desc: '"◀ Bulgu / Bulgu ▶" steps through prioritized zones, or click any translucent shaded band/marker on either plot to zoom directly and open its summary card.' },
-            { label: 'Evaluating Findings (Tab 2)', desc: '"🔎 Bulgular" merges grouped inspection zones and repeated stroke clusters. Switch Priority View between Priority, High Only, All (including low priority — nothing is silently discarded), or Top Local Blocks. Clicking "İncele" jumps straight into Tab 1 zoomed onto the region.' },
+            { label: 'Findings, Stroke Map & Spatial Groups (Tab 2)', desc: '"🔎 Bulgular" renders a horizontal 0–100% (plus mm when stroke known) Stroke Inspection Map at the top based on Position Output estimates; gray regions indicate unmeasured stroke spans and are NEVER marked healthy. Noise anomalies recurring around similar stroke zones across passes are grouped into clickable spatial bands listing each individual linked event. Events without reliable position appear in a separate unlocated strip.' },
             { label: 'Manual Marking & Notes', desc: '"📌 İşaretle", the region summary card, or Findings row "Not" saves verdicts and free-text notes managed in the bottom table of Tab 2 (jump, edit, delete).' },
             { label: 'Fullscreen', desc: '"⛶ Tam ekran" expands the workspace preserving X/Y zoom and channel visibility; press ESC or toggle button to exit.' },
-            { label: 'Data Export', desc: 'Export inspection notes CSV from Tab 2/Tab 3 ("⬇ İnceleme Notları CSV İndir") and full or visible raw-code + voltage CSV from Tab 3 ("⬇ Ham Kod + Gerilim CSV İndir") with full calibration provenance (no fabricated raw codes for CSV files).' },
+            { label: 'Evidence PNG & 1-Page PDF Export', desc: 'Use "📤 Dışa Aktar" on the Review toolbar to save Visible Range PNG, Selected Finding PNG, Full Recording PNG, or Selected Finding 1-Page PDF on a crisp white technical sheet containing metadata, product parameters, stroke position, measurements, A/B cursors, and clean high-DPI plots—without capturing UI chrome or altering current zoom. CSV exports remain available in Tab 3.' },
+            { label: 'Adding Findings & Inspection Report Popup', desc: 'Queue temporal findings ("+ Rapor"), spatial pass clusters ("📋 Grubu Rapora Ekle"), or any manual zoomed graph view ("➕ Aktif Grafik Aralığını Rapora Ekle") without auto-including every candidate. Open "📑 Rapor Hazırla" to select TR/EN language, add optional technician assessment (defaults to "Değerlendirme yapılmadı / Not evaluated") and notes, and export a compact single- or multi-page offline PDF report.' },
             { label: 'Factory Reset Settings', desc: 'Use "↺ Fabrika Varsayılanlarına Dön" inside the Settings modal footer to restore all default view, adaptive sensitivity, profile, and calibration settings.' }
           ]
         },
@@ -243,7 +245,8 @@ export const MANUAL_SECTIONS = [
             { label: 'Ani Sıçrama (Darbe)', desc: 'Sinyalin yerel taban davranışından kısa süreli belirgin ayrışmasıdır.' },
             { label: 'Bölgesel Kalınlaşma', desc: 'Sinyalin aynı kayıt ve ölçek rejimi içindeki kendi karakteristiğine kıyasla belirli bir bölgede artan yerel dalgalanmasıdır.' },
             { label: 'Sürekli Yüksek Dalgalanma', desc: 'Tekil yerel anomalilerden ayrı değerlendirilen, kayıt geneline yayılan stabilite durumudur (1–2 LSB adımı cihaz dikey ölçeği kaynaklı da olabilir).' },
-            { label: 'Tekrarlayan Noise Bölgeleri', desc: 'Farklı kare veya ileri-geri geçişlerde benzer Position Output geriliminde meydana gelen ve aynı fiziksel strok bölgesiyle ilişkili olabilecek olay kümeleridir (eşzamanlılık/yön belirsizliği not edilir).' },
+            { label: 'Tekrarlayan Noise ve Konumsal Gruplama', desc: 'Farklı kare veya ileri-geri geçişlerde benzer Position Output konumunda (±5 yüzde puan başlangıç toleransı; düşük güvende adaptif genişletilir) tekrar eden olaylar ortak inceleme grubunda toplanır. Bu sezgisel bir gruplamadır; aynı bölgedeki olayların kesin aynı fiziksel arızadan kaynaklandığını iddia etmez.' },
+            { label: 'Konum Tahmin Güvenilirliği', desc: 'Position Output kanalı olay merkezinde tek örneklik parazitten arındırılmış adaptif ±5..±21 örneklik komşuluk ve yerel trend/eğrilik kestirimiyle hesaplanır: "Uygun veriyle tahmin edildi", "Sinyal bozulması nedeniyle düşük güvenli tahmin" veya "Belirlenemedi". Nominal aralık dışına çıkan gerilimler %0 veya %100 sınırına kırpılmaz, "Aralık dışı" olarak belirtilir.' },
             { label: 'Ölçüm Çözünürlüğü Etkisi', desc: 'Kaba V/div seçimi (ör. 80 mV/kod) nedeniyle çözünürlük yetersizse küçük mV sapmaları güvenilir biçimde ayrıştırılamaz.' }
           ]
         }
@@ -257,7 +260,8 @@ export const MANUAL_SECTIONS = [
             { label: 'Sudden Spike / Impulse', desc: 'Short, sharp excursion departing significantly from local baseline spread.' },
             { label: 'Localized Thickening', desc: 'Visible broadening above the channel\'s own adaptive baseline within the same calibration and motion regime.' },
             { label: 'Sustained High Ripple', desc: 'Recording-wide baseline elevation evaluated separately from localized anomalies (note that 1–2 LSB ripples can reflect oscilloscope quantization step limits).' },
-            { label: 'Repeated Noise Regions', desc: 'Noise events recurring around similar Position Output voltages across passes, potentially pointing to a localized stroke contact area (time-sync/direction caveats preserved).' },
+            { label: 'Repeated Noise & Spatial Grouping', desc: 'Noise events recurring around similar Position Output locations across passes (initial ±5 percentage-point heuristic tolerance, widened modestly on low-confidence edges) are grouped together. This heuristic never claims with certainty that events share one physical defect.' },
+            { label: 'Position Reliability & Out-of-Range', desc: 'Position Output voltage at events is robustly estimated inside single frames (±5..±21 samples, outlier-rejected median vs local linear/quadratic fit) and labeled clearly: "Estimated from reliable data", "Low-confidence estimate due to signal corruption", or "Undetermined". Out-of-range voltages are NEVER silently clamped to 0% or 100%.' },
             { label: 'Resolution Limitation', desc: 'Insufficient vertical scale resolution (e.g., 80 mV/step) limits reliable evaluation of small deviations.' }
           ]
         }
@@ -276,11 +280,13 @@ export const MANUAL_SECTIONS = [
             { label: 'Kısa Strok Duyarlılığı', desc: 'İdeal lineer çıkış ilişkisinde aynı mekanik titreşim miktarı, daha kısa stroklu bir cetvelde daha büyük gerilim değişimine (mV) karşılık gelebilir.' }
           ]
         },
-        { type: 'formula', text: 'Eşdeğer konum dalgalanması (mm) = Gerilim dalgalanması (V) × Etkin strok L (mm) / Çıkış aralığı Vspan (V)' },
+        { type: 'formula', text: 'PositionPercent = 100 × (V_estimated − Vmin) / (Vmax − Vmin)  |  PositionMm = Etkin Strok L × PositionPercent / 100' },
+        { type: 'formula', text: 'Eşdeğer konum dalgalanması (mm) = Gerilim dalgalanması (V) × Etkin strok L (mm) / (Vmax − Vmin)' },
         {
           type: 'list',
           items: [
-            { label: 'Yalnızca Cetvel Çıkışı', desc: 'Bu dönüşüm yalnızca Position Output (Cetvel Çıkışı) kanalına uygulanır; Noise Monitor kanalına kesinlikle uygulanmaz.' },
+            { label: 'Ayrı Vmin / Vmax ve Ters Yön', desc: 'Ayarlar → 3. Ürün penceresinden ürün modeli, seri no, etkin strok L (mm), ayrı Vmin/Vmax gerilimleri (ör. 0–10 V, 0–5 V, 0–24 V, sıfırdan farklı başlangıçlar) ve gerekirse "Strok yönünü ters çevir" seçilebilir. Ürün bilgisi girilmediyse yalnızca yeterli hareket varsa geçici aralık önerilir ve tam strok varsayımı yapılmaz.' },
+            { label: 'Yalnızca Cetvel Çıkışı', desc: 'Konum ve eşdeğer mm hesaplaması yalnızca Position Output (Cetvel Çıkışı) kanalına uygulanır; Noise Monitor kanalına kesinlikle uygulanmaz.' },
             { label: 'Kabul Sınırı Politikası', desc: 'Strok uzunluğuna göre doğrulanmış saha karakteristikleri toplanana kadar sabit formüllerle otomatik noise kabul limitleri üretilmez. Ürün profilleri doğrulanmış sağlam ve arızalı referans kayıtlarından kademeli olarak geliştirilecektir.' }
           ]
         }
@@ -293,11 +299,13 @@ export const MANUAL_SECTIONS = [
             { label: 'Sensitivity Relation', desc: 'Under an ideal linear transfer, the same physical vibration displacement produces a larger voltage swing on a shorter stroke.' }
           ]
         },
-        { type: 'formula', text: 'Equivalent position variation (mm) = Voltage variation (V) × Effective stroke L (mm) / Output voltage span Vspan (V)' },
+        { type: 'formula', text: 'PositionPercent = 100 × (V_estimated − Vmin) / (Vmax − Vmin)  |  PositionMm = EffectiveStrokeMm × PositionPercent / 100' },
+        { type: 'formula', text: 'Equivalent position variation (mm) = Voltage variation (V) × Effective stroke L (mm) / (Vmax − Vmin)' },
         {
           type: 'list',
           items: [
-            { label: 'Position Output Only', desc: 'Apply this relation strictly to the Position Output channel — NEVER convert Noise Monitor voltage into equivalent mm.' },
+            { label: 'Separate Vmin / Vmax & Reversal', desc: 'Under Settings → Product Profile, enter Model, Serial Number, Effective Stroke, separate Vmin/Vmax rails (0–10 V, 0–5 V, 0–24 V, or non-zero starts), and Reverse Stroke toggle. When omitted, a provisional range is inferred ONLY if sufficient motion exists—never assuming full stroke traversal.' },
+            { label: 'Position Output Only', desc: 'Apply stroke position and equivalent mm strictly to the Position Output channel — NEVER convert Noise Monitor voltage into position error.' },
             { label: 'No Unverified Fixed Limits', desc: 'Fixed pass/fail noise thresholds are not fabricated from stroke length without field evidence; product profiles are built extensibly from verified healthy and faulty reference captures.' }
           ]
         }
@@ -321,7 +329,8 @@ export const MANUAL_SECTIONS = [
             { label: 'Ardışık Çift Belirsizliği', desc: 'Ham örnek çiftlerinin min/max ekran zarfı olup olmadığı henüz kesinleşmemiştir.' },
             { label: 'Frekans ve Hız Sınırı', desc: 'Nominal zaman ekseninden kesin gürültü frekansı (Hz) veya gerçek mekanik hareket hızı (mm/s) ölçülemez.' },
             { label: 'Mekanik Lineerite Dışıdır', desc: 'Yazılım cetvelin mutlak mekanik lineeritesini ölçmez; hesaplanan eşdeğer konum dalgalanması gerçek mekanik hata ölçümü değildir.' },
-            { label: 'Otomatik Kalite Kararı Yoktur', desc: 'Adaptif stabilite analizi, doğrulanmış ürün kabul kriterlerinin yerine geçmez; yeterli sağlam/arızalı referans veri birikene kadar otomatik sağlam/arıza kararı verilmemelidir.' },
+            { label: 'Otomatik Kalite Kararı Yoktur', desc: 'Adaptif stabilite analizi, doğrulanmış ürün kabul kriterlerinin yerine geçmez; yazılım otomatik sağlam/arıza kararı üretmez ve PDF raporlarında varsayılan durum "Değerlendirme yapılmadı" olarak başlar.' },
+            { label: 'Ölçülmeyen Strok Bölgeleri', desc: 'Strok haritası ve raporlar yalnızca Position Output sinyaliyle ölçülen kapsamı gösterir; kayıt sırasında gidilmeyen strok bölgeleri kesinlikle sağlıklı olarak işaretlenmez.' },
             { label: 'Hantek DSO4072C', desc: 'Hantek örnek dosyaları henüz teslim alınmadığından dosya desteği doğrulanmamıştır.' }
           ]
         }
@@ -338,7 +347,8 @@ export const MANUAL_SECTIONS = [
             { label: 'Min/Max Pair Ambiguity', desc: 'Whether adjacent raw samples represent min/max envelope pairs has not yet been confirmed.' },
             { label: 'No Speed/Frequency Derivation', desc: 'Do not derive true mechanical velocity (mm/s) or signal frequency (Hz) from nominal frame timestamps.' },
             { label: 'Not a Linearity Machine', desc: 'The software does not measure absolute mechanical linearity; equivalent mm fluctuation is not a mechanical position error measurement.' },
-            { label: 'Not Automatic QA Pass/Fail', desc: 'Adaptive analysis does not replace validated acceptance tolerances; do not issue automated quality pass/fail verdicts until sufficient verified reference baselines are collected.' },
+            { label: 'Not Automatic QA Pass/Fail', desc: 'Adaptive analysis does not replace validated acceptance tolerances; software never issues pass/fail decisions automatically and PDF reports default assessment to "Not evaluated".' },
+            { label: 'Unmeasured Stroke Span', desc: 'Stroke maps and inspection reports mark unmeasured stroke intervals clearly; untraveled regions are NEVER assumed healthy.' },
             { label: 'Hantek DSO4072C Pending', desc: 'Hantek format compatibility is unverified until sample captures arrive.' }
           ]
         }

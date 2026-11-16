@@ -189,5 +189,6 @@ Share exported files in original unmodified form without opening and re-saving i
 - **Min/Max Pair Ambiguity:** Whether adjacent raw samples represent min/max envelope pairs has not yet been confirmed.
 - **No Speed/Frequency Derivation:** Do not derive true mechanical velocity (mm/s) or signal frequency (Hz) from nominal frame timestamps.
 - **Not a Linearity Machine:** The software does not measure absolute mechanical linearity; equivalent mm fluctuation is not a mechanical position error measurement.
-- **Not Automatic QA Pass/Fail:** Adaptive analysis does not replace validated acceptance tolerances; do not issue automated quality pass/fail verdicts until sufficient verified reference baselines are collected.
+- **Not Automatic QA Pass/Fail:** Adaptive analysis does not replace validated acceptance tolerances; software never issues pass/fail decisions automatically and PDF reports default assessment to "Not evaluated".
+- **Unmeasured Stroke Span:** Stroke maps and inspection reports mark unmeasured stroke intervals clearly; untraveled regions are NEVER assumed healthy.
 - **Hantek DSO4072C Pending:** Hantek format compatibility is unverified until sample captures arrive.

@@ -33,8 +33,10 @@ import { exportMeasurementsCSV } from '../export/measurements.js';
 import { exportAnnotationsCSV } from '../export/annotations.js';
 import {
   buildEvidenceModel,
+  buildInspectionReportModel,
   generateEvidencePngBlob,
   generateEvidencePdfBlob,
+  generateInspectionReportPdfBlob,
   triggerBlobDownload
 } from '../export/evidence-export.js';
 import { initHelpManualController } from './manual-viewer.js';
@@ -106,6 +108,9 @@ let activeTab = 'review'; // 'review' | 'findings' | 'info'
 let plotDirty = false;
 let activeBandList = []; // Synced with shapes drawn on plot for click hit-testing
 let strokeClusterFilterIds = null; // Optional Set of finding ids when filtering by stroke cluster
+let activeSpatialGroupId = null;
+let reportItems = [];
+let reportModalLang = 'tr';
 let expandedDetailIds = new Set();
 let savedRefProfiles = [];
 let suppressPlotClickUntil = 0;
@@ -1334,10 +1339,260 @@ function updateMetadataAndHeader() {
   updateCompactSummaryStrip();
 }
 
+function updateReportQueueButtons() {
+  const cnt = reportItems.length;
+  const btn = $('openReportModalBtn');
+  if (btn) btn.textContent = `📑 Rapor Hazırla (${cnt})`;
+  const menuBtn = $('openReportFromMenuBtn');
+  if (menuBtn) menuBtn.textContent = `📑 Rapor Hazırla (${cnt})...`;
+  const cntEl = $('reportQueueCountText');
+  if (cntEl) cntEl.textContent = String(cnt);
+}
+
+function addTemporalFindingToReport(finding) {
+  if (!session || !finding) return;
+  const key = `f:${finding.id}`;
+  if (!reportItems.some(it => it.key === key)) {
+    reportItems.push({
+      key,
+      kind: 'temporal',
+      findingId: finding.id,
+      channelIndex: finding.channelIndex,
+      startX: finding.startX,
+      endX: finding.endX,
+      startFrame: finding.frameNumber,
+      startSample: finding.startSampleNumber,
+      endSample: finding.endSampleNumber,
+      title: finding.categoryLabel,
+      note: ''
+    });
+  }
+  updateReportQueueButtons();
+}
+
+function addSpatialGroupToReport(sg) {
+  if (!session || !sg) return;
+  const key = `sg:${sg.id}`;
+  if (!reportItems.some(it => it.key === key)) {
+    const rep = sg.originalRanges[0];
+    reportItems.push({
+      key,
+      kind: 'spatial',
+      spatialGroupId: sg.id,
+      channelIndex: sg.channelName === 'CH1' ? 0 : 1,
+      startX: rep ? rep.startX : 0,
+      endX: rep ? rep.endX : session.extent,
+      startFrame: rep ? rep.frameNumber : 1,
+      startSample: rep ? rep.startSampleNumber : 1,
+      endSample: rep ? rep.endSampleNumber : 1,
+      title: sg.headline,
+      note: ''
+    });
+  }
+  updateReportQueueButtons();
+}
+
+function addVisibleRangeToReport(customNote = '') {
+  if (!session) return;
+  const roles = session.effectiveRoles;
+  const noiseIdx = roles[0] === CHANNEL_ROLES.NOISE ? 0 : roles[1] === CHANNEL_ROLES.NOISE ? 1 : 0;
+  const pA = locateByNominalX(session.windows, view[0]);
+  const pB = locateByNominalX(session.windows, view[1]);
+  const startFrame = pA ? pA.frameIndex + 1 : 1;
+  const startSample = pA ? pA.sampleIndex + 1 : 1;
+  const endFrame = pB ? pB.frameIndex + 1 : session.recording.frames.length;
+  const endSample = pB ? pB.sampleIndex + 1 : 1600;
+  const key = `m:${view[0].toFixed(4)}-${view[1].toFixed(4)}`;
+  if (!reportItems.some(it => it.key === key)) {
+    reportItems.push({
+      key,
+      kind: 'manual',
+      channelIndex: noiseIdx,
+      startX: view[0],
+      endX: view[1],
+      startFrame,
+      startSample,
+      endFrame,
+      endSample,
+      title: 'Manuel Seçilen Grafik Bölgesi',
+      note: customNote || 'Kullanıcı tarafından seçilen görünür aralık'
+    });
+  }
+  updateReportQueueButtons();
+}
+
+function renderStrokeMapAndSpatialGroups() {
+  const trackEl = $('strokeMapTrack');
+  const ticksEl = $('strokeMapTicks');
+  const metaEl = $('strokeMapMeta');
+  const groupsBar = $('spatialGroupsBar');
+  const detailCard = $('spatialDetailCard');
+  const unlocBar = $('unlocatedFindingsBar');
+  if (!session || !trackEl) return;
+
+  const scan = session.candidateScan;
+  const cov = scan.strokeCoverage;
+  const spatialGroups = scan.spatialGroups || [];
+  const unlocated = scan.unlocatedFindings || [];
+  const resolved = scan.resolvedVoltageSpan;
+
+  if (resolved && resolved.usable) {
+    metaEl.className = resolved.rangeSource === 'user_verified' ? 'badge badge-status' : 'badge badge-warn';
+    metaEl.textContent = resolved.rangeLabel;
+  } else {
+    metaEl.className = 'badge badge-muted';
+    metaEl.textContent = (scan.provisionalRange && scan.provisionalRange.note) || 'Konum aralığı belirlenemedi (Ayarlar → Vmin/Vmax)';
+  }
+
+  trackEl.replaceChildren();
+  if (cov && cov.usable && cov.visitedBins) {
+    const binPct = 100 / cov.binCount;
+    for (let i = 0; i < cov.binCount; i++) {
+      if (cov.visitedBins[i]) {
+        const div = document.createElement('div');
+        div.className = 'stroke-map-cov';
+        div.style.left = `${(i * binPct).toFixed(2)}%`;
+        div.style.width = `${(binPct + 0.1).toFixed(2)}%`;
+        trackEl.append(div);
+      }
+    }
+  }
+
+  for (const sg of spatialGroups) {
+    const p0 = Math.max(0, Math.min(99, sg.minPct));
+    const p1 = Math.max(p0 + 1.5, Math.min(100, sg.maxPct));
+    const band = document.createElement('div');
+    band.className = `stroke-map-band tier-${sg.priorityTier}${activeSpatialGroupId === sg.id ? ' active' : ''}`;
+    band.style.left = `${p0.toFixed(2)}%`;
+    band.style.width = `${Math.max(2.2, p1 - p0).toFixed(2)}%`;
+    band.textContent = sg.occurrenceCount > 1 ? `${sg.occurrenceCount}×` : '';
+    band.title = `${sg.headline} (${sg.occurrenceCount} olay · ${sg.passCount} geçiş)`;
+    band.onclick = () => {
+      if (activeSpatialGroupId === sg.id) {
+        activeSpatialGroupId = null;
+        strokeClusterFilterIds = null;
+      } else {
+        activeSpatialGroupId = sg.id;
+        strokeClusterFilterIds = new Set(sg.findingIds);
+        $('candFilterTier').value = 'all';
+      }
+      renderFindingsTab();
+    };
+    trackEl.append(band);
+  }
+
+  ticksEl.replaceChildren();
+  const strokeMm = cov ? cov.strokeMm : null;
+  for (let p = 0; p <= 100; p += 20) {
+    const span = document.createElement('span');
+    span.textContent = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)} mm)` : `%${p}`;
+    ticksEl.append(span);
+  }
+
+  unlocBar.replaceChildren();
+  if (unlocated.length > 0) {
+    unlocBar.textContent = `Konumu belirlenemeyen olay: ${unlocated.length} `;
+    for (const u of unlocated.slice(0, 3)) {
+      const a = document.createElement('button');
+      a.className = 'sm';
+      a.textContent = `K${u.frameNumber}#${u.startSampleNumber}`;
+      a.onclick = () => zoomToFinding(u);
+      unlocBar.append(a);
+    }
+  } else {
+    unlocBar.textContent = '';
+  }
+
+  groupsBar.replaceChildren();
+  if (spatialGroups.length > 0) {
+    const lbl = document.createElement('strong');
+    lbl.textContent = 'Konumsal İlişkili Olay Grupları:';
+    groupsBar.append(lbl);
+
+    for (const sg of spatialGroups.slice(0, 8)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `sm${activeSpatialGroupId === sg.id ? ' active-mode' : ''}`;
+      btn.textContent = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCount} geçiş)`;
+      btn.title = sg.headline;
+      btn.onclick = () => {
+        if (activeSpatialGroupId === sg.id) {
+          activeSpatialGroupId = null;
+          strokeClusterFilterIds = null;
+        } else {
+          activeSpatialGroupId = sg.id;
+          strokeClusterFilterIds = new Set(sg.findingIds);
+          $('candFilterTier').value = 'all';
+        }
+        renderFindingsTab();
+      };
+      groupsBar.append(btn);
+    }
+
+    if (activeSpatialGroupId) {
+      const clr = document.createElement('button');
+      clr.className = 'sm';
+      clr.textContent = 'Grup Filtresini Temizle';
+      clr.onclick = () => {
+        activeSpatialGroupId = null;
+        strokeClusterFilterIds = null;
+        renderFindingsTab();
+      };
+      groupsBar.append(clr);
+    }
+  } else {
+    groupsBar.textContent = 'Konumsal olarak eşleşen inceleme grubu bulunmuyor.';
+  }
+
+  const activeSg = activeSpatialGroupId ? spatialGroups.find(g => g.id === activeSpatialGroupId) : null;
+  if (activeSg) {
+    detailCard.style.display = 'flex';
+    detailCard.replaceChildren();
+    const headRow = document.createElement('div');
+    headRow.className = 'row-between';
+    const titleEl = document.createElement('strong');
+    titleEl.textContent = `${activeSg.headline} · Maks. ${activeSg.maxDeviationMv.toFixed(0)} mV (Tipik ${activeSg.typicalDeviationMv.toFixed(0)} mV)`;
+    const addBtn = document.createElement('button');
+    addBtn.className = 'sm primary';
+    addBtn.textContent = '📋 Grubu Rapora Ekle';
+    addBtn.onclick = () => addSpatialGroupToReport(activeSg);
+    headRow.append(titleEl, addBtn);
+
+    const metaLine = document.createElement('div');
+    metaLine.className = 'hint';
+    metaLine.textContent = `${activeSg.occurrenceCount} ayrı olay · ${activeSg.passCount} bağımsız geçiş (${activeSg.directions.join(', ') || '—'}) · Nedenler: ${activeSg.triggerReasons.join(', ')} · Not: ${activeSg.disclaimer}`;
+
+    const jumpRow = document.createElement('div');
+    jumpRow.className = 'row';
+    const jLbl = document.createElement('span');
+    jLbl.style.fontSize = '12px';
+    jLbl.style.fontWeight = '600';
+    jLbl.textContent = 'İlişkili Olaylara Git:';
+    jumpRow.append(jLbl);
+    for (const r of activeSg.originalRanges) {
+      const jb = document.createElement('button');
+      jb.className = 'sm';
+      jb.textContent = `K${r.frameNumber} #${r.startSampleNumber}–${r.endSampleNumber} (${Math.round(r.measuredDeviationMv || 0)} mV)`;
+      jb.onclick = () => {
+        const target = scan.findings.find(f => f.id === r.findingId);
+        if (target) zoomToFinding(target);
+      };
+      jumpRow.append(jb);
+    }
+
+    detailCard.append(headRow, metaLine, jumpRow);
+  } else {
+    detailCard.style.display = 'none';
+  }
+}
+
 function renderFindingsTab() {
   if (!session || !session.candidateScan) return;
   const scan = session.candidateScan;
   const le = scan.layerEval;
+
+  updateReportQueueButtons();
+  renderStrokeMapAndSpatialGroups();
 
   // Render Layer A/B/C status badges concisely
   $('layerSummaryBadges').innerHTML =
@@ -1345,47 +1600,8 @@ function renderFindingsTab() {
     `<span class="badge ${le.layerB.status === 'elevated_vs_reference' ? 'badge-danger' : 'badge-muted'}" title="${le.layerB.detail}">Katman B: ${le.layerB.hasReference ? le.layerB.label : 'Doğrulanmış Referans Yok'}</span>` +
     `<span class="badge ${le.layerC.status === 'exceeds_tolerance' ? 'badge-danger' : 'badge-muted'}" title="${le.layerC.label}">Katman C: ${le.layerC.hasTolerance ? le.layerC.toleranceMv + ' mV Tol.' : 'Tolerans Tanımsız'}</span>`;
 
-  // Render Stroke Region Correlation Bar if applicable
-  const clusterBar = $('strokeClusterBar');
-  if (scan.strokeClusters && scan.strokeClusters.length > 0) {
-    clusterBar.style.display = 'flex';
-    clusterBar.replaceChildren();
-    const title = document.createElement('strong');
-    title.textContent = 'Tekrarlanan Strok Bölgeleri (Noise ↔ Cetvel Gerilimi):';
-    clusterBar.append(title);
-
-    for (const cl of scan.strokeClusters.slice(0, 5)) {
-      const btn = document.createElement('button');
-      btn.className = 'sm';
-      const active = strokeClusterFilterIds && cl.findingIds.every(id => strokeClusterFilterIds.has(id));
-      if (active) btn.classList.add('active-mode');
-      btn.textContent = `~${cl.minWiperV.toFixed(1)}–${cl.maxWiperV.toFixed(1)} V (${cl.occurrenceCount} bulgu${cl.bidirectional ? ' · ileri+geri' : ''})`;
-      btn.title = cl.summary;
-      btn.onclick = () => {
-        if (active) {
-          strokeClusterFilterIds = null;
-        } else {
-          strokeClusterFilterIds = new Set(cl.findingIds);
-          $('candFilterTier').value = 'all';
-        }
-        renderFindingsTab();
-      };
-      clusterBar.append(btn);
-    }
-
-    if (strokeClusterFilterIds) {
-      const clr = document.createElement('button');
-      clr.className = 'sm';
-      clr.textContent = 'Strok Filtresini Temizle';
-      clr.onclick = () => {
-        strokeClusterFilterIds = null;
-        renderFindingsTab();
-      };
-      clusterBar.append(clr);
-    }
-  } else {
-    clusterBar.style.display = 'none';
-  }
+  // Hide legacy secondary cluster strip (now rendered natively inside #strokeMapPanel)
+  $('strokeClusterBar').style.display = 'none';
 
   const tbody = $('findingsTable').querySelector('tbody');
   tbody.replaceChildren();
@@ -1485,6 +1701,17 @@ function renderFindingsTab() {
       plotDirty = true;
     };
 
+    const btnRpt = document.createElement('button');
+    btnRpt.className = 'sm';
+    btnRpt.style.marginLeft = '4px';
+    btnRpt.textContent = '+ Rapor';
+    btnRpt.title = 'Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle';
+    btnRpt.onclick = e => {
+      e.stopPropagation();
+      addTemporalFindingToReport(item);
+      btnRpt.textContent = '✓ Eklendi';
+    };
+
     const btnDet = document.createElement('button');
     btnDet.className = 'sm';
     btnDet.style.marginLeft = '4px';
@@ -1497,7 +1724,7 @@ function renderFindingsTab() {
       renderFindingsTab();
     };
 
-    tdAct.append(btnGo, btnNote, btnDet);
+    tdAct.append(btnGo, btnNote, btnRpt, btnDet);
     tr.onclick = () => zoomToFinding(item);
     tbody.append(tr);
 
@@ -2191,7 +2418,10 @@ async function loadRecording(recording) {
   activeHighlightBlock = null;
   y2range = null;
   strokeClusterFilterIds = null;
+  activeSpatialGroupId = null;
+  reportItems = [];
   expandedDetailIds.clear();
+  updateReportQueueButtons();
   showCandidateCard(null);
   cursorA = null;
   cursorB = null;
@@ -2451,6 +2681,14 @@ export async function initApp() {
     });
     renderMarksTable();
     Plotly.relayout('plot', { shapes: buildShapes() });
+  };
+  $('candCardAddReportBtn').onclick = () => {
+    if (!session || !selectedCandidate) return;
+    addTemporalFindingToReport(selectedCandidate);
+    $('candCardAddReportBtn').textContent = '✓ Raporda';
+    setTimeout(() => {
+      $('candCardAddReportBtn').textContent = '📋 Rapora Ekle';
+    }, 1200);
   };
 
   // File Input & Drag-and-Drop
@@ -2774,6 +3012,142 @@ export async function initApp() {
   $('exportSelectedPngBtn').onclick = () => runEvidenceExport('selected', 'png');
   $('exportFullPngBtn').onclick = () => runEvidenceExport('full', 'png');
   $('exportSelectedPdfBtn').onclick = () => runEvidenceExport('selected', 'pdf');
+  $('addVisibleFromMenuBtn').onclick = () => {
+    closeExportPopover();
+    addVisibleRangeToReport();
+  };
+
+  // Report Builder Modal Controller (Preserves active recording & viewport)
+  const reportBackdrop = $('reportModalBackdrop');
+  const renderReportModalContent = () => {
+    if (!session) return;
+    const model = buildInspectionReportModel(session, reportItems, {
+      lang: reportModalLang,
+      assessment: $('reportAssessmentSelect').value,
+      technicianName: $('reportTechnicianInput').value,
+      technicianNote: $('reportTechNoteInput').value
+    });
+
+    $('reportLangTrBtn').classList.toggle('active-mode', reportModalLang === 'tr');
+    $('reportLangEnBtn').classList.toggle('active-mode', reportModalLang === 'en');
+    $('reportModalTitle').textContent =
+      reportModalLang === 'en'
+        ? '📑 Technical Waveform Inspection Report Builder'
+        : '📑 Teknik İnceleme Raporu Hazırlama';
+    $('reportProductSummaryBar').textContent =
+      `${model.fileName} · Model: ${model.product.modelPart} · Seri: ${model.product.serialPart} · ` +
+      `Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
+
+    const listEl = $('reportItemsList');
+    listEl.replaceChildren();
+    if (model.items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'hint';
+      empty.style.padding = '12px';
+      empty.textContent =
+        reportModalLang === 'en'
+          ? 'No inspection items selected yet. You can still generate an overview-only summary PDF, or add findings/clusters/manual view ranges.'
+          : 'Henüz rapora bulgu eklenmedi. Dilerseniz sadece genel özet raporu alabilir veya "+ Aktif Grafik Bölgesini Ekle" / Bulgular listesinden bölge ekleyebilirsiniz.';
+      listEl.append(empty);
+    } else {
+      model.items.forEach((it, idx) => {
+        const rawRef = reportItems[idx];
+        const card = document.createElement('div');
+        card.className = 'report-item-row';
+
+        const top = document.createElement('div');
+        top.className = 'row-between';
+        const title = document.createElement('strong');
+        title.textContent = `${idx + 1}. ${it.headline}`;
+        const rm = document.createElement('button');
+        rm.className = 'sm';
+        rm.textContent = 'Kaldır';
+        rm.onclick = () => {
+          reportItems.splice(idx, 1);
+          updateReportQueueButtons();
+          renderReportModalContent();
+        };
+        top.append(title, rm);
+
+        const sub = document.createElement('div');
+        sub.className = 'hint';
+        sub.textContent =
+          `${it.positionLabel} · ${it.maxDeviationMv.toFixed(0)} mV · ${it.occurrenceCount} olay / ${it.passCount} geçiş (${it.reliabilityLabel})`;
+
+        const noteInp = document.createElement('input');
+        noteInp.type = 'text';
+        noteInp.placeholder = 'Bu bulgu için isteğe bağlı açıklama notu...';
+        noteInp.value = rawRef.note || '';
+        noteInp.onchange = () => {
+          rawRef.note = noteInp.value;
+        };
+
+        card.append(top, sub, noteInp);
+        listEl.append(card);
+      });
+    }
+    updateReportQueueButtons();
+  };
+
+  const openReportModal = () => {
+    renderReportModalContent();
+    reportBackdrop.classList.add('open');
+    reportBackdrop.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+  };
+  const closeReportModal = () => {
+    reportBackdrop.classList.remove('open');
+    reportBackdrop.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('modal-open');
+  };
+
+  $('openReportModalBtn').onclick = openReportModal;
+  $('openReportFromMenuBtn').onclick = () => {
+    closeExportPopover();
+    openReportModal();
+  };
+  $('closeReportTopBtn').onclick = closeReportModal;
+  $('reportCloseBtn').onclick = closeReportModal;
+  reportBackdrop.onclick = e => {
+    if (e.target === reportBackdrop) closeReportModal();
+  };
+  $('reportLangTrBtn').onclick = () => {
+    reportModalLang = 'tr';
+    renderReportModalContent();
+  };
+  $('reportLangEnBtn').onclick = () => {
+    reportModalLang = 'en';
+    renderReportModalContent();
+  };
+  $('addVisibleToReportBtn').onclick = () => addVisibleRangeToReport();
+  $('reportAddCurrentViewBtn').onclick = () => {
+    addVisibleRangeToReport();
+    renderReportModalContent();
+  };
+  $('reportClearItemsBtn').onclick = () => {
+    reportItems = [];
+    renderReportModalContent();
+  };
+  $('reportGeneratePdfBtn').onclick = async () => {
+    if (!session) return;
+    try {
+      $('err').textContent = '';
+      const model = buildInspectionReportModel(session, reportItems, {
+        lang: reportModalLang,
+        assessment: $('reportAssessmentSelect').value,
+        technicianName: $('reportTechnicianInput').value,
+        technicianNote: $('reportTechNoteInput').value
+      });
+      const blob = await generateInspectionReportPdfBlob(Plotly, session, model, {
+        lowerMode: $('lowerMode').value
+      });
+      const base = session.recording.name.replace(/\.[^.]+$/, '');
+      const langSuffix = reportModalLang === 'en' ? 'inspection_report_en' : 'teknik_rapor_tr';
+      triggerBlobDownload(blob, `${base}_${langSuffix}.pdf`);
+    } catch (err) {
+      $('err').textContent = `Rapor oluşturma hatası: ${err.message || err}`;
+    }
+  };
 
   const syncSpanFromMinMax = () => {
     const vmin = Number($('prodVminV').value);
@@ -2813,6 +3187,20 @@ export async function initApp() {
         lang: 'tr'
       });
       return await generateEvidencePdfBlob(Plotly, session, model, { cursorA, cursorB });
+    },
+    addVisibleToReport: () => {
+      addVisibleRangeToReport();
+      return reportItems.length;
+    },
+    generateInspectionReportPdf: async (lang = 'tr', assessment = 'not_evaluated') => {
+      if (!session) return null;
+      const model = buildInspectionReportModel(session, reportItems, {
+        lang,
+        assessment,
+        technicianName: $('reportTechnicianInput').value || '',
+        technicianNote: $('reportTechNoteInput').value || ''
+      });
+      return await generateInspectionReportPdfBlob(Plotly, session, model, { lowerMode: $('lowerMode').value });
     }
   };
 
@@ -2820,6 +3208,10 @@ export async function initApp() {
   document.addEventListener('keydown', async e => {
     if (e.key === 'Escape' && exportPopover.classList.contains('open')) {
       closeExportPopover();
+      return;
+    }
+    if (e.key === 'Escape' && reportBackdrop.classList.contains('open')) {
+      closeReportModal();
       return;
     }
     if (e.key === 'Escape' && helpController && helpController.isOpen()) {

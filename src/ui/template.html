@@ -115,6 +115,9 @@
               <button id="exportSelectedPngBtn" type="button" role="menuitem">🖼 Seçili Bölgeyi PNG Kaydet</button>
               <button id="exportFullPngBtn" type="button" role="menuitem">🖼 Tüm Kaydı PNG Kaydet</button>
               <button id="exportSelectedPdfBtn" type="button" role="menuitem">📄 Seçili Bölgeyi PDF Kaydet</button>
+              <hr style="margin:3px 0;border:none;border-top:1px solid #e2e8f0">
+              <button id="addVisibleFromMenuBtn" type="button" role="menuitem">➕ Görünür Aralığı Rapora Ekle</button>
+              <button id="openReportFromMenuBtn" type="button" role="menuitem">📑 Rapor Hazırla...</button>
             </div>
           </div>
         </div>
@@ -156,6 +159,7 @@
         <div id="selectedCandidateContent" class="candidate-card-grid"></div>
         <div class="row">
           <button id="candCardMarkBtn" class="sm primary">📌 Notlara Ekle</button>
+          <button id="candCardAddReportBtn" class="sm" title="Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle">📋 Rapora Ekle</button>
           <button id="candCardGoFindingsBtn" class="sm">Bulgular Sekmesi</button>
           <button id="candCardCloseBtn" class="sm">✕</button>
         </div>
@@ -172,11 +176,38 @@
     <!-- ================================================================ -->
     <section id="tabFindings" class="tab-pane" role="tabpanel" aria-labelledby="tabBtnFindings">
       <div class="findings-shell">
+        <!-- Kompakt Yatay Strok Haritası (%0–100 + Konumsal İlişkili Olay Grupları) -->
+        <div id="strokeMapPanel" class="panel stroke-map-panel">
+          <div class="row-between">
+            <div class="row">
+              <strong style="font-size:13.5px">Strok İnceleme Haritası (%0–100 · Cetvel Çıkışı Tahmini)</strong>
+              <span id="strokeMapMeta" class="badge badge-muted">Konum aralığı hesaplanıyor...</span>
+            </div>
+            <div class="row">
+              <button id="addVisibleToReportBtn" class="sm" type="button" title="İnceleme sekmesindeki mevcut görünür grafik aralığını manuel bulgu olarak rapora ekle">➕ Aktif Grafik Aralığını Rapora Ekle</button>
+              <button id="openReportModalBtn" class="sm primary" type="button">📑 Rapor Hazırla (0)</button>
+            </div>
+          </div>
+
+          <div id="strokeMapTrack" class="stroke-map-track" aria-label="Strok haritası"></div>
+          <div id="strokeMapTicks" class="stroke-map-ticks"></div>
+          <div class="stroke-map-legend">
+            <span><i class="legend-chip covered"></i>Ölçüm kapsamındaki bölge</span>
+            <span><i class="legend-chip unmeasured"></i>Ölçülmemiş bölge (sağlıklı varsayılmaz)</span>
+            <span><i class="legend-chip band-high"></i>Yüksek öncelikli inceleme</span>
+            <span><i class="legend-chip band-med"></i>Orta/tekrarlı inceleme</span>
+            <span id="unlocatedFindingsBar" class="unlocated-bar"></span>
+          </div>
+
+          <div id="spatialGroupsBar" class="stroke-cluster-bar" style="margin-top:8px"></div>
+          <div id="spatialDetailCard" class="spatial-detail-card" style="display:none"></div>
+        </div>
+
         <!-- Katman A/B/C Özet ve Filtre Barı -->
         <div class="panel">
           <div class="row-between">
             <div class="row">
-              <strong style="font-size:14px">Gruplandırılmış İnceleme Bölgeleri</strong>
+              <strong style="font-size:14px">Zamansal İnceleme Bölgeleri (Orijinal Kayıt Aralıkları)</strong>
               <span id="layerSummaryBadges" class="row"></span>
             </div>
             <div class="row">
@@ -586,6 +617,63 @@
       <div class="modal-footer">
         <span id="helpFooterNote" class="hint" style="margin:0">Yerleşik Çevrimdışı Kılavuz</span>
         <button id="closeHelpBottomBtn" type="button">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <!-- YARI OTOMATİK TEKNİK İNCELEME RAPORU HAZIRLAMA POPUP (Aşama P1) -->
+  <!-- ================================================================ -->
+  <div id="reportModalBackdrop" class="modal-backdrop" role="presentation" aria-hidden="true">
+    <div id="reportModal" class="modal-dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+      <div class="modal-header">
+        <strong id="reportModalTitle" style="font-size:15px">📑 Teknik İnceleme Raporu Hazırlama</strong>
+        <div class="row">
+          <div class="lang-switch" role="group" aria-label="Rapor dili">
+            <button id="reportLangTrBtn" class="sm active-mode" type="button">TR Türkçe</button>
+            <button id="reportLangEnBtn" class="sm" type="button">EN English</button>
+          </div>
+          <button id="closeReportTopBtn" class="sm" type="button" title="Kapat (ESC)">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <div id="reportProductSummaryBar" class="report-summary-banner"></div>
+
+        <div class="settings-grid" style="margin-top:8px">
+          <label>Teknik Personel Değerlendirmesi (Opsiyonel)
+            <select id="reportAssessmentSelect">
+              <option value="not_evaluated" selected>Değerlendirme yapılmadı (Varsayılan)</option>
+              <option value="suitable">Uygun</option>
+              <option value="not_suitable">Uygun değil</option>
+              <option value="further_inspection">Ek inceleme gerekli</option>
+            </select>
+          </label>
+          <label>İnceleyen Personel Adı (Opsiyonel)
+            <input id="reportTechnicianInput" type="text" placeholder="Örn: Teknik Servis Müh.">
+          </label>
+        </div>
+
+        <label style="display:flex;flex-direction:column;gap:4px;margin-top:8px">Teknik Değerlendirme Notu
+          <textarea id="reportTechNoteInput" rows="2" placeholder="Varsa genel servis gözlemlerini ve test koşullarını ekleyin..."></textarea>
+        </label>
+
+        <div class="row-between" style="margin-top:12px">
+          <strong style="font-size:13px">Rapora Seçilen İnceleme Bölgeleri (<span id="reportQueueCountText">0</span>)</strong>
+          <div class="row">
+            <button id="reportAddCurrentViewBtn" class="sm" type="button">➕ Aktif Grafik Bölgesini Ekle</button>
+            <button id="reportClearItemsBtn" class="sm" type="button">Listeyi Temizle</button>
+          </div>
+        </div>
+        <div id="reportItemsList" class="report-items-list"></div>
+      </div>
+
+      <div class="modal-footer">
+        <span class="hint" style="margin:0">Yazılım otomatik sağlam/arızalı kararı vermez. Kanal rolü veya kalibrasyon güncellenirse rapor değerleri otomatik yenilenir.</span>
+        <div class="row">
+          <button id="reportGeneratePdfBtn" class="primary" type="button">📄 PDF Rapor Oluştur</button>
+          <button id="reportCloseBtn" type="button">Kapat</button>
+        </div>
       </div>
     </div>
   </div>

@@ -190,5 +190,6 @@ Orijinal dosyalar dönüştürülmemeli, düzenlenmemeli veya yeniden örneklenm
 - **Ardışık Çift Belirsizliği:** Ham örnek çiftlerinin min/max ekran zarfı olup olmadığı henüz kesinleşmemiştir.
 - **Frekans ve Hız Sınırı:** Nominal zaman ekseninden kesin gürültü frekansı (Hz) veya gerçek mekanik hareket hızı (mm/s) ölçülemez.
 - **Mekanik Lineerite Dışıdır:** Yazılım cetvelin mutlak mekanik lineeritesini ölçmez; hesaplanan eşdeğer konum dalgalanması gerçek mekanik hata ölçümü değildir.
-- **Otomatik Kalite Kararı Yoktur:** Adaptif stabilite analizi, doğrulanmış ürün kabul kriterlerinin yerine geçmez; yeterli sağlam/arızalı referans veri birikene kadar otomatik sağlam/arıza kararı verilmemelidir.
+- **Otomatik Kalite Kararı Yoktur:** Adaptif stabilite analizi, doğrulanmış ürün kabul kriterlerinin yerine geçmez; yazılım otomatik sağlam/arıza kararı üretmez ve PDF raporlarında varsayılan durum "Değerlendirme yapılmadı" olarak başlar.
+- **Ölçülmeyen Strok Bölgeleri:** Strok haritası ve raporlar yalnızca Position Output sinyaliyle ölçülen kapsamı gösterir; kayıt sırasında gidilmeyen strok bölgeleri kesinlikle sağlıklı olarak işaretlenmez.
 - **Hantek DSO4072C:** Hantek örnek dosyaları henüz teslim alınmadığından dosya desteği doğrulanmamıştır.

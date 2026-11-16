@@ -136,6 +136,10 @@ def main():
         assert res_full["tabReviewActive"] is True
         assert res_full["findingsTabActive"] is True and res_full["findingRows"] >= 1
         assert res_full["modalClosedInitially"] is True and res_full["modalOpened"] is True
+        assert res_full["strokeMapBandsCount"] >= 1, "Horizontal stroke map bands missing in WebView2"
+        assert res_full["evidencePngOk"] is True, "Offline high-DPI PNG generation failed in WebView2"
+        assert res_full["reportPdfOk"] is True, "Offline PDF report generation failed in WebView2"
+        assert res_full["exportPreservedZoomOk"] is True, "PNG/PDF export altered zoom viewport in WebView2"
         assert res_full["helpOpened"] is True, "Integrated Help modal did not open in WebView2"
         assert res_full["helpEnOk"] is True, "Help modal TR/EN language switch failed in WebView2"
         assert res_full["helpHasHantekPending"] is True, "Hantek DSO4072C pending verification state missing in WebView2 Help modal"

@@ -302,6 +302,104 @@ def run_browser_smoke_tests():
         assert abs(y1_after_help[0] - y1_before_help[0]) < 1e-9 and abs(y1_after_help[1] - y1_before_help[1]) < 1e-9
         assert abs(y2_after_help[0] - y2_before_help[0]) < 1e-9 and abs(y2_after_help[1] - y2_before_help[1]) < 1e-9
 
+        # Evidence Export Menu, PNG & 1-Page PDF Export + Zoom Preservation
+        driver.find_element(By.ID, "exportMenuBtn").click()
+        time.sleep(0.1)
+        assert driver.execute_script("return document.getElementById('exportMenuPopover').classList.contains('open');")
+        driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+        time.sleep(0.1)
+        assert driver.execute_script("return !document.getElementById('exportMenuPopover').classList.contains('open');")
+
+        x_pre_exp = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        y_pre_exp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+        png_check = driver.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const b = await window.__WF_TEST_HOOKS__.generateEvidencePng('visible');
+                const buf = new Uint8Array(await b.arrayBuffer());
+                done({ type: b.type, size: buf.length, sig: Array.from(buf.slice(0, 4)) });
+            })();
+        """)
+        assert png_check["type"] == "image/png" and png_check["sig"] == [0x89, 0x50, 0x4E, 0x47] and png_check["size"] > 25000, f"Invalid PNG export: {png_check}"
+
+        pdf_ev_check = driver.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const b = await window.__WF_TEST_HOOKS__.generateEvidencePdf();
+                const buf = new Uint8Array(await b.arrayBuffer());
+                let head = '', tail = '';
+                for (let i = 0; i < 16; i++) head += String.fromCharCode(buf[i]);
+                for (let i = Math.max(0, buf.length - 32); i < buf.length; i++) tail += String.fromCharCode(buf[i]);
+                done({ type: b.type, size: buf.length, head, tail });
+            })();
+        """)
+        assert pdf_ev_check["type"] == "application/pdf" and pdf_ev_check["head"].startswith("%PDF-1.4") and "%%EOF" in pdf_ev_check["tail"], f"Invalid Evidence PDF: {pdf_ev_check}"
+        x_post_exp = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        y_post_exp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+        assert abs(x_post_exp[0] - x_pre_exp[0]) < 1e-9 and abs(y_post_exp[0] - y_pre_exp[0]) < 1e-9, "Export must preserve zoom"
+
+        # Stroke Map (verify no fake mm ticks when stroke unspecified, then real mm ticks after selecting 100 mm preset), Spatial Group Detail, Add to Report & Bilingual Inspection Report Popup
+        driver.find_element(By.ID, "tabBtnFindings").click()
+        time.sleep(0.25)
+        map_no_stroke = driver.execute_script("""
+            return {
+                cov: document.querySelectorAll('#strokeMapTrack .stroke-map-cov').length,
+                bands: document.querySelectorAll('#strokeMapTrack .stroke-map-band').length,
+                ticksText: document.getElementById('strokeMapTicks').textContent,
+                groupsCount: document.querySelectorAll('#spatialGroupsBar button').length
+            };
+        """)
+        assert map_no_stroke["cov"] >= 1 and map_no_stroke["bands"] >= 1
+        assert "mm" not in map_no_stroke["ticksText"], f"Must NOT invent mm ticks without stroke length: {map_no_stroke}"
+
+        Select(driver.find_element(By.ID, "prodPresetQuick")).select_by_value("std_100_10v")
+        time.sleep(0.35)
+        map_info = driver.execute_script("""
+            return {
+                cov: document.querySelectorAll('#strokeMapTrack .stroke-map-cov').length,
+                bands: document.querySelectorAll('#strokeMapTrack .stroke-map-band').length,
+                ticksText: document.getElementById('strokeMapTicks').textContent,
+                groupsCount: document.querySelectorAll('#spatialGroupsBar button').length
+            };
+        """)
+        assert map_info["cov"] >= 1 and map_info["bands"] >= 1 and "mm" in map_info["ticksText"], f"Expected horizontal stroke map with bands & mm ticks: {map_info}"
+
+        # Click first spatial cluster button -> opens detail card & add group + manual view + row to report
+        driver.execute_script("document.querySelector('#spatialGroupsBar button').click();")
+        time.sleep(0.15)
+        assert driver.execute_script("return document.getElementById('spatialDetailCard').style.display !== 'none';")
+        driver.execute_script("document.querySelector('#spatialDetailCard button.primary').click();")
+        time.sleep(0.1)
+        driver.find_element(By.ID, "addVisibleToReportBtn").click()
+        time.sleep(0.1)
+        assert "(2)" in driver.find_element(By.ID, "openReportModalBtn").text
+
+        driver.find_element(By.ID, "openReportModalBtn").click()
+        time.sleep(0.15)
+        assert driver.execute_script("return document.getElementById('reportModalBackdrop').classList.contains('open');")
+        assert driver.find_element(By.ID, "reportAssessmentSelect").get_attribute("value") == "not_evaluated", "Report assessment MUST default to not_evaluated"
+        Select(driver.find_element(By.ID, "reportAssessmentSelect")).select_by_value("further_inspection")
+        driver.find_element(By.ID, "reportLangEnBtn").click()
+        time.sleep(0.1)
+        assert "Report Builder" in driver.find_element(By.ID, "reportModalTitle").text
+
+        rpt_pdf = driver.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const b = await window.__WF_TEST_HOOKS__.generateInspectionReportPdf('en', 'further_inspection');
+                const buf = new Uint8Array(await b.arrayBuffer());
+                let txt = '';
+                for (let i = 0; i < buf.length; i++) if (buf[i] >= 32 && buf[i] <= 126) txt += String.fromCharCode(buf[i]);
+                done({ size: buf.length, startsPdf: txt.startsWith('%PDF-1.4'), hasCount2: txt.includes('/Count 2'), endsEof: txt.endsWith('%%EOF') });
+            })();
+        """)
+        assert rpt_pdf["startsPdf"] and rpt_pdf["hasCount2"] and rpt_pdf["endsEof"], f"Expected 2-page EN inspection report PDF: {rpt_pdf}"
+        driver.find_element(By.ID, "reportCloseBtn").click()
+        time.sleep(0.1)
+        assert driver.execute_script("return !document.getElementById('reportModalBackdrop').classList.contains('open');")
+        driver.find_element(By.ID, "tabBtnReview").click()
+        time.sleep(0.2)
+
         # Fullscreen toggle preserving zoom
         x_before_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         driver.find_element(By.ID, "fullscreen").click()

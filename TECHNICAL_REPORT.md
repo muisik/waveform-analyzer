@@ -24,6 +24,8 @@ Uygulama; **modüler kaynak kod (`src/*`)**, her tarayıcıda çalışan **bağ�
 | **Fare ve Grafik Etkileşimleri** | Standart Plotly scroll/drag kullanılıyordu. | Özel deterministik fare denetleyicisi: **Tekerlek** imleç merkezli oransal X+Y zoom (**`1/1.2` ↔ `1.2` tam matematiksel tersi**), **`Shift+Tekerlek`** sadece X, **`Ctrl+Tekerlek`** sadece Y (alt/üst bağımsız), **Orta Tuş sürükle** tarayıcı autoscroll'suz pan, **Sol sürükle** kutu zoom, **Çift Tık** otomatik ölçek, **Yarı saydam bölge bandı tıklaması** yakınlaştırma. |
 | **Masaüstü Dağıtım (`.exe`)** | `dist/desktop/` yanında 3 harici WebView2 DLL dosyası kopyalanıyordu. | **Tek Dosya EXE (`dist/desktop/Waveform_Analyzer.exe`, `1,86 MB`; `--no-fixtures` üretim `dist/desktop-prod/Waveform_Analyzer.exe`, `1,76 MB`):** Yönetilen DLL'ler RAM'den yüklenir (`AssemblyResolve`), doğal `WebView2Loader.dll` SHA-256 doğrulamasıyla yerel önbellekten pinlenir. Varsayılan son kullanıcı modunda `DevTools`, sağ-tık ve view-source kısayolları kapalıdır. |
 | **Bütünleşik Kılavuz ve Ölçüm Rehberi** | Ayrı dış doküman olarak tutuluyordu. | **Bütünleşik Çevrimdışı Modal Kılavuz (`📖 Kılavuz / Help`):** `docs/manual/*` (`oscilloscopes.js`, `sections.js`, `compiler.js`) tek kaynağından derlenip hem EXE'ye hem HTML'e gömülür. Sol bölüm menüsü, kaydırılabilir sağ içerik, TR/EN dil değiştirme, zoom/kayıt durumunu koruyan `ESC`/kapatma ve genişletilebilir cihaz profilleri (`UNI-T UTD2152S-E` doğrulandı, `Hantek DSO4072C` örnek dosya beklemede işaretli) içerir; `docs/OSCILLOSCOPE_TEST_GUIDE_TR.md` ve `EN.md` build sırasında otomatik senkronize edilir. |
+| **Pozisyon Bazlı Bulgular ve Strok Haritası** | Yalnızca ortalama Cetvel gerilimi ve ham voltaj bin'leri vardı. | **Robust Konum Tahmini ve Konumsal Gruplama ([position.js](src/analysis/position.js)):** `Position Output` üzerinde kare sınırını aşmayan `±5..±21` adaptif komşulukta Theil-Sen eğim ve IRLS kuadratik dönüş eğriliği tahmini, ayrı `Vmin`/`Vmax` (0–10/5/24 V vb.), ters strok, aralık dışı uyarı (kırpmasız), güvenilirlik sınıflandırması ve tekrarlayan geçişleri birleştiren katman 2 konumsal gruplar; `Bulgular` sekmesinde `%0–100` yatay **Strok İnceleme Haritası** (ölçülmeyen gri bölgeler sağlıklı varsayılmaz). |
+| **Kanıt PNG ve Yarı Otomatik PDF Raporu** | Yalnızca ham kod/not CSV dışa aktarımı vardı. | **Çevrimdışı Kanıt ve Teknik Rapor ([evidence-export.js](src/export/evidence-export.js), [pdf-writer.js](src/export/pdf-writer.js)):** `İnceleme` sekmesinde `📤 Dışa Aktar` (Görünür/Seçili/Tüm PNG ve tek sayfalık Seçili PDF); `Bulgular` sekmesinde `Rapora Ekle` (olay, konumsal grup veya grafikteki manuel bölge) ve `📑 Rapor Hazırla` modalında TR/EN yarı otomatik PDF raporu (`Değerlendirme yapılmadı` varsayılanı, sıfır harici servis/internet, mevcut zoom değişmez). |
 
 ---
 
@@ -70,7 +72,7 @@ Giderilen Bölüm 9 hataları:
 - **Bağımsız HTML:** `dist/Waveform_Analyzer.html` ve `dist/prod/Waveform_Analyzer.html` (`--no-fixtures`).
 
 ```powershell
-# 1. Birim, regresyon, sentetik stabilite, grup/ölçek tutarlılığı ve 3,2M nokta performans testleri (17 paket)
+# 1. Birim, regresyon, sentetik stabilite, robust konum, konumsal gruplama, PDF/kanıt modelleri ve 3,2M nokta performans testleri (20 paket)
 node tests/run-tests.js
 
 # 2. Bağımsız Python fixture doğrulaması
@@ -80,9 +82,9 @@ python verify_fixtures.py
 node scripts/build-bundle.js
 node scripts/build-bundle.js --no-fixtures
 
-# 4. Headless tarayıcı UI, 3 sekme, modal ayarlar, bütünleşik kılavuz & ters fare etkileşim testleri
+# 4. Headless tarayıcı UI, strok haritası, konumsal grup, PNG/PDF rapor & ters fare etkileşim testleri
 python tests/smoke-test.py
 
-# 5. İzole klasörde tek-EXE, DevTools=False, kılavuz modal, 0 TCP portu, XSS savunması ve temiz WM_CLOSE testi
+# 5. İzole klasörde tek-EXE, WebView2 PNG/PDF kanıt & rapor üretimi, DevTools=False, 0 TCP portu ve temiz WM_CLOSE testi
 python tests/verify-desktop.py
 ```

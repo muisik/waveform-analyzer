@@ -814,9 +814,22 @@ namespace WaveformAnalyzer
                             await wait(120);
                             const findingsTabActive = document.getElementById('tabFindings').classList.contains('active');
                             const findingRows = document.querySelectorAll('#findingsTable tbody tr.finding-row').length;
+                            const strokeMapBandsCount = document.querySelectorAll('#strokeMapTrack .stroke-map-band').length;
 
                             document.getElementById('tabBtnReview').click();
                             await wait(150);
+
+                            const preExpX = p.layout.xaxis.range.slice();
+                            const pngBlob = await window.__WF_TEST_HOOKS__.generateEvidencePng('visible');
+                            const pngHead = pngBlob ? new Uint8Array(await pngBlob.arrayBuffer()).slice(0, 4) : [];
+                            const evidencePngOk = pngHead.length === 4 && pngHead[0] === 0x89 && pngHead[1] === 0x50 && pngHead[2] === 0x4e && pngHead[3] === 0x47;
+                            window.__WF_TEST_HOOKS__.addVisibleToReport();
+                            const rptBlob = await window.__WF_TEST_HOOKS__.generateInspectionReportPdf('tr', 'not_evaluated');
+                            const rptBytes = rptBlob ? new Uint8Array(await rptBlob.arrayBuffer()) : new Uint8Array(0);
+                            const rptHead = String.fromCharCode.apply(null, Array.from(rptBytes.slice(0, 8)));
+                            const reportPdfOk = rptBytes.length > 10000 && rptHead.startsWith('%PDF-1.4');
+                            const postExpX = p.layout.xaxis.range.slice();
+                            const exportPreservedZoomOk = Math.abs(postExpX[0] - preExpX[0]) < 1e-9 && Math.abs(postExpX[1] - preExpX[1]) < 1e-9;
 
                             document.getElementById('openSettingsBtn').click();
                             await wait(120);
@@ -850,6 +863,10 @@ namespace WaveformAnalyzer
                                     tabReviewActive: tabReviewActive,
                                     findingsTabActive: findingsTabActive,
                                     findingRows: findingRows,
+                                    strokeMapBandsCount: strokeMapBandsCount,
+                                    evidencePngOk: evidencePngOk,
+                                    reportPdfOk: reportPdfOk,
+                                    exportPreservedZoomOk: exportPreservedZoomOk,
                                     modalClosedInitially: modalClosedInitially,
                                     modalOpened: modalOpened,
                                     helpOpened: helpOpened,

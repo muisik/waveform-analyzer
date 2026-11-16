@@ -735,4 +735,89 @@ test('Spatial grouping clusters repeated passes around ~40% while keeping ~78% i
   assert.ok(pdfAscii.trimEnd().endsWith('%%EOF'));
 });
 
+// ---------------------------------------------------------------------------
+// 7. Final Maintenance Regressions (v2.1.0 Field Release Fixes)
+// ---------------------------------------------------------------------------
+console.log('\n7. Final Maintenance Regressions (v2.1.0)');
+
+test('Canonical metric consistency across Main Screen, Evidence PNG Model & PDF Report on SAMPLE_NOISY CH1 (120/200/600 mV)', () => {
+  const s1Fresh = createRecordingSession(rec1, {
+    companionCsvRecording: csv5,
+    productConfig: { vMinV: 0, vMaxV: 10, strokeMm: 100 }
+  });
+  const mainCh1 = s1Fresh.computeVisibleStats(0, s1Fresh.extent, false);
+  const baseCh1 = s1Fresh.candidateScan.channelBaselines[0];
+  const evCh1 = buildEvidenceModel(s1Fresh, { scope: 'full', visibleRange: s1Fresh.extent, lang: 'tr' }).channels[0];
+  const rptCh1 = buildInspectionReportModel(s1Fresh, [], { lang: 'tr' }).channelStability[0];
+
+  assert.equal(Math.round(mainCh1.medianBlockP90Mv), 120);
+  assert.equal(Math.round(mainCh1.p95BlockP90Mv), 200);
+  assert.equal(Math.round(mainCh1.maxBlockPpMv), 600);
+
+  for (const obj of [
+    { med: baseCh1.canonicalP90MedMv, p95: baseCh1.canonicalP90P95Mv, blkMax: baseCh1.canonicalPpMaxMv },
+    { med: evCh1.blockP90MedianMv, p95: evCh1.blockP90P95Mv, blkMax: evCh1.blockPpMaxMv },
+    { med: rptCh1.medianRippleMv, p95: rptCh1.p95RippleMv, blkMax: rptCh1.blockMaxPpMv }
+  ]) {
+    assert.ok(Math.abs(obj.med - mainCh1.medianBlockP90Mv) < 1e-6, `Median P5-P95 mismatch: ${obj.med}`);
+    assert.ok(Math.abs(obj.p95 - mainCh1.p95BlockP90Mv) < 1e-6, `P95 P5-P95 mismatch: ${obj.p95}`);
+    assert.ok(Math.abs(obj.blkMax - mainCh1.maxBlockPpMv) < 1e-6, `Raw block max P-P mismatch: ${obj.blkMax}`);
+  }
+  assert.equal(rptCh1.metricKind, 'raw');
+  assert.ok(Math.round(evCh1.ppMv) >= 950, 'Full-range raw P-P stays explicitly separate (~960 mV)');
+});
+
+test('Stationary Wiper frames (0, 2, 4 at fixed 4V) report undetermined passCount instead of false 3 passes', () => {
+  const frames = [];
+  for (let fi = 0; fi < 5; fi++) {
+    const r1 = new Uint8Array(1600);
+    const r2 = new Uint8Array(1600);
+    for (let k = 0; k < 1600; k++) {
+      let vn = 5.0;
+      if ((fi === 0 || fi === 2 || fi === 4) && k === 600) vn += 0.56;
+      const vw = 4.0; // Strictly stationary constant 4V across all frames!
+      r1[k] = Math.max(2, Math.min(253, Math.round(vn / 0.04 + 32)));
+      r2[k] = Math.max(2, Math.min(253, Math.round(vw / 0.08 + 78)));
+    }
+    frames.push({
+      frameIndex: fi,
+      frameNumber: fi + 1,
+      t: fi * 0.4,
+      rawTimestampNs: BigInt(fi) * 400000000n,
+      span: 0.5,
+      rawSpanNs: 500000000n,
+      ch2MinusCh1Us: -60,
+      ch: [
+        { channelIndex: 0, channelName: 'CH1', scale: 1, offset: 96, raw: r1, relativeTimeSec: fi * 0.4 },
+        { channelIndex: 1, channelName: 'CH2', scale: 2, offset: 50, raw: r2, relativeTimeSec: fi * 0.4 }
+      ]
+    });
+  }
+  const statRec = { name: 'STATIONARY_4V.rec', kind: 'REC', unit: 'V', fs: null, isDemo: false, fingerprint: 'st4v', capacity: 1000, validFrameCount: 5, staleSlotInfo: null, frames };
+  const sStat = createRecordingSession(statRec, {
+    productConfig: { vMinV: 0, vMaxV: 10, strokeMm: 100 }
+  });
+  // Stationary CH2 has low variation, so set role overrides explicitly as Noise/Wiper like real operator check
+  sStat.setChannelRole(0, CHANNEL_ROLES.NOISE);
+  sStat.setChannelRole(1, CHANNEL_ROLES.WIPER);
+
+  const sg = sStat.candidateScan.spatialGroups[0];
+  assert.ok(sg && sg.occurrenceCount === 3, `Expected 3 grouped events at stationary 4V, got ${sg?.occurrenceCount}`);
+  assert.equal(sg.passCount, null, 'Stationary signal MUST NOT falsely claim 3 independent passes');
+  assert.equal(sg.passCountStatus, 'undetermined');
+  assert.ok(sg.passCountLabel.toLowerCase().includes('belirlenemedi'));
+
+  const rptStat = buildInspectionReportModel(sStat, [{ kind: 'spatial', spatialGroupId: sg.id }], { lang: 'tr' });
+  assert.equal(rptStat.items[0].passCount, null);
+  assert.equal(rptStat.items[0].passCountStatus, 'undetermined');
+});
+
+test('Provisional range (no user Vmin/Vmax) explicitly marks provisional_inferred distinct from verified stroke %', () => {
+  const sNoProd = createRecordingSession(rec1, { productConfig: { family: 'Genel', vMinV: null, vMaxV: null, strokeMm: null } });
+  assert.equal(sNoProd.candidateScan.resolvedVoltageSpan.rangeSource, 'provisional_inferred');
+  assert.equal(sNoProd.candidateScan.strokeCoverage.rangeSource, 'provisional_inferred');
+  const sg = sNoProd.candidateScan.spatialGroups[0];
+  assert.ok(sg && sg.positionLabel.includes('Geçici ~') && sg.positionLabel.includes('geçici gözlenen aralık'));
+});
+
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

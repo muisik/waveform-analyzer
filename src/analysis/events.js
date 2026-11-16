@@ -565,8 +565,10 @@ export function scanInspectionCandidates(
 
     const p90Stats = medianAndMad(blocks.map(b => b.p90Mv));
     const quadP90Stats = medianAndMad(blocks.map(b => b.quadP90Mv));
+    const quadPpStats = medianAndMad(blocks.map(b => b.quadPpMv));
     const ppStats = medianAndMad(blocks.map(b => b.ppMv));
     const rawP90Stats = medianAndMad(blocks.map(b => b.rawP90Mv));
+    const rawPpStats = medianAndMad(blocks.map(b => b.rawPpMv));
 
     // Stratified baselines by (scaleTag, stepKey, motionRegimeKey) and pooled fallback by (scaleTag, stepKey)
     const strata = new Map();
@@ -643,6 +645,7 @@ export function scanInspectionCandidates(
     ).length;
     const highRippleRatio = blocks.length > 0 ? highRippleBlockCount / blocks.length : 0;
 
+    const useRawCanonical = role !== CHANNEL_ROLES.WIPER;
     return {
       channelIndex: c,
       role,
@@ -652,10 +655,23 @@ export function scanInspectionCandidates(
       p95P90Mv: p90Stats.p95,
       medianQuadP90Mv: quadP90Stats.median,
       p95QuadP90Mv: quadP90Stats.p95,
+      medianQuadPpMv: quadPpStats.median,
+      p95QuadPpMv: quadPpStats.p95,
+      maxQuadPpMv: quadPpStats.max,
       medianPpMv: ppStats.median,
       p95PpMv: ppStats.p95,
       maxPpMv: ppStats.max,
       medianRawP90Mv: rawP90Stats.median,
+      p95RawP90Mv: rawP90Stats.p95,
+      medianRawPpMv: rawPpStats.median,
+      p95RawPpMv: rawPpStats.p95,
+      maxRawPpMv: rawPpStats.max,
+      canonicalMetricKind: useRawCanonical ? 'raw' : 'detrended',
+      canonicalP90MedMv: useRawCanonical ? rawP90Stats.median : quadP90Stats.median,
+      canonicalP90P95Mv: useRawCanonical ? rawP90Stats.p95 : quadP90Stats.p95,
+      canonicalPpMedMv: useRawCanonical ? rawPpStats.median : quadPpStats.median,
+      canonicalPpP95Mv: useRawCanonical ? rawPpStats.p95 : quadPpStats.p95,
+      canonicalPpMaxMv: useRawCanonical ? rawPpStats.max : quadPpStats.max,
       sustainedLimitMv: sustainedTriggerMv,
       highRippleBlockCount,
       highRippleRatio,

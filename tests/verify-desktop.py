@@ -43,12 +43,22 @@ def run_ps(cmd):
     return p.stdout.strip()
 
 
-def get_webview2_pids_for_app():
-    out = run_ps(
-        "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
-        "Where-Object { $_.CommandLine -like '*WaveformAnalyzer*WebView2Data*' } | "
-        "Select-Object -ExpandProperty ProcessId"
-    )
+def get_webview2_pids_for_app(parent_pid=None):
+    if parent_pid is not None:
+        cmd = (
+            "$all = Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\"; "
+            f"$direct = $all | Where-Object {{ $_.ParentProcessId -eq {int(parent_pid)} }}; "
+            "$roots = @($direct | Select-Object -ExpandProperty ProcessId); "
+            "$kids = $all | Where-Object { $roots -contains $_.ParentProcessId } | Select-Object -ExpandProperty ProcessId; "
+            "@($roots + $kids) | Select-Object -Unique"
+        )
+        out = run_ps(cmd)
+    else:
+        out = run_ps(
+            "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | "
+            "Where-Object { $_.CommandLine -like '*WaveformAnalyzer*WebView2Data*' } | "
+            "Select-Object -ExpandProperty ProcessId"
+        )
     if not out:
         return []
     return [int(line.strip()) for line in out.splitlines() if line.strip().isdigit()]
@@ -135,8 +145,14 @@ def main():
         assert "Noise Kanalı" in res_full["stripInitial"] and "Cetvel Çıkışı" in res_full["stripInitial"]
         assert res_full["tabReviewActive"] is True
         assert res_full["findingsTabActive"] is True and res_full["findingRows"] >= 1
+        # 0. Ensure dist/ root has no legacy TcpListener EXE or PDB artifacts
+        dist_root_exes = [p.name for p in (ROOT / "dist").iterdir() if p.is_file() and p.suffix.lower() in (".exe", ".pdb")]
+        assert len(dist_root_exes) == 0, f"Stale EXE/PDB left in dist/ root: {dist_root_exes}"
+
         assert res_full["modalClosedInitially"] is True and res_full["modalOpened"] is True
         assert res_full["strokeMapBandsCount"] >= 1, "Horizontal stroke map bands missing in WebView2"
+        assert res_full["provisionalTitleOk"] is True, "Provisional observed-span title guard missing in WebView2"
+        assert res_full["metricParityOk"] is True, "Main Screen / Evidence / Report CH1 metric parity failed in WebView2"
         assert res_full["evidencePngOk"] is True, "Offline high-DPI PNG generation failed in WebView2"
         assert res_full["reportPdfOk"] is True, "Offline PDF report generation failed in WebView2"
         assert res_full["exportPreservedZoomOk"] is True, "PNG/PDF export altered zoom viewport in WebView2"
@@ -188,7 +204,7 @@ def main():
         wv_pids = []
         for _ in range(30):
             hwnds = find_windows_for_pid(proc.pid)
-            wv_pids = get_webview2_pids_for_app()
+            wv_pids = get_webview2_pids_for_app(proc.pid)
             if hwnds and wv_pids:
                 break
             time.sleep(0.25)
@@ -198,7 +214,7 @@ def main():
         assert "Waveform Analyzer" in win32gui.GetWindowText(hwnds[0])
 
         time.sleep(1.5)
-        all_pids = [proc.pid] + get_webview2_pids_for_app()
+        all_pids = [proc.pid] + get_webview2_pids_for_app(proc.pid)
         listening = get_listening_tcp_ports_for_pids(all_pids)
         assert len(listening) == 0, f"App opened unexpected TCP listening ports: {listening}"
         print(f"  [PASS] Real interactive GUI window verified ({len(all_pids)} processes checked, 0 TCP listening ports)")
@@ -208,10 +224,10 @@ def main():
         assert rc == 0, f"Window close exited with code {rc}"
 
         for _ in range(25):
-            if not get_webview2_pids_for_app():
+            if not get_webview2_pids_for_app(proc.pid):
                 break
             time.sleep(0.2)
-        remaining = get_webview2_pids_for_app()
+        remaining = get_webview2_pids_for_app(proc.pid)
         assert len(remaining) == 0, f"WebView2 child processes remained after exit: {remaining}"
         print("  [PASS] Clean WM_CLOSE shutdown verified (0 lingering EXE/WebView2 child processes)")
     finally:

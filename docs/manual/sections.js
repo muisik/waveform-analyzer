@@ -52,7 +52,7 @@ export const MANUAL_SECTIONS = [
     title: { tr: '2. Program Kullanım Talimatları', en: '2. Program Usage Guide' },
     blocks: {
       tr: [
-        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v2.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir.' },
+        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v2.1.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir.' },
         {
           type: 'list',
           items: [
@@ -64,7 +64,7 @@ export const MANUAL_SECTIONS = [
             { label: 'Kutu Zoom ve Çift Tıklama', desc: 'Sol fare tuşuyla sürükleyerek dikdörtgen kutu zoom yapın; grafik üzerinde çift tıklayarak otomatik tüm kayıt görünümüne ve Oto-Y ölçeğe dönün.' },
             { label: 'A/B Ölçüm İmleçleri', desc: '"İmleç A" / "İmleç B" butonlarıyla veya doğrudan üst grafikte Shift+Tık (A) ve Alt+Tık (ya da Ctrl+Tık) (B) ile iki örnek işaretleyin (Kayıt Bilgileri mikro-denetçisinde de A/B butonları mevcuttur). ΔV (V ve mV), aktif LSB karşılığı, Δt (nominal ms) ve Cetvel kanalında %FS / eşdeğer mm hesaplanır. "✕" imleçleri temizler.' },
             { label: 'Önceki / Sonraki İnceleme Bölgesi', desc: '"◀ Bulgu / Bulgu ▶" butonlarıyla öncelikli bölgeler arasında gezinin veya grafik üzerindeki yarı saydam kırmızı/turuncu bantlara ve işaretçilere tıklayarak ilgili bölgeye doğrudan yakınlaşıp özet kartını açın.' },
-            { label: 'Bulgular, Strok Haritası ve Konumsal Gruplar', desc: '"🔎 Bulgular" sekmesi en üstte Position Output geriliminden türetilen %0–100 (ve etkin strok girildiyse mm) yatay strok inceleme haritasını gösterir; gri bölgeler ölçüm kapsamı dışındadır ve sağlıklı varsayılmaz. İleri-geri geçişlerde benzer strok bölgesinde tekrarlayan Noise olayları konumsal grup olarak özetlenir; bir banda tıklayınca ilişkili tüm olayların kare/örnek linkleri açılır. Konumu belirlenemeyen olaylar ayrı listelenir.' },
+            { label: 'Bulgular, Strok Haritası ve Konumsal Gruplar', desc: '"🔎 Bulgular" sekmesi en üstte Position Output geriliminden türetilen yatay strok inceleme haritasını gösterir; gri bölgeler ölçüm kapsamı dışındadır ve sağlıklı varsayılmaz. Kullanıcı Vmin–Vmax aralığı girmediyse geçici gözlenen aralık (~%0–100 göreli) açık uyarı ve kesikli kenarlıkla ayrılır, doğrulanmış tam strok % ile karıştırılmaz. İleri-geri geçişlerde benzer strok bölgesinde tekrarlayan olaylar konumsal grup olarak toplanır; sabit veya hareketi doğrulanamayan kayıtlarda geçiş sayısı "Belirlenemedi" olarak kalır.' },
             { label: 'Manuel İşaretleme ve Not Alma', desc: '"📌 İşaretle" butonu (veya özet karttaki "📌 Notlara Ekle" / Bulgular satırındaki "Not" butonu) değerlendirme etiketi ve serbest metin notu kaydeder. Notlar Bulgular sekmesinin alt tablosundan düzenlenebilir, konuma atlanabilir veya silinebilir.' },
             { label: 'Tam Ekran', desc: '"⛶ Tam ekran" butonu mevcut zoom/kanal durumunu koruyarak grafiği tam pencereye/ekrana genişletir; ESC veya aynı buton ile çıkılır.' },
             { label: 'Görsel ve PDF Kanıt Dışa Aktarma', desc: 'İnceleme sekmesindeki "📤 Dışa Aktar" menüsünden Görünür Aralığı PNG, Seçili Bölgeyi PNG, Tüm Kaydı PNG veya Seçili Bölgeyi 1 sayfalık yüksek çözünürlüklü PDF olarak kaydedin. Çıktı tüm uygulama ekranının görüntüsü değil; beyaz arka planlı grafik + ürün/kanal/strok/ölçüm teknik kanıt sayfasıdır ve mevcut zoom durumunu bozmaz. "📋 Kayıt Bilgileri" içinden CSV ham/ölçüm dışa aktarma da yapılabilir.' },
@@ -89,7 +89,7 @@ export const MANUAL_SECTIONS = [
         }
       ],
       en: [
-        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v2.0.' },
+        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v2.1.0.' },
         {
           type: 'list',
           items: [
@@ -101,7 +101,7 @@ export const MANUAL_SECTIONS = [
             { label: 'Box Zoom & Double-Click', desc: 'Drag left mouse button for rectangular box zoom; double-click canvas for automatic full X + Y fit.' },
             { label: 'A/B Measurement Cursors', desc: 'Click "İmleç A / B" or Shift+Click (A) / Alt+Click (B) on the upper plot (also A/B buttons in Tab 3 micro-inspector). Displays ΔV (V, mV), active LSB, nominal Δt (ms), and %FS / equivalent mm for Position Output. "✕" clears.' },
             { label: 'Prev / Next Finding & Bands', desc: '"◀ Bulgu / Bulgu ▶" steps through prioritized zones, or click any translucent shaded band/marker on either plot to zoom directly and open its summary card.' },
-            { label: 'Findings, Stroke Map & Spatial Groups (Tab 2)', desc: '"🔎 Bulgular" renders a horizontal 0–100% (plus mm when stroke known) Stroke Inspection Map at the top based on Position Output estimates; gray regions indicate unmeasured stroke spans and are NEVER marked healthy. Noise anomalies recurring around similar stroke zones across passes are grouped into clickable spatial bands listing each individual linked event. Events without reliable position appear in a separate unlocated strip.' },
+            { label: 'Findings, Stroke Map & Spatial Groups (Tab 2)', desc: '"🔎 Bulgular" renders a horizontal Stroke Inspection Map at the top. Gray zones represent unmeasured stroke intervals and are NEVER assumed healthy. When user Vmin–Vmax is omitted, the map clearly switches to "Provisional Observed-Span (~0–100%)" styling so temporary observed swings are never confused with full-stroke %. Spatial pass counts remain "Undetermined" when physical sweep motion or reversal cannot be confirmed.' },
             { label: 'Manual Marking & Notes', desc: '"📌 İşaretle", the region summary card, or Findings row "Not" saves verdicts and free-text notes managed in the bottom table of Tab 2 (jump, edit, delete).' },
             { label: 'Fullscreen', desc: '"⛶ Tam ekran" expands the workspace preserving X/Y zoom and channel visibility; press ESC or toggle button to exit.' },
             { label: 'Evidence PNG & 1-Page PDF Export', desc: 'Use "📤 Dışa Aktar" on the Review toolbar to save Visible Range PNG, Selected Finding PNG, Full Recording PNG, or Selected Finding 1-Page PDF on a crisp white technical sheet containing metadata, product parameters, stroke position, measurements, A/B cursors, and clean high-DPI plots—without capturing UI chrome or altering current zoom. CSV exports remain available in Tab 3.' },

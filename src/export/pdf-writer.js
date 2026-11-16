@@ -81,7 +81,7 @@ export function encodeImagesToPdfBytes(pages, meta = {}) {
       `<< /Title (${escapePdfString(meta.title || 'Waveform Analyzer Report')}) ` +
         `/Subject (${escapePdfString(meta.subject || 'Technical Waveform Inspection Evidence')}) ` +
         `/Author (${escapePdfString(meta.author || 'Waveform Analyzer')}) ` +
-        `/Creator (${escapePdfString(meta.creator || 'Waveform Analyzer v2.0 (Offline)')}) ` +
+        `/Creator (${escapePdfString(meta.creator || 'Waveform Analyzer v2.1.0 (Offline)')}) ` +
         `/Producer (Pure-JS PDF 1.4) >>`
     )
   ]); // 3

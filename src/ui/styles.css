@@ -994,6 +994,10 @@ summary {
   overflow: hidden;
 }
 
+.stroke-map-track.provisional-mode {
+  border: 2px dashed #d97706;
+}
+
 .stroke-map-cov {
   position: absolute;
   top: 0;

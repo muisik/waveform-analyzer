@@ -130,6 +130,15 @@ function buildProductSummaryStrings(session, lang = 'tr') {
   };
 }
 
+function getExtentBounds(session) {
+  const ext = session && session.extent;
+  if (Array.isArray(ext) && ext.length >= 2) {
+    return [Number(ext[0]) || 0, Number(ext[1]) || 1];
+  }
+  const scalar = Number(ext);
+  return [0, Number.isFinite(scalar) && scalar > 0 ? scalar : 1];
+}
+
 /**
  * Build pure canonical evidence model for a single PNG or 1-page PDF export.
  */
@@ -138,17 +147,17 @@ export function buildEvidenceModel(session, opts = {}) {
   const scope = opts.scope || 'visible'; // 'visible' | 'selected' | 'full'
   const sel = opts.selectedFinding || null;
   const rec = session.recording;
-  const extent = session.extent || 1;
-  const visibleRange = Array.isArray(opts.visibleRange) ? opts.visibleRange.slice() : [0, extent];
+  const extentBounds = getExtentBounds(session);
+  const visibleRange = Array.isArray(opts.visibleRange) ? opts.visibleRange.slice() : extentBounds.slice();
   const lowerMode = opts.lowerMode || 'variation';
 
   let rangeX;
   if (scope === 'full') {
-    rangeX = [0, extent];
+    rangeX = extentBounds.slice();
   } else if (scope === 'selected' && sel) {
     const span = Math.max(0.02, sel.endX - sel.startX);
     const pad = Math.max(0.06, span * 1.4);
-    rangeX = [Math.max(0, sel.startX - pad), Math.min(extent, sel.endX + pad)];
+    rangeX = [Math.max(extentBounds[0], sel.startX - pad), Math.min(extentBounds[1], sel.endX + pad)];
   } else {
     rangeX = visibleRange;
   }
@@ -157,10 +166,22 @@ export function buildEvidenceModel(session, opts = {}) {
   const prodSummary = buildProductSummaryStrings(session, lang);
   const channels = [0, 1].map(c => {
     const stats = computeRangeStatsForChannel(session, c, rangeX);
+    const visStats =
+      typeof session.computeVisibleStats === 'function'
+        ? session.computeVisibleStats(c, rangeX, false)
+        : null;
     const role = roles[c];
+    const isWiper = role === CHANNEL_ROLES.WIPER;
+    const blockBasisLabel = isWiper
+      ? lang === 'en'
+        ? 'Detrended block (quadratic)'
+        : 'Trend arındırılmış blok'
+      : lang === 'en'
+        ? 'Raw block'
+        : 'Ham blok';
     // NEVER convert Noise Monitor voltage into mm position error!
     const eqPos =
-      role === CHANNEL_ROLES.WIPER && stats.ppMv !== null
+      isWiper && stats.ppMv !== null
         ? computeEquivalentPosition(stats.ppMv, session.productConfig, 'wiper')
         : { equivMm: null, formattedText: '' };
 
@@ -170,8 +191,15 @@ export function buildEvidenceModel(session, opts = {}) {
       role,
       roleLabel: getRoleDisplay(role, lang),
       ...stats,
+      metricKind: isWiper ? 'detrended' : 'raw',
+      metricBasisLabel: blockBasisLabel,
+      blockP90MedianMv: visStats ? visStats.medianBlockP90Mv : null,
+      blockP90P95Mv: visStats ? visStats.p95BlockP90Mv : null,
+      blockPpMaxMv: visStats ? visStats.maxBlockPpMv : null,
+      rawBlockPpMaxMv: visStats ? visStats.rawBlockPpMaxMv : null,
+      detrendedBlockPpMaxMv: visStats ? visStats.detrendedBlockPpMaxMv : null,
       equivMmText:
-        role === CHANNEL_ROLES.WIPER && eqPos.equivMm !== null
+        isWiper && eqPos.equivMm !== null
           ? `${eqPos.equivMm.toFixed(2)} mm (${lang === 'en' ? 'equiv. fluctuation' : 'eşdeğer konum dalgalanması'})`
           : role === CHANNEL_ROLES.NOISE
             ? lang === 'en'
@@ -296,6 +324,16 @@ function rehydrateReportItem(session, item, lang = 'tr') {
         reliabilityLabel: relMap[sg.reliability] || sg.reliability,
         occurrenceCount: sg.occurrenceCount,
         passCount: sg.passCount,
+        passCountStatus: sg.passCountStatus || 'undetermined',
+        passCountLabel:
+          sg.passCountStatus === 'verified' && sg.passCount !== null
+            ? lang === 'en'
+              ? `${sg.passCount} pass(es)`
+              : `${sg.passCount} geçiş`
+            : lang === 'en'
+              ? 'Pass count undetermined'
+              : 'Geçiş sayısı belirlenemedi',
+        rangeSource: sg.rangeSource || 'undetermined',
         directionsText: sg.directions.join(', ') || '—',
         maxDeviationMv: sg.maxDeviationMv,
         typicalDeviationMv: sg.typicalDeviationMv,
@@ -304,7 +342,10 @@ function rehydrateReportItem(session, item, lang = 'tr') {
         totalTracesCount: sg.originalRanges.length,
         disclaimer: sg.disclaimer,
         rangeX: rep
-          ? [Math.max(0, rep.startX - Math.max(0.06, rep.endX - rep.startX)), Math.min(session.extent, rep.endX + Math.max(0.06, rep.endX - rep.startX))]
+          ? [
+              Math.max(getExtentBounds(session)[0], rep.startX - Math.max(0.06, rep.endX - rep.startX)),
+              Math.min(getExtentBounds(session)[1], rep.endX + Math.max(0.06, rep.endX - rep.startX))
+            ]
           : [item.startX, item.endX]
       };
     }
@@ -325,7 +366,17 @@ function rehydrateReportItem(session, item, lang = 'tr') {
         positionLabel: posTxt,
         reliabilityLabel: posEst ? relMap[posEst.reliability] || posEst.reliabilityLabel : relMap.undetermined,
         occurrenceCount: liveFinding.spatialRepeatCount || 1,
-        passCount: liveFinding.spatialPassCount || 1,
+        passCount: liveFinding.spatialPassCount ?? null,
+        passCountStatus: liveFinding.spatialPassCountStatus || 'undetermined',
+        passCountLabel:
+          liveFinding.spatialPassCountStatus === 'verified' && liveFinding.spatialPassCount !== null
+            ? lang === 'en'
+              ? `${liveFinding.spatialPassCount} pass(es)`
+              : `${liveFinding.spatialPassCount} geçiş`
+            : lang === 'en'
+              ? 'Pass count undetermined'
+              : 'Geçiş sayısı belirlenemedi',
+        rangeSource: posEst ? posEst.rangeSource : 'undetermined',
         directionsText: posEst?.directionLabel || '—',
         maxDeviationMv: liveFinding.measuredDeviationMv,
         typicalDeviationMv: liveFinding.measuredDeviationMv,
@@ -344,7 +395,10 @@ function rehydrateReportItem(session, item, lang = 'tr') {
         ],
         totalTracesCount: 1,
         disclaimer: '',
-        rangeX: [Math.max(0, liveFinding.startX - pad), Math.min(session.extent, liveFinding.endX + pad)]
+        rangeX: [
+          Math.max(getExtentBounds(session)[0], liveFinding.startX - pad),
+          Math.min(getExtentBounds(session)[1], liveFinding.endX + pad)
+        ]
       };
     }
   }
@@ -383,7 +437,10 @@ function rehydrateReportItem(session, item, lang = 'tr') {
     positionLabel: posTxt,
     reliabilityLabel: relTxt,
     occurrenceCount: 1,
-    passCount: 1,
+    passCount: null,
+    passCountStatus: 'undetermined',
+    passCountLabel: lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi',
+    rangeSource: 'manual',
     directionsText: '—',
     maxDeviationMv: st.ppMv ?? 0,
     typicalDeviationMv: st.ppMv ?? 0,
@@ -418,26 +475,50 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
 
   const items = reportItems.map(it => rehydrateReportItem(session, it, lang));
 
+  const extentBounds = getExtentBounds(session);
   const channelStability = [0, 1].map(c => {
     const base = scan.channelBaselines[c];
     const role = roles[c];
-    const statsAll = computeRangeStatsForChannel(session, c, [0, session.extent]);
-    const medMv = role === CHANNEL_ROLES.WIPER ? base.medianQuadPpMv || base.medianPpMv : base.medianPpMv;
-    const p95Mv = role === CHANNEL_ROLES.WIPER ? base.p95QuadPpMv || base.p95PpMv : base.p95PpMv;
-    const eqMed =
-      role === CHANNEL_ROLES.WIPER
-        ? computeEquivalentPosition(medMv, session.productConfig, 'wiper')
-        : { formattedText: lang === 'en' ? 'Not converted to mm' : 'mm konumuna çevrilmez' };
+    const isWiper = role === CHANNEL_ROLES.WIPER;
+    const statsAll = computeRangeStatsForChannel(session, c, extentBounds);
+    const visAll =
+      typeof session.computeVisibleStats === 'function'
+        ? session.computeVisibleStats(c, extentBounds, false)
+        : null;
+
+    // Canonical consistency across Main Screen, Evidence PNG, and PDF Report:
+    // Noise -> Raw block P5-P95 (median/P95) + Raw block max P-P; Wiper -> Detrended block P5-P95 + Detrended block max P-P
+    const p90MedMv = base.canonicalP90MedMv ?? (isWiper ? base.medianQuadP90Mv : base.medianRawP90Mv);
+    const p90P95Mv = base.canonicalP90P95Mv ?? (isWiper ? base.p95QuadP90Mv : base.p95RawP90Mv);
+    const blockMaxPpMv = base.canonicalPpMaxMv ?? (visAll ? visAll.maxBlockPpMv : base.maxPpMv);
+    const rawBlockPpMaxMv = base.maxRawPpMv ?? (visAll ? visAll.rawBlockPpMaxMv : null);
+    const detrendedBlockPpMaxMv = base.maxQuadPpMv ?? (visAll ? visAll.detrendedBlockPpMaxMv : null);
+    const metricBasisLabel = isWiper
+      ? lang === 'en'
+        ? 'Detrended block (quadratic)'
+        : 'Trend arındırılmış blok'
+      : lang === 'en'
+        ? 'Raw block'
+        : 'Ham blok';
+    const eqMed = isWiper
+      ? computeEquivalentPosition(p90MedMv, session.productConfig, 'wiper')
+      : { formattedText: lang === 'en' ? 'Not converted to mm' : 'mm konumuna çevrilmez' };
 
     return {
       channelIndex: c,
       channelName: `CH${c + 1}`,
       role,
       roleLabel: getRoleDisplay(role, lang),
+      metricKind: isWiper ? 'detrended' : 'raw',
+      metricBasisLabel,
       stepMv: base.typicalStepMv,
-      medianRippleMv: medMv,
-      p95RippleMv: p95Mv,
-      maxPpMv: base.maxPpMv,
+      medianRippleMv: p90MedMv,
+      p95RippleMv: p90P95Mv,
+      blockMaxPpMv,
+      maxPpMv: blockMaxPpMv,
+      rawBlockPpMaxMv,
+      detrendedBlockPpMaxMv,
+      fullRangeRawPpMv: statsAll.ppMv,
       fullMinV: statsAll.minV,
       fullMaxV: statsAll.maxV,
       equivText: eqMed.formattedText || '—'
@@ -467,7 +548,8 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
     recordingKind: rec.kind,
     frameCount: rec.frames.length,
     samplesPerChannel: session.totalSamplesPerChannel,
-    nominalSpanSec: session.extent,
+    nominalSpanSec: extentBounds[1] - extentBounds[0],
+    overviewRangeX: extentBounds,
     product: prodSummary,
     channelStability,
     strokeCoverage: scan.strokeCoverage || null,
@@ -684,31 +766,43 @@ function drawWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 10) {
 }
 
 function drawStrokeMapCanvas(ctx, x, y, w, h, coverage, spatialGroups, lang = 'tr') {
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#cbd5e1';
+  const isProvisional = Boolean(coverage && coverage.rangeSource === 'provisional_inferred');
+  const isUndet = !coverage || !coverage.usable || coverage.rangeSource === 'undetermined';
+
+  ctx.fillStyle = isProvisional ? '#fffbeb' : '#ffffff';
+  ctx.strokeStyle = isProvisional ? '#d97706' : '#cbd5e1';
   ctx.lineWidth = 2;
   ctx.fillRect(x, y, w, h);
   ctx.strokeRect(x, y, w, h);
 
-  ctx.fillStyle = '#0f172a';
-  ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
-  ctx.fillText(
-    lang === 'en' ? 'Estimated Stroke Inspection Map (%0–100 · Electric Estimate)' : 'Tahmini Strok İnceleme Haritası (%0–100 · Elektriksel Tahmin)',
-    x + 22,
-    y + 34
-  );
+  ctx.fillStyle = isProvisional ? '#92400e' : '#0f172a';
+  ctx.font = 'bold 23px "Segoe UI", Arial, sans-serif';
+  const titleText = isUndet
+    ? lang === 'en'
+      ? 'Stroke Inspection Map (Nominal Vmin–Vmax Undetermined)'
+      : 'Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
+    : isProvisional
+      ? lang === 'en'
+        ? 'Provisional Observed-Span Map (~0–100% Relative · Full Stroke Unverified)'
+        : 'Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
+      : lang === 'en'
+        ? 'Estimated Stroke Inspection Map (%0–100 · Verified Output Span)'
+        : 'Tahmini Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
+  ctx.fillText(titleText, x + 22, y + 34);
 
   const barX = x + 32;
   const barW = w - 64;
   const barY = y + 58;
   const barH = 44;
 
-  // Unmeasured base (hatched light gray — NEVER colored green/healthy!)
+  // Unmeasured base (light gray — NEVER colored green/healthy!)
   ctx.fillStyle = '#f1f5f9';
   ctx.fillRect(barX, barY, barW, barH);
-  ctx.strokeStyle = '#94a3b8';
+  ctx.strokeStyle = isProvisional ? '#d97706' : '#94a3b8';
   ctx.lineWidth = 1.5;
+  if (isProvisional) ctx.setLineDash([8, 5]);
   ctx.strokeRect(barX, barY, barW, barH);
+  ctx.setLineDash([]);
 
   // Measured coverage band
   if (coverage && coverage.usable && coverage.visitedBins) {
@@ -736,9 +830,9 @@ function drawStrokeMapCanvas(ctx, x, y, w, h, coverage, spatialGroups, lang = 't
     ctx.fillRect(bx, barY + 4, bw, barH - 8);
   }
 
-  // Axis ticks 0, 20, 40, 60, 80, 100% + mm if stroke known
-  ctx.fillStyle = '#334155';
-  ctx.font = '18px "Segoe UI", Arial, sans-serif';
+  // Axis ticks: clearly mark ~% (observed relative) when provisional, exact % (+ mm) only when verified
+  ctx.fillStyle = isProvisional ? '#92400e' : '#334155';
+  ctx.font = '17px "Segoe UI", Arial, sans-serif';
   const strokeMm = coverage && coverage.strokeMm;
   for (let p = 0; p <= 100; p += 20) {
     const tx = barX + (p / 100) * barW;
@@ -746,17 +840,27 @@ function drawStrokeMapCanvas(ctx, x, y, w, h, coverage, spatialGroups, lang = 't
     ctx.moveTo(tx, barY + barH);
     ctx.lineTo(tx, barY + barH + 8);
     ctx.stroke();
-    const lbl = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)}mm)` : `%${p}`;
-    const offset = p === 100 ? -65 : p === 0 ? 0 : -28;
+    let lbl;
+    if (isProvisional) {
+      const mmTag = strokeMm ? ` (geçici ~${Math.round((strokeMm * p) / 100)}mm)` : '';
+      lbl = p === 0 ? `~%0 alt${mmTag}` : p === 100 ? `~%100 üst${mmTag}` : `~%${p}`;
+    } else {
+      lbl = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)}mm)` : `%${p}`;
+    }
+    const offset = p === 100 ? (isProvisional ? -105 : -65) : p === 0 ? 0 : -28;
     ctx.fillText(lbl, tx + offset, barY + barH + 28);
   }
 
-  ctx.fillStyle = '#64748b';
-  ctx.font = '16px "Segoe UI", Arial, sans-serif';
+  ctx.fillStyle = isProvisional ? '#b45309' : '#64748b';
+  ctx.font = '15.5px "Segoe UI", Arial, sans-serif';
   ctx.fillText(
-    lang === 'en'
-      ? 'Light blue = measured stroke span · Gray = unmeasured (NOT assumed healthy) · Red/Amber = inspection bands'
-      : 'Açık mavi = ölçüm kapsanan aralık · Gri = ölçülmemiş (sağlıklı sayılmaz) · Kırmızı/Turuncu = inceleme bantları',
+    isProvisional
+      ? lang === 'en'
+        ? 'WARNING: Provisional span from observed sweep ONLY (Vmin–Vmax not user-verified; NOT full mechanical stroke %).'
+        : 'UYARI: Kullanıcı Vmin–Vmax girmediğinden geçici gözlenen aralık gösterilir (tam mekanik strok % değildir).'
+      : lang === 'en'
+        ? 'Light blue = measured stroke span · Gray = unmeasured (NOT assumed healthy) · Red/Amber = inspection bands'
+        : 'Açık mavi = ölçüm kapsanan aralık · Gri = ölçülmemiş (sağlıklı sayılmaz) · Kırmızı/Turuncu = inceleme bantları',
     barX,
     y + h - 14
   );
@@ -856,7 +960,7 @@ async function renderEvidenceCanvas(Plotly, session, model, widthPx, heightPx, o
 
   // Channel measurement summaries (2 columns)
   const cardW = (W - 22) / 2;
-  const cardH = 166;
+  const cardH = 180;
   for (let c = 0; c < 2; c++) {
     const ch = model.channels[c];
     const cx = M + c * (cardW + 22);
@@ -868,20 +972,25 @@ async function renderEvidenceCanvas(Plotly, session, model, widthPx, heightPx, o
 
     ctx.fillStyle = c === 0 ? '#1d4ed8' : '#b45309';
     ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(`${ch.channelName} · ${ch.roleLabel}`, cx + 18, y + 32);
+    ctx.fillText(`${ch.channelName} · ${ch.roleLabel}`, cx + 18, y + 30);
 
     ctx.fillStyle = '#0f172a';
-    ctx.font = '19px "Segoe UI", Arial, sans-serif';
+    ctx.font = '17.5px "Segoe UI", Arial, sans-serif';
     const minStr = ch.minV !== null ? `${ch.minV.toFixed(3)} V` : '—';
     const maxStr = ch.maxV !== null ? `${ch.maxV.toFixed(3)} V` : '—';
-    const ppStr = ch.ppMv !== null ? `${ch.ppMv.toFixed(0)} mV` : '—';
-    ctx.fillText(`Min: ${minStr}   Max: ${maxStr}   P-P: ${ppStr}`, cx + 18, y + 66);
-    ctx.fillText(`${lang === 'en' ? 'Scale / Step:' : 'Ölçek / Adım:'} ${ch.scaleText} · ${ch.resolutionText}`, cx + 18, y + 96);
+    const fullPpStr = ch.ppMv !== null ? `${ch.ppMv.toFixed(0)} mV` : '—';
+    const p90MedStr = ch.blockP90MedianMv !== null ? `${ch.blockP90MedianMv.toFixed(0)}` : '—';
+    const p90P95Str = ch.blockP90P95Mv !== null ? `${ch.blockP90P95Mv.toFixed(0)}` : '—';
+    const blkPpStr = ch.blockPpMaxMv !== null ? `${ch.blockPpMaxMv.toFixed(0)} mV` : '—';
+
+    ctx.fillText(`Min: ${minStr} · Max: ${maxStr} · ${lang === 'en' ? 'Raw Span P-P:' : 'Ham Aralık P-P:'} ${fullPpStr}`, cx + 18, y + 62);
+    ctx.fillText(`${ch.metricBasisLabel}: P5–P95 med ${p90MedStr} / P95 ${p90P95Str} mV · Blok maks P-P: ${blkPpStr}`, cx + 18, y + 92);
+    ctx.fillText(`${lang === 'en' ? 'Scale / Step:' : 'Ölçek / Adım:'} ${ch.scaleText} · ${ch.resolutionText}`, cx + 18, y + 122);
     ctx.fillStyle = ch.role === 'noise' ? '#64748b' : '#0f766e';
-    ctx.font = '17px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(`${lang === 'en' ? 'Position Metric:' : 'Konum Karşılığı:'} ${ch.equivMmText}`, cx + 18, y + 128);
+    ctx.font = '16.5px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(`${lang === 'en' ? 'Position Metric:' : 'Konum Karşılığı:'} ${ch.equivMmText}`, cx + 18, y + 152);
   }
-  y += cardH + 18;
+  y += cardH + 16;
 
   if (model.cursorInfo) {
     ctx.fillStyle = '#f0fdf4';
@@ -997,8 +1106,8 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
   ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
   ctx.fillText(lang === 'en' ? '2. Overall Recording Waveform' : '2. Genel Waveform Görünümü', M, y + 22);
   y += 32;
-  const overviewH = reportModel.items.length <= 1 ? 430 : 540;
-  const ovImg = await renderDualPlotImage(Plotly, session, [0, session.extent], {
+  const overviewH = reportModel.items.length <= 1 ? 395 : 510;
+  const ovImg = await renderDualPlotImage(Plotly, session, reportModel.overviewRangeX || getExtentBounds(session), {
     lang,
     lowerMode: opts.lowerMode || 'variation',
     heightPx: 500
@@ -1006,33 +1115,35 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
   ctx.drawImage(ovImg, M, y, CW, overviewH);
   ctx.strokeStyle = '#cbd5e1';
   ctx.strokeRect(M, y, CW, overviewH);
-  y += overviewH + 18;
+  y += overviewH + 16;
 
-  // Section 3: Channel Stability Summary
+  // Section 3: Channel Stability Summary (100% consistent with Main Screen & PNG cards, explicitly separating P5-P95, Raw P-P, Detrended P-P)
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
   ctx.fillText(lang === 'en' ? '3. Channel Stability Summary' : '3. Kanal Bazlı Stabilite Özeti', M, y + 22);
-  y += 32;
+  y += 30;
   ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(M, y, CW, 126);
-  ctx.strokeRect(M, y, CW, 126);
-  ctx.font = '18px "Segoe UI", Arial, sans-serif';
+  ctx.fillRect(M, y, CW, 166);
+  ctx.strokeRect(M, y, CW, 166);
   for (let i = 0; i < 2; i++) {
     const cs = reportModel.channelStability[i];
-    const ry = y + 40 + i * 52;
+    const ry = y + 32 + i * 76;
     ctx.fillStyle = i === 0 ? '#1d4ed8' : '#b45309';
-    ctx.font = 'bold 19px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(`${cs.channelName} (${cs.roleLabel})`, M + 18, ry);
-    ctx.fillStyle = '#1e293b';
-    ctx.font = '18px "Segoe UI", Arial, sans-serif';
+    ctx.font = 'bold 18.5px "Segoe UI", Arial, sans-serif';
     const stepStr = cs.stepMv ? `${cs.stepMv} mV/LSB` : 'CSV';
+    const spanPp = cs.fullRangeRawPpMv !== null ? `${cs.fullRangeRawPpMv.toFixed(0)} mV` : '—';
+    const voltSpan = cs.fullMinV !== null && cs.fullMaxV !== null ? `${cs.fullMinV.toFixed(2)}–${cs.fullMaxV.toFixed(2)} V` : '—';
+    ctx.fillText(`${cs.channelName} (${cs.roleLabel}) [${stepStr}] · ${voltSpan}`, M + 18, ry);
+    ctx.fillStyle = '#1e293b';
+    ctx.font = '17.5px "Segoe UI", Arial, sans-serif';
+    const blkPpLabel = cs.metricKind === 'detrended' ? (lang === 'en' ? 'Detrended blk max P-P' : 'Trend arınd. blok maks P-P') : (lang === 'en' ? 'Raw blk max P-P' : 'Ham blok maks P-P');
     ctx.fillText(
-      `Med: ${cs.medianRippleMv.toFixed(0)} mV · P95: ${cs.p95RippleMv.toFixed(0)} mV · Max P-P: ${cs.maxPpMv.toFixed(0)} mV · [${stepStr}] · ${cs.equivText}`,
-      M + 260,
-      ry
+      `${cs.metricBasisLabel} P5–P95: med ${cs.medianRippleMv.toFixed(0)} / P95 ${cs.p95RippleMv.toFixed(0)} mV · ${blkPpLabel}: ${cs.blockMaxPpMv.toFixed(0)} mV · ${lang === 'en' ? 'Full raw P-P' : 'Tüm aralık ham P-P'}: ${spanPp} · ${cs.equivText}`,
+      M + 22,
+      ry + 28
     );
   }
-  y += 144;
+  y += 180;
 
   // Section 4: Stroke Map
   drawStrokeMapCanvas(ctx, M, y, CW, 178, reportModel.strokeCoverage, reportModel.spatialGroups, lang);
@@ -1072,8 +1183,9 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
       M + 18,
       y + 62
     );
+    const passTxt = it.passCountLabel || (it.passCount ? `${it.passCount} geçiş` : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
     ctx.fillText(
-      `${lang === 'en' ? 'Repeatability:' : 'Tekrarlanma:'} ${it.occurrenceCount} ${lang === 'en' ? 'event(s)' : 'olay'} / ${it.passCount} ${lang === 'en' ? 'pass(es)' : 'geçiş'}   |   ${lang === 'en' ? 'Reliability:' : 'Konum Güvenilirliği:'} ${it.reliabilityLabel}`,
+      `${lang === 'en' ? 'Repeatability:' : 'Tekrarlanma:'} ${it.occurrenceCount} ${lang === 'en' ? 'event(s)' : 'olay'} / ${passTxt}   |   ${lang === 'en' ? 'Reliability:' : 'Konum Güvenilirliği:'} ${it.reliabilityLabel}`,
       M + 18,
       y + 92
     );
@@ -1200,7 +1312,8 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
         pg.ctx.fillStyle = '#1e293b';
         pg.ctx.font = '18px "Segoe UI", Arial, sans-serif';
         pg.ctx.fillText(`${lang === 'en' ? 'Position:' : 'Konum:'} ${it.positionLabel}   |   ${lang === 'en' ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`, M + 18, py + 34);
-        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} olay / ${it.passCount} geçiş (${it.directionsText})`, M + 18, py + 66);
+        const passTxt = it.passCountLabel || (it.passCount ? `${it.passCount} geçiş` : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
+        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} olay / ${passTxt} (${it.directionsText})`, M + 18, py + 66);
         if (it.note) {
           pg.ctx.fillStyle = '#92400e';
           pg.ctx.fillText(`${lang === 'en' ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`, M + 18, py + 98);

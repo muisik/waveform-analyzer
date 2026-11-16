@@ -810,80 +810,106 @@ export function estimateFindingPosition(opts) {
 }
 
 /**
- * Segment continuous Wiper sweep trajectory into independent pass IDs so overlapping
- * detection windows inside the same event are NEVER double-counted as separate physical passes.
+ * Segment continuous Wiper sweep trajectory into independent pass IDs strictly when real motion or
+ * direction reversals are verified. NEVER increments pass count solely due to frame-number gaps on
+ * stationary signals. Marks pass counts as undetermined when motion/direction cannot be verified.
  */
 function assignTrajectoryPassIds(findings, values, wiperChannelIdx, strokeReversed = false) {
+  const emptyResult = { passMap: new Map(), frameMotion: [], globalVerifiedMotion: false };
   if (
     (wiperChannelIdx !== 0 && wiperChannelIdx !== 1) ||
     !values ||
     !values[wiperChannelIdx] ||
     findings.length === 0
   ) {
-    return new Map();
+    return emptyResult;
   }
 
-  // Build coarse frame-segment motion sign sequence across frames
-  const frameDirs = [];
+  // Analyze per-frame Wiper sweep motion amplitude & direction polarity cleanly using robust edge medians
+  const frameMotion = [];
+  let anyFrameMoving = false;
   for (let fi = 0; fi < values[wiperChannelIdx].length; fi++) {
     const arr = values[wiperChannelIdx][fi];
     if (!arr || arr.length < 4) {
-      frameDirs.push({ s0: 'stat', s1: 'stat', midTurn: false });
+      frameMotion.push({ dir: 'stat', s0: 'stat', s1: 'stat', midTurn: false, spanV: 0, hasMotion: false });
       continue;
     }
     const q = Math.floor(arr.length / 4);
     const vStart = medianOf(arr.slice(0, Math.min(arr.length, 16)));
     const vMid = medianOf(arr.slice(Math.max(0, 2 * q - 8), Math.min(arr.length, 2 * q + 8)));
     const vEnd = medianOf(arr.slice(Math.max(0, arr.length - 16)));
+    const spanV = Math.max(Math.abs(vMid - vStart), Math.abs(vEnd - vMid), Math.abs(vEnd - vStart));
     const sign = strokeReversed ? -1 : 1;
     const d1 = (vMid - vStart) * sign;
     const d2 = (vEnd - vMid) * sign;
-    const dirOf = d => (d > 0.18 ? 'fwd' : d < -0.18 ? 'rev' : 'stat');
+    const dirOf = d => (d > 0.25 ? 'fwd' : d < -0.25 ? 'rev' : 'stat');
     const s0 = dirOf(d1);
     const s1 = dirOf(d2);
-    frameDirs.push({ s0, s1, midTurn: s0 !== 'stat' && s1 !== 'stat' && s0 !== s1 });
+    const midTurn = s0 !== 'stat' && s1 !== 'stat' && s0 !== s1;
+    const hasMotion = spanV >= 0.35 || s0 !== 'stat' || s1 !== 'stat';
+    if (hasMotion) anyFrameMoving = true;
+    const overallDir = midTurn ? 'turn' : dirOf((vEnd - vStart) * sign) !== 'stat' ? dirOf((vEnd - vStart) * sign) : (s0 !== 'stat' ? s0 : s1);
+    frameMotion.push({ dir: overallDir, s0, s1, midTurn, spanV, hasMotion });
   }
 
-  const findingPassMap = new Map();
+  const passMap = new Map();
   const sorted = findings
     .slice()
     .sort((a, b) => a.frameIndex - b.frameIndex || a.startSampleIndex - b.startSampleIndex);
 
   let currentPassId = 1;
-  let lastDir = null;
-  let lastPosPct = null;
+  let lastMovingDir = null;
+  let lastMovingPosPct = null;
   let lastFrameIdx = -1;
 
   for (const f of sorted) {
     const pe = f.positionEst;
     if (!pe || pe.pctCenter === null) continue;
-    const fDir =
+    const fmCurr = frameMotion[f.frameIndex] || { dir: 'stat', s0: 'stat', s1: 'stat', midTurn: false, hasMotion: false };
+    const fMovingDir =
       pe.directionCode === 'forward'
         ? 'fwd'
         : pe.directionCode === 'reverse'
           ? 'rev'
-          : frameDirs[f.frameIndex]?.s0 || 'stat';
+          : fmCurr.s0 !== 'stat' && !fmCurr.midTurn
+            ? fmCurr.s0
+            : 'stat';
+    const eventHasMotion = fMovingDir !== 'stat' || fmCurr.hasMotion;
 
-    if (lastPosPct !== null) {
-      const reversedBetween = lastDir && fDir !== 'stat' && lastDir !== 'stat' && fDir !== lastDir;
-      const crossedThroughFrame = f.frameIndex > lastFrameIdx && frameDirs[f.frameIndex]?.midTurn;
+    if (lastFrameIdx >= 0 && eventHasMotion && lastMovingDir !== null) {
+      let reversalObservedBetween = false;
+      for (let k = Math.min(lastFrameIdx + 1, f.frameIndex); k <= f.frameIndex; k++) {
+        const fm = frameMotion[k];
+        if (!fm) continue;
+        if (fm.midTurn || (fm.dir !== 'stat' && fm.dir !== lastMovingDir)) {
+          reversalObservedBetween = true;
+          break;
+        }
+      }
+      const reversedDirect = fMovingDir !== 'stat' && fMovingDir !== lastMovingDir;
       const jumpedBackOnSameDir =
-        lastDir === fDir &&
-        ((fDir === 'fwd' && pe.pctCenter < lastPosPct - 12) ||
-          (fDir === 'rev' && pe.pctCenter > lastPosPct + 12));
-      const frameGapWithMotion = f.frameIndex - lastFrameIdx >= 2;
-      if (reversedBetween || crossedThroughFrame || jumpedBackOnSameDir || frameGapWithMotion) {
+        fMovingDir !== 'stat' &&
+        lastMovingDir === fMovingDir &&
+        lastMovingPosPct !== null &&
+        ((fMovingDir === 'fwd' && pe.pctCenter < lastMovingPosPct - 12) ||
+          (fMovingDir === 'rev' && pe.pctCenter > lastMovingPosPct + 12));
+
+      if (reversedDirect || reversalObservedBetween || jumpedBackOnSameDir) {
         currentPassId++;
       }
     }
 
-    findingPassMap.set(f.id, currentPassId);
-    if (fDir !== 'stat') lastDir = fDir;
-    lastPosPct = pe.pctCenter;
+    passMap.set(f.id, { passId: currentPassId, verifiedMotion: eventHasMotion });
+    if (fMovingDir !== 'stat') {
+      lastMovingDir = fMovingDir;
+      lastMovingPosPct = pe.pctCenter;
+    } else if (fmCurr.hasMotion) {
+      lastMovingPosPct = pe.pctCenter;
+    }
     lastFrameIdx = f.frameIndex;
   }
 
-  return findingPassMap;
+  return { passMap, frameMotion, globalVerifiedMotion: anyFrameMoving };
 }
 
 /**
@@ -909,7 +935,7 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
   }
 
   const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange);
-  const passMap = assignTrajectoryPassIds(locatableEvents, values, wiperChannelIdx, resolved.strokeReversed);
+  const { passMap } = assignTrajectoryPassIds(locatableEvents, values, wiperChannelIdx, resolved.strokeReversed);
 
   // Order by pctCenter so spatial single-linkage clustering merges adjacent stroke positions deterministically
   const sortedByPos = locatableEvents
@@ -955,8 +981,16 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
     const members = c.members.slice().sort((a, b) => b.measuredDeviationMv - a.measuredDeviationMv);
     const maxDevMv = Math.max(...members.map(m => m.measuredDeviationMv || 0));
     const typicalDevMv = medianOf(members.map(m => m.measuredDeviationMv || 0));
-    const uniquePasses = new Set(members.map(m => passMap.get(m.id) || `f${m.frameIndex}-s${m.startSampleIndex}`));
-    const passCount = uniquePasses.size;
+
+    const passEntries = members.map(m => passMap.get(m.id)).filter(Boolean);
+    const anyMotionVerified = passEntries.some(p => p.verifiedMotion);
+    const uniquePasses = new Set(passEntries.map(p => p.passId));
+    const passCountStatus = anyMotionVerified && uniquePasses.size >= 1 ? 'verified' : 'undetermined';
+    const passCount = passCountStatus === 'verified' ? uniquePasses.size : null;
+    const passCountLabel =
+      passCountStatus === 'verified'
+        ? `${passCount} geçiş`
+        : 'Geçiş sayısı belirlenemedi';
 
     const dirs = new Set(
       members
@@ -993,6 +1027,7 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
     const outOfRange = members.some(m => Boolean(m.positionEst?.outOfRange));
     const lowConfOnly = members.every(m => m.positionEst?.reliability !== POSITION_RELIABILITY.GOOD);
     const rangeSource = members[0].positionEst?.rangeSource || resolved.rangeSource;
+    const provTag = rangeSource === 'provisional_inferred' ? ' (geçici gözlenen aralık)' : '';
 
     return {
       id: `spatial-${idx + 1}-${Math.round(c.minPct)}-${Math.round(c.maxPct)}`,
@@ -1006,10 +1041,12 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
       outOfRange,
       rangeSource,
       reliability: lowConfOnly ? POSITION_RELIABILITY.LOW_CONFIDENCE : POSITION_RELIABILITY.GOOD,
-      positionLabel: `${rangeSource === 'provisional_inferred' ? 'Geçici ~' : 'Yaklaşık '}${pctText} strok${mmText}${outOfRange ? ' [Aralık dışı]' : ''}`,
+      positionLabel: `${rangeSource === 'provisional_inferred' ? 'Geçici ~' : 'Yaklaşık '}${pctText} strok${mmText}${outOfRange ? ' [Aralık dışı]' : ''}${provTag}`,
       headline,
       occurrenceCount: members.length,
       passCount,
+      passCountStatus,
+      passCountLabel,
       directions: Array.from(dirs),
       maxDeviationMv: maxDevMv,
       typicalDeviationMv: typicalDevMv,
@@ -1051,11 +1088,15 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
       f.spatialGroupId = sg.id;
       f.spatialRepeatCount = sg.occurrenceCount;
       f.spatialPassCount = sg.passCount;
-      f.strokeRegionSummary = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCount} geçiş)`;
+      f.spatialPassCountStatus = sg.passCountStatus;
+      f.spatialPassCountLabel = sg.passCountLabel;
+      f.strokeRegionSummary = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCountLabel})`;
     } else if (f.positionEst) {
       f.spatialGroupId = null;
       f.spatialRepeatCount = 0;
-      f.spatialPassCount = 0;
+      f.spatialPassCount = null;
+      f.spatialPassCountStatus = 'undetermined';
+      f.spatialPassCountLabel = '—';
       f.strokeRegionSummary = `${f.positionEst.displayText} [${f.positionEst.reliabilityLabel}]`;
     }
   }

@@ -4,10 +4,10 @@
  * Modes:
  *   Default (`node scripts/build-bundle.js`):
  *     - Builds standalone HTML (with demo fixtures) -> dist/Waveform_Analyzer.html
- *     - Builds WinForms + WebView2 desktop package -> dist/desktop/Waveform_Analyzer.exe (+ WebView2 DLLs)
+ *     - Builds single-file WinForms + WebView2 desktop EXE -> dist/desktop/Waveform_Analyzer.exe
  *   Production (`node scripts/build-bundle.js --no-fixtures` or `--prod`):
  *     - Builds standalone HTML WITHOUT demo fixtures -> dist/prod/Waveform_Analyzer.html
- *     - Builds WinForms + WebView2 desktop package WITHOUT demo fixtures -> dist/desktop-prod/Waveform_Analyzer.exe (+ WebView2 DLLs)
+ *     - Builds single-file WinForms + WebView2 desktop EXE WITHOUT demo fixtures -> dist/desktop-prod/Waveform_Analyzer.exe
  */
 
 import fs from 'node:fs';
@@ -29,10 +29,20 @@ const desktopOutDir = noFixtures ? path.join(distDir, 'desktop-prod') : path.joi
 fs.mkdirSync(htmlOutDir, { recursive: true });
 fs.mkdirSync(desktopOutDir, { recursive: true });
 
-// Remove legacy root EXE from pre-WebView2 HTTP launcher architecture if present
-const legacyRootExe = path.join(rootDir, 'Waveform_Analyzer.exe');
-if (fs.existsSync(legacyRootExe)) {
-  fs.unlinkSync(legacyRootExe);
+// Remove legacy root & dist-root EXEs / temp build artifacts from older architectures
+for (const staleExe of [
+  path.join(rootDir, 'Waveform_Analyzer.exe'),
+  path.join(distDir, 'Waveform_Analyzer.exe')
+]) {
+  if (fs.existsSync(staleExe)) fs.unlinkSync(staleExe);
+}
+if (fs.existsSync(distDir)) {
+  for (const entry of fs.readdirSync(distDir)) {
+    if (/\.(exe|pdb)$/i.test(entry)) {
+      const p = path.join(distDir, entry);
+      if (fs.statSync(p).isFile()) fs.unlinkSync(p);
+    }
+  }
 }
 
 console.log(`=== Waveform Analyzer — Build (${noFixtures ? 'PRODUCTION / NO FIXTURES' : 'FULL / WITH DEMO FIXTURES'}) ===`);
@@ -132,7 +142,7 @@ const finalHtml = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Waveform Analyzer | v2.0</title>
+<title>Waveform Analyzer | v2.1.0</title>
 <style>
 ${cssContent}
 </style>

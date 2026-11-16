@@ -456,38 +456,62 @@ export function createRecordingSession(recording, options = {}) {
       let medianBlockPpMv = null;
       let p95BlockPpMv = null;
       let maxBlockPpMv = null;
+      let rawBlockP90MedianMv = null;
+      let rawBlockP90P95Mv = null;
+      let rawBlockPpMaxMv = null;
+      let detrendedBlockP90MedianMv = null;
+      let detrendedBlockP90P95Mv = null;
+      let detrendedBlockPpMaxMv = null;
       if (visBlocks.length > 0) {
-        const bp = Float64Array.from(
-          visBlocks.map(b => (effRole === 'wiper' ? b.quadP90Mv : b.rawP90Mv))
-        ).sort();
-        const bpp = Float64Array.from(
-          visBlocks.map(b => (effRole === 'wiper' ? b.quadPpMv : b.rawPpMv))
-        ).sort();
-        const mid = Math.floor(bp.length / 2);
-        medianBlockP90Mv = bp.length % 2 === 1 ? bp[mid] : (bp[mid - 1] + bp[mid]) / 2;
-        p95BlockP90Mv = quantileSorted(bp, 0.95);
-        maxBlockP90Mv = bp[bp.length - 1];
-        medianBlockPpMv = bpp.length % 2 === 1 ? bpp[mid] : (bpp[mid - 1] + bpp[mid]) / 2;
-        p95BlockPpMv = quantileSorted(bpp, 0.95);
-        maxBlockPpMv = bpp[bpp.length - 1];
+        const rawP90Arr = Float64Array.from(visBlocks.map(b => b.rawP90Mv)).sort();
+        const quadP90Arr = Float64Array.from(visBlocks.map(b => b.quadP90Mv)).sort();
+        const rawPpArr = Float64Array.from(visBlocks.map(b => b.rawPpMv)).sort();
+        const quadPpArr = Float64Array.from(visBlocks.map(b => b.quadPpMv)).sort();
+        const mid = Math.floor(rawP90Arr.length / 2);
+        const medianOfSorted = arr => (arr.length % 2 === 1 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2);
+
+        rawBlockP90MedianMv = medianOfSorted(rawP90Arr);
+        rawBlockP90P95Mv = quantileSorted(rawP90Arr, 0.95);
+        rawBlockPpMaxMv = rawPpArr[rawPpArr.length - 1];
+
+        detrendedBlockP90MedianMv = medianOfSorted(quadP90Arr);
+        detrendedBlockP90P95Mv = quantileSorted(quadP90Arr, 0.95);
+        detrendedBlockPpMaxMv = quadPpArr[quadPpArr.length - 1];
+
+        const useRaw = effRole !== 'wiper';
+        medianBlockP90Mv = useRaw ? rawBlockP90MedianMv : detrendedBlockP90MedianMv;
+        p95BlockP90Mv = useRaw ? rawBlockP90P95Mv : detrendedBlockP90P95Mv;
+        maxBlockP90Mv = useRaw ? rawP90Arr[rawP90Arr.length - 1] : quadP90Arr[quadP90Arr.length - 1];
+        medianBlockPpMv = useRaw ? medianOfSorted(rawPpArr) : medianOfSorted(quadPpArr);
+        p95BlockPpMv = useRaw ? quantileSorted(rawPpArr, 0.95) : quantileSorted(quadPpArr, 0.95);
+        maxBlockPpMv = useRaw ? rawBlockPpMaxMv : detrendedBlockPpMaxMv;
       }
 
       return {
         channelIndex,
         min,
         max,
-        delta: max - min,
-        deltaMv: (max - min) * 1000,
         mean,
+        delta: max - min,
+        deltaV: max - min,
+        deltaMv: (max - min) * 1000,
+        fullRangeRawPpMv: (max - min) * 1000,
+        n,
         median,
         p90SpanMv,
+        metricKind: effRole !== 'wiper' ? 'raw' : 'detrended',
         medianBlockP90Mv,
         p95BlockP90Mv,
         maxBlockP90Mv,
         medianBlockPpMv,
         p95BlockPpMv,
         maxBlockPpMv,
-        n
+        rawBlockP90MedianMv,
+        rawBlockP90P95Mv,
+        rawBlockPpMaxMv,
+        detrendedBlockP90MedianMv,
+        detrendedBlockP90P95Mv,
+        detrendedBlockPpMaxMv
       };
     },
 

@@ -19,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyDescription("Offline Oscilloscope Waveform & Adaptive Stability Analyzer (WebView2 Desktop)")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyProduct("Waveform Analyzer")]
-[assembly: AssemblyVersion("2.0.0.0")]
-[assembly: AssemblyFileVersion("2.0.0.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 namespace WaveformAnalyzer
 {
@@ -489,6 +489,7 @@ namespace WaveformAnalyzer
         private readonly JavaScriptSerializer _json;
 
         private WebView2 _webView;
+        private string _ephemeralUserDataDir;
         private bool _appReady;
         private bool _initialFileDispatched;
         private bool _isFullscreen;
@@ -528,15 +529,40 @@ namespace WaveformAnalyzer
         {
             try
             {
-                string userDataDir = Path.Combine(
+                string baseDataDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "WaveformAnalyzer",
-                    "WebView2Data"
+                    "WaveformAnalyzer"
                 );
-                Directory.CreateDirectory(userDataDir);
+                string primaryDir = !string.IsNullOrEmpty(_verifyUiOutPath)
+                    ? Path.Combine(baseDataDir, "WebView2Data_Verify_" + Process.GetCurrentProcess().Id)
+                    : Path.Combine(baseDataDir, "WebView2Data");
+                if (!string.IsNullOrEmpty(_verifyUiOutPath))
+                {
+                    _ephemeralUserDataDir = primaryDir;
+                }
 
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataDir, null);
-                await _webView.EnsureCoreWebView2Async(env);
+                Directory.CreateDirectory(primaryDir);
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, primaryDir, null);
+                bool needFallback = false;
+                try
+                {
+                    await _webView.EnsureCoreWebView2Async(env);
+                }
+                catch (COMException comEx)
+                {
+                    // 0x800700AA = The requested resource is in use (e.g., another instance locked WebView2Data)
+                    if (comEx.HResult != unchecked((int)0x800700AA))
+                        throw;
+                    needFallback = true;
+                }
+                if (needFallback)
+                {
+                    string fallbackDir = Path.Combine(baseDataDir, "WebView2Data_Inst_" + Process.GetCurrentProcess().Id + "_" + Environment.TickCount);
+                    _ephemeralUserDataDir = fallbackDir;
+                    Directory.CreateDirectory(fallbackDir);
+                    env = await CoreWebView2Environment.CreateAsync(null, fallbackDir, null);
+                    await _webView.EnsureCoreWebView2Async(env);
+                }
 
                 CoreWebView2 core = _webView.CoreWebView2;
                 // Lock down end-user interface by default: disable DevTools, browser view-source/inspect accelerators, and context menu
@@ -815,21 +841,35 @@ namespace WaveformAnalyzer
                             const findingsTabActive = document.getElementById('tabFindings').classList.contains('active');
                             const findingRows = document.querySelectorAll('#findingsTable tbody tr.finding-row').length;
                             const strokeMapBandsCount = document.querySelectorAll('#strokeMapTrack .stroke-map-band').length;
+                            const provisionalTitleOk = document.getElementById('strokeMapTitle').textContent.includes('Geçici Gözlenen Aralık');
 
                             document.getElementById('tabBtnReview').click();
                             await wait(150);
 
-                            const preExpX = p.layout.xaxis.range.slice();
-                            const pngBlob = await window.__WF_TEST_HOOKS__.generateEvidencePng('visible');
-                            const pngHead = pngBlob ? new Uint8Array(await pngBlob.arrayBuffer()).slice(0, 4) : [];
-                            const evidencePngOk = pngHead.length === 4 && pngHead[0] === 0x89 && pngHead[1] === 0x50 && pngHead[2] === 0x4e && pngHead[3] === 0x47;
-                            window.__WF_TEST_HOOKS__.addVisibleToReport();
-                            const rptBlob = await window.__WF_TEST_HOOKS__.generateInspectionReportPdf('tr', 'not_evaluated');
-                            const rptBytes = rptBlob ? new Uint8Array(await rptBlob.arrayBuffer()) : new Uint8Array(0);
-                            const rptHead = String.fromCharCode.apply(null, Array.from(rptBytes.slice(0, 8)));
-                            const reportPdfOk = rptBytes.length > 10000 && rptHead.startsWith('%PDF-1.4');
-                            const postExpX = p.layout.xaxis.range.slice();
-                            const exportPreservedZoomOk = Math.abs(postExpX[0] - preExpX[0]) < 1e-9 && Math.abs(postExpX[1] - preExpX[1]) < 1e-9;
+                            let metricParityOk = false;
+                            let evidencePngOk = false;
+                            let reportPdfOk = false;
+                            let exportPreservedZoomOk = false;
+                            if (p && p.data && p.data.length > 0 && p.layout && p.layout.xaxis) {
+                                const evM = window.__WF_TEST_HOOKS__.getEvidenceModel('full').channels[0];
+                                const rptM = window.__WF_TEST_HOOKS__.getReportModel('tr', 'not_evaluated').channelStability[0];
+                                metricParityOk =
+                                    Math.round(evM.blockP90MedianMv) === Math.round(rptM.medianRippleMv) &&
+                                    Math.round(evM.blockP90P95Mv) === Math.round(rptM.p95RippleMv) &&
+                                    Math.round(evM.blockPpMaxMv) === Math.round(rptM.blockMaxPpMv);
+
+                                const preExpX = p.layout.xaxis.range.slice();
+                                const pngBlob = await window.__WF_TEST_HOOKS__.generateEvidencePng('visible');
+                                const pngHead = pngBlob ? new Uint8Array(await pngBlob.arrayBuffer()).slice(0, 4) : [];
+                                evidencePngOk = pngHead.length === 4 && pngHead[0] === 0x89 && pngHead[1] === 0x50 && pngHead[2] === 0x4e && pngHead[3] === 0x47;
+                                window.__WF_TEST_HOOKS__.addVisibleToReport();
+                                const rptBlob = await window.__WF_TEST_HOOKS__.generateInspectionReportPdf('tr', 'not_evaluated');
+                                const rptBytes = rptBlob ? new Uint8Array(await rptBlob.arrayBuffer()) : new Uint8Array(0);
+                                const rptHead = String.fromCharCode.apply(null, Array.from(rptBytes.slice(0, 8)));
+                                reportPdfOk = rptBytes.length > 10000 && rptHead.startsWith('%PDF-1.4');
+                                const postExpX = p.layout.xaxis.range.slice();
+                                exportPreservedZoomOk = Math.abs(postExpX[0] - preExpX[0]) < 1e-9 && Math.abs(postExpX[1] - preExpX[1]) < 1e-9;
+                            }
 
                             document.getElementById('openSettingsBtn').click();
                             await wait(120);
@@ -864,6 +904,8 @@ namespace WaveformAnalyzer
                                     findingsTabActive: findingsTabActive,
                                     findingRows: findingRows,
                                     strokeMapBandsCount: strokeMapBandsCount,
+                                    provisionalTitleOk: provisionalTitleOk,
+                                    metricParityOk: metricParityOk,
                                     evidencePngOk: evidencePngOk,
                                     reportPdfOk: reportPdfOk,
                                     exportPreservedZoomOk: exportPreservedZoomOk,
@@ -951,6 +993,10 @@ namespace WaveformAnalyzer
                 }
             }
             catch { }
+            if (!string.IsNullOrEmpty(_ephemeralUserDataDir) && Directory.Exists(_ephemeralUserDataDir))
+            {
+                try { Directory.Delete(_ephemeralUserDataDir, true); } catch { }
+            }
             Application.Exit();
         }
     }

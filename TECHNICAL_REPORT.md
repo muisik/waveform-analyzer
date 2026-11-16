@@ -1,7 +1,7 @@
 # Waveform & Adaptive Stability Analyzer — Teknik Teslim ve Mimari Raporu
 
 **Tarih:** 16 Kasım 2026  
-**Sürüm:** v2.0 (Adaptif Çok Ölçekli Stabilite Analizi, Olay Gruplandırma, 3 Sekmeli Arayüz ve Tek Dosya EXE Dağıtımı)
+**Sürüm:** v2.1.0 (Saha Testi Sürümü — Metrik Tutarlılığı, Robust Konum/Geçiş Düzeltmesi, Kanıt PNG & Teknik Rapor PDF)
 
 ---
 
@@ -72,7 +72,7 @@ Giderilen Bölüm 9 hataları:
 - **Bağımsız HTML:** `dist/Waveform_Analyzer.html` ve `dist/prod/Waveform_Analyzer.html` (`--no-fixtures`).
 
 ```powershell
-# 1. Birim, regresyon, sentetik stabilite, robust konum, konumsal gruplama, PDF/kanıt modelleri ve 3,2M nokta performans testleri (20 paket)
+# 1. Birim, regresyon, sentetik stabilite, robust konum, konumsal gruplama, PDF/kanıt modelleri ve 3,2M nokta performans testleri (23 paket)
 node tests/run-tests.js
 
 # 2. Bağımsız Python fixture doğrulaması

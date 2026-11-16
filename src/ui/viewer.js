@@ -852,12 +852,14 @@ function updateCompactSummaryStrip() {
       role === CHANNEL_ROLES.WIPER && s.maxBlockPpMv !== null
         ? formatEquivSuffix(s.maxBlockPpMv, c)
         : '';
+    const metricPrefix = role === CHANNEL_ROLES.WIPER ? 'Trend arınd. P5–P95' : 'Ham blok P5–P95';
+    const ppLabel = role === CHANNEL_ROLES.WIPER ? 'Trend arınd. maks P-P' : 'Ham blok maks P-P';
 
     return (
-      `<span class="${pillClass}" data-toggle-ch="${c}" title="Kanalı aç/kapa (Görünür aralık: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ${s.n.toLocaleString('tr-TR')} örnek)">` +
+      `<span class="${pillClass}" data-toggle-ch="${c}" title="Kanalı aç/kapa (Görünür aralık: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · Tüm aralık ham P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString('tr-TR')} örnek)">` +
       `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
       `<strong>${roleLabel}:</strong> ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ` +
-      `Tipik ${typMv} / P95 ${p95Mv} / Maks ${maxMv} mV${maxEq}` +
+      `${metricPrefix} med ${typMv} / P95 ${p95Mv} mV · ${ppLabel} ${maxMv} mV${maxEq}` +
       `</span>`
     );
   });
@@ -1380,8 +1382,8 @@ function addSpatialGroupToReport(sg) {
       kind: 'spatial',
       spatialGroupId: sg.id,
       channelIndex: sg.channelName === 'CH1' ? 0 : 1,
-      startX: rep ? rep.startX : 0,
-      endX: rep ? rep.endX : session.extent,
+      startX: rep ? rep.startX : session.extent[0],
+      endX: rep ? rep.endX : session.extent[1],
       startFrame: rep ? rep.frameNumber : 1,
       startSample: rep ? rep.startSampleNumber : 1,
       endSample: rep ? rep.endSampleNumber : 1,
@@ -1436,6 +1438,19 @@ function renderStrokeMapAndSpatialGroups() {
   const unlocated = scan.unlocatedFindings || [];
   const resolved = scan.resolvedVoltageSpan;
 
+  const titleEl = $('strokeMapTitle');
+  const isProvisional = Boolean(resolved && resolved.rangeSource === 'provisional_inferred');
+  const isUndet = !resolved || !resolved.usable || resolved.rangeSource === 'undetermined';
+
+  if (titleEl) {
+    titleEl.textContent = isUndet
+      ? 'Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
+      : isProvisional
+        ? 'Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
+        : 'Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
+  }
+  trackEl.classList.toggle('provisional-mode', isProvisional);
+
   if (resolved && resolved.usable) {
     metaEl.className = resolved.rangeSource === 'user_verified' ? 'badge badge-status' : 'badge badge-warn';
     metaEl.textContent = resolved.rangeLabel;
@@ -1485,7 +1500,14 @@ function renderStrokeMapAndSpatialGroups() {
   const strokeMm = cov ? cov.strokeMm : null;
   for (let p = 0; p <= 100; p += 20) {
     const span = document.createElement('span');
-    span.textContent = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)} mm)` : `%${p}`;
+    if (isProvisional) {
+      const mmTag = strokeMm ? ` (geçici ~${Math.round((strokeMm * p) / 100)} mm)` : '';
+      span.textContent = p === 0 ? `~%0 (gözlenen alt)${mmTag}` : p === 100 ? `~%100 (gözlenen üst)${mmTag}` : `~%${p}`;
+    } else if (isUndet) {
+      span.textContent = strokeMm ? `— (${Math.round((strokeMm * p) / 100)} mm)` : '—';
+    } else {
+      span.textContent = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)} mm)` : `%${p}`;
+    }
     ticksEl.append(span);
   }
 
@@ -1513,7 +1535,7 @@ function renderStrokeMapAndSpatialGroups() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `sm${activeSpatialGroupId === sg.id ? ' active-mode' : ''}`;
-      btn.textContent = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCount} geçiş)`;
+      btn.textContent = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCountLabel})`;
       btn.title = sg.headline;
       btn.onclick = () => {
         if (activeSpatialGroupId === sg.id) {
@@ -1560,7 +1582,7 @@ function renderStrokeMapAndSpatialGroups() {
 
     const metaLine = document.createElement('div');
     metaLine.className = 'hint';
-    metaLine.textContent = `${activeSg.occurrenceCount} ayrı olay · ${activeSg.passCount} bağımsız geçiş (${activeSg.directions.join(', ') || '—'}) · Nedenler: ${activeSg.triggerReasons.join(', ')} · Not: ${activeSg.disclaimer}`;
+    metaLine.textContent = `${activeSg.occurrenceCount} ayrı olay · ${activeSg.passCountLabel} (${activeSg.directions.join(', ') || '—'}) · Nedenler: ${activeSg.triggerReasons.join(', ')} · Not: ${activeSg.disclaimer}`;
 
     const jumpRow = document.createElement('div');
     jumpRow.className = 'row';
@@ -3071,8 +3093,9 @@ export async function initApp() {
 
         const sub = document.createElement('div');
         sub.className = 'hint';
+        const passPart = it.passCountLabel || (it.passCount ? `${it.passCount} geçiş` : 'Geçiş sayısı belirlenemedi');
         sub.textContent =
-          `${it.positionLabel} · ${it.maxDeviationMv.toFixed(0)} mV · ${it.occurrenceCount} olay / ${it.passCount} geçiş (${it.reliabilityLabel})`;
+          `${it.positionLabel} · ${it.maxDeviationMv.toFixed(0)} mV · ${it.occurrenceCount} olay / ${passPart} (${it.reliabilityLabel})`;
 
         const noteInp = document.createElement('input');
         noteInp.type = 'text';
@@ -3191,6 +3214,27 @@ export async function initApp() {
     addVisibleToReport: () => {
       addVisibleRangeToReport();
       return reportItems.length;
+    },
+    getEvidenceModel: (scope = 'visible') => {
+      if (!session) return null;
+      return buildEvidenceModel(session, {
+        scope,
+        selectedFinding: scope === 'selected' ? selectedCandidate : null,
+        visibleRange: view.slice(),
+        lowerMode: $('lowerMode').value,
+        cursorA,
+        cursorB,
+        lang: 'tr'
+      });
+    },
+    getReportModel: (lang = 'tr', assessment = 'not_evaluated') => {
+      if (!session) return null;
+      return buildInspectionReportModel(session, reportItems, {
+        lang,
+        assessment,
+        technicianName: $('reportTechnicianInput').value || '',
+        technicianNote: $('reportTechNoteInput').value || ''
+      });
     },
     generateInspectionReportPdf: async (lang = 'tr', assessment = 'not_evaluated') => {
       if (!session) return null;

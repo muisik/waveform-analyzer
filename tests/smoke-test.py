@@ -70,6 +70,7 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_NOISY.rec"))
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
+        assert "Ham blok P5–P95 med 120 / P95 200 mV · Ham blok maks P-P 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
 
         # 3. Product/Stroke selection -> mm ONLY on Cetvel Çıkışı, NEVER on Noise Kanalı
         Select(driver.find_element(By.ID, "prodPresetQuick")).select_by_value("std_100_10v")
@@ -338,11 +339,30 @@ def run_browser_smoke_tests():
         y_post_exp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
         assert abs(x_post_exp[0] - x_pre_exp[0]) < 1e-9 and abs(y_post_exp[0] - y_pre_exp[0]) < 1e-9, "Export must preserve zoom"
 
-        # Stroke Map (verify no fake mm ticks when stroke unspecified, then real mm ticks after selecting 100 mm preset), Spatial Group Detail, Add to Report & Bilingual Inspection Report Popup
+        # Verify exact full-recording Main Screen (from initial load above) == Evidence PNG Model == PDF Report Model on SAMPLE_NOISY CH1 (120 / 200 / 600 mV)
+        # AND verify current zoomed view strip matches visible Evidence Model!
+        parity = driver.execute_script("""
+            const strip = document.getElementById('compactChannelStrip').textContent;
+            const evFull = window.__WF_TEST_HOOKS__.getEvidenceModel('full').channels[0];
+            const evVis = window.__WF_TEST_HOOKS__.getEvidenceModel('visible').channels[0];
+            const rpt = window.__WF_TEST_HOOKS__.getReportModel('tr', 'not_evaluated').channelStability[0];
+            return {
+                visMatchesStrip: strip.includes(`P5–P95 med ${Math.round(evVis.blockP90MedianMv)} / P95 ${Math.round(evVis.blockP90P95Mv)} mV`),
+                evMed: Math.round(evFull.blockP90MedianMv), evP95: Math.round(evFull.blockP90P95Mv), evMax: Math.round(evFull.blockPpMaxMv),
+                rptMed: Math.round(rpt.medianRippleMv), rptP95: Math.round(rpt.p95RippleMv), rptMax: Math.round(rpt.blockMaxPpMv)
+            };
+        """)
+        assert parity["visMatchesStrip"], f"Zoomed visible strip must match visible Evidence Model: {parity}"
+        assert parity["evMed"] == 120 and parity["evP95"] == 200 and parity["evMax"] == 600, f"Evidence metrics mismatch: {parity}"
+        assert parity["rptMed"] == 120 and parity["rptP95"] == 200 and parity["rptMax"] == 600, f"Report metrics mismatch: {parity}"
+
+        # Stroke Map (verify clear Provisional Observed-Span warning when Vmin/Vmax omitted, then Verified Output Span + mm ticks after 100 mm preset)
         driver.find_element(By.ID, "tabBtnFindings").click()
         time.sleep(0.25)
         map_no_stroke = driver.execute_script("""
             return {
+                title: document.getElementById('strokeMapTitle').textContent,
+                isProvisionalCls: document.getElementById('strokeMapTrack').classList.contains('provisional-mode'),
                 cov: document.querySelectorAll('#strokeMapTrack .stroke-map-cov').length,
                 bands: document.querySelectorAll('#strokeMapTrack .stroke-map-band').length,
                 ticksText: document.getElementById('strokeMapTicks').textContent,
@@ -350,19 +370,22 @@ def run_browser_smoke_tests():
             };
         """)
         assert map_no_stroke["cov"] >= 1 and map_no_stroke["bands"] >= 1
+        assert map_no_stroke["isProvisionalCls"] and "Geçici" in map_no_stroke["title"] and "~%0 (gözlenen alt)" in map_no_stroke["ticksText"], f"Provisional range MUST be explicitly labeled: {map_no_stroke}"
         assert "mm" not in map_no_stroke["ticksText"], f"Must NOT invent mm ticks without stroke length: {map_no_stroke}"
 
         Select(driver.find_element(By.ID, "prodPresetQuick")).select_by_value("std_100_10v")
         time.sleep(0.35)
         map_info = driver.execute_script("""
             return {
+                title: document.getElementById('strokeMapTitle').textContent,
+                isProvisionalCls: document.getElementById('strokeMapTrack').classList.contains('provisional-mode'),
                 cov: document.querySelectorAll('#strokeMapTrack .stroke-map-cov').length,
                 bands: document.querySelectorAll('#strokeMapTrack .stroke-map-band').length,
                 ticksText: document.getElementById('strokeMapTicks').textContent,
                 groupsCount: document.querySelectorAll('#spatialGroupsBar button').length
             };
         """)
-        assert map_info["cov"] >= 1 and map_info["bands"] >= 1 and "mm" in map_info["ticksText"], f"Expected horizontal stroke map with bands & mm ticks: {map_info}"
+        assert map_info["cov"] >= 1 and map_info["bands"] >= 1 and not map_info["isProvisionalCls"] and "mm" in map_info["ticksText"], f"Expected verified horizontal stroke map with bands & mm ticks: {map_info}"
 
         # Click first spatial cluster button -> opens detail card & add group + manual view + row to report
         driver.execute_script("document.querySelector('#spatialGroupsBar button').click();")

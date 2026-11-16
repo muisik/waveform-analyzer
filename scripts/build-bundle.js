@@ -123,7 +123,7 @@ const finalHtml = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Waveform Analyzer | v1.1</title>
+<title>Waveform Analyzer | v2.0</title>
 <style>
 ${cssContent}
 </style>
@@ -142,7 +142,8 @@ const htmlOutPath = path.join(htmlOutDir, 'Waveform_Analyzer.html');
 fs.writeFileSync(htmlOutPath, finalHtml, 'utf8');
 console.log(`  [3/4] Built standalone offline HTML: ${htmlOutPath} (${(Buffer.byteLength(finalHtml) / 1024 / 1024).toFixed(2)} MB)`);
 
-// 4. Compile WinForms + WebView2 desktop EXE and copy transparent WebView2 dependencies
+// 4. Compile self-contained single-file WinForms + WebView2 desktop EXE
+//    Managed WebView2 assemblies load from RAM (AssemblyResolve); native WebView2Loader.dll verifies SHA-256 into LocalAppData.
 const wvPkgDir = path.join(rootDir, 'vendor', 'webview2', 'pkg');
 const wvCoreDll = path.join(wvPkgDir, 'lib', 'net462', 'Microsoft.Web.WebView2.Core.dll');
 const wvWinFormsDll = path.join(wvPkgDir, 'lib', 'net462', 'Microsoft.Web.WebView2.WinForms.dll');
@@ -156,9 +157,22 @@ if (!fs.existsSync(wvCoreDll) || !fs.existsSync(wvWinFormsDll) || !fs.existsSync
   );
 }
 
-const gzHtmlPath = path.join(desktopOutDir, 'app.html.gz');
-const gzHtmlBuf = zlib.gzipSync(Buffer.from(finalHtml, 'utf8'), { level: 9 });
-fs.writeFileSync(gzHtmlPath, gzHtmlBuf);
+// Clean any legacy side-by-side DLLs from output folder so single-file EXE purity is guaranteed
+for (const oldDll of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll']) {
+  const stalePath = path.join(desktopOutDir, oldDll);
+  if (fs.existsSync(stalePath)) fs.unlinkSync(stalePath);
+}
+
+const tempGzResources = [
+  { outPath: path.join(desktopOutDir, 'app.html.gz'), resName: 'app.html.gz', buf: Buffer.from(finalHtml, 'utf8') },
+  { outPath: path.join(desktopOutDir, 'webview2.core.dll.gz'), resName: 'webview2.core.dll.gz', buf: fs.readFileSync(wvCoreDll) },
+  { outPath: path.join(desktopOutDir, 'webview2.winforms.dll.gz'), resName: 'webview2.winforms.dll.gz', buf: fs.readFileSync(wvWinFormsDll) },
+  { outPath: path.join(desktopOutDir, 'webview2loader.dll.gz'), resName: 'webview2loader.dll.gz', buf: fs.readFileSync(wvNativeLoader) }
+];
+
+for (const item of tempGzResources) {
+  fs.writeFileSync(item.outPath, zlib.gzipSync(item.buf, { level: 9 }));
+}
 
 const cscPath = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
 const exeOutPath = path.join(desktopOutDir, 'Waveform_Analyzer.exe');
@@ -168,32 +182,31 @@ if (!fs.existsSync(cscPath)) {
   throw new Error(`csc.exe not found at ${cscPath}`);
 }
 
-execFileSync(
-  cscPath,
-  [
-    '/nologo',
-    '/optimize+',
-    '/platform:x64',
-    '/target:winexe',
-    `/out:${exeOutPath}`,
-    `/resource:${gzHtmlPath},app.html.gz`,
-    `/reference:${wvCoreDll}`,
-    `/reference:${wvWinFormsDll}`,
-    '/reference:System.dll',
-    '/reference:System.Drawing.dll',
-    '/reference:System.Windows.Forms.dll',
-    '/reference:System.Web.Extensions.dll',
-    launcherCsPath
-  ],
-  { stdio: 'inherit' }
-);
-
-fs.unlinkSync(gzHtmlPath);
-
-// Place transparent WebView2 SDK assemblies side-by-side with EXE (zero hidden extraction)
-fs.copyFileSync(wvCoreDll, path.join(desktopOutDir, 'Microsoft.Web.WebView2.Core.dll'));
-fs.copyFileSync(wvWinFormsDll, path.join(desktopOutDir, 'Microsoft.Web.WebView2.WinForms.dll'));
-fs.copyFileSync(wvNativeLoader, path.join(desktopOutDir, 'WebView2Loader.dll'));
+try {
+  execFileSync(
+    cscPath,
+    [
+      '/nologo',
+      '/optimize+',
+      '/platform:x64',
+      '/target:winexe',
+      `/out:${exeOutPath}`,
+      ...tempGzResources.map(item => `/resource:${item.outPath},${item.resName}`),
+      `/reference:${wvCoreDll}`,
+      `/reference:${wvWinFormsDll}`,
+      '/reference:System.dll',
+      '/reference:System.Drawing.dll',
+      '/reference:System.Windows.Forms.dll',
+      '/reference:System.Web.Extensions.dll',
+      launcherCsPath
+    ],
+    { stdio: 'inherit' }
+  );
+} finally {
+  for (const item of tempGzResources) {
+    if (fs.existsSync(item.outPath)) fs.unlinkSync(item.outPath);
+  }
+}
 
 const wvLicenseText = fs.existsSync(wvLicenseFile) ? fs.readFileSync(wvLicenseFile, 'utf8') : '';
 fs.writeFileSync(
@@ -206,5 +219,5 @@ fs.writeFileSync(
 );
 
 const exeSizeMb = (fs.statSync(exeOutPath).size / 1024 / 1024).toFixed(2);
-console.log(`  [4/4] Built WinForms + WebView2 desktop package: ${exeOutPath} (${exeSizeMb} MB + transparent WebView2 DLLs)`);
+console.log(`  [4/4] Built single-file WinForms + WebView2 EXE: ${exeOutPath} (${exeSizeMb} MB, all dependencies embedded)`);
 console.log('=== Build Complete ===');

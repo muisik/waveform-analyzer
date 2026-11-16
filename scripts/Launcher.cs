@@ -5,6 +5,9 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -13,14 +16,139 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("Waveform Analyzer")]
-[assembly: AssemblyDescription("Offline Oscilloscope Waveform & Instability Analyzer (WebView2 Desktop)")]
+[assembly: AssemblyDescription("Offline Oscilloscope Waveform & Adaptive Stability Analyzer (WebView2 Desktop)")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyProduct("Waveform Analyzer")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyFileVersion("2.0.0.0")]
 
 namespace WaveformAnalyzer
 {
+    internal static class EmbeddedDependencyLoader
+    {
+        private static bool _installed;
+        private static readonly object _sync = new object();
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr LoadLibrary(string lpFileName);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool SetDllDirectory(string lpPathName);
+
+        internal static void Install()
+        {
+            lock (_sync)
+            {
+                if (_installed) return;
+                _installed = true;
+                AppDomain.CurrentDomain.AssemblyResolve += OnResolveManagedAssembly;
+            }
+        }
+
+        private static byte[] DecompressResourceBytes(string resourceName)
+        {
+            Assembly asm = Assembly.GetExecutingAssembly();
+            using (Stream s = asm.GetManifestResourceStream(resourceName))
+            {
+                if (s == null) return null;
+                using (GZipStream gz = new GZipStream(s, CompressionMode.Decompress))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    gz.CopyTo(ms);
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        private static Assembly OnResolveManagedAssembly(object sender, ResolveEventArgs args)
+        {
+            string simpleName = new AssemblyName(args.Name).Name;
+            if (string.Equals(simpleName, "Microsoft.Web.WebView2.Core", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] raw = DecompressResourceBytes("webview2.core.dll.gz");
+                if (raw != null) return Assembly.Load(raw);
+            }
+            else if (string.Equals(simpleName, "Microsoft.Web.WebView2.WinForms", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] raw = DecompressResourceBytes("webview2.winforms.dll.gz");
+                if (raw != null) return Assembly.Load(raw);
+            }
+            return null;
+        }
+
+        private static string ComputeSha256Hex(byte[] data)
+        {
+            using (SHA256Managed sha = new SHA256Managed())
+            {
+                byte[] digest = sha.ComputeHash(data);
+                StringBuilder sb = new StringBuilder(digest.Length * 2);
+                for (int i = 0; i < digest.Length; i++)
+                    sb.Append(digest[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        internal static string EnsureNativeWebView2Loader()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string adjacentDll = Path.Combine(baseDir, "WebView2Loader.dll");
+            if (File.Exists(adjacentDll))
+            {
+                LoadLibrary(adjacentDll);
+                return adjacentDll;
+            }
+
+            byte[] nativeBytes = DecompressResourceBytes("webview2loader.dll.gz");
+            if (nativeBytes == null)
+                return null;
+
+            string expectedHash = ComputeSha256Hex(nativeBytes);
+            string cacheDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WaveformAnalyzer",
+                "native",
+                "1.0.3856.49-x64-" + expectedHash.Substring(0, 12)
+            );
+            Directory.CreateDirectory(cacheDir);
+            string targetDll = Path.Combine(cacheDir, "WebView2Loader.dll");
+
+            bool needsWrite = true;
+            if (File.Exists(targetDll))
+            {
+                try
+                {
+                    byte[] existing = File.ReadAllBytes(targetDll);
+                    if (string.Equals(ComputeSha256Hex(existing), expectedHash, StringComparison.OrdinalIgnoreCase))
+                        needsWrite = false;
+                }
+                catch
+                {
+                    needsWrite = true;
+                }
+            }
+
+            if (needsWrite)
+            {
+                string tmpPath = Path.Combine(cacheDir, "WebView2Loader.dll." + Process.GetCurrentProcess().Id + ".tmp");
+                File.WriteAllBytes(tmpPath, nativeBytes);
+                if (File.Exists(targetDll))
+                {
+                    try { File.Delete(targetDll); } catch { }
+                }
+                if (!File.Exists(targetDll))
+                    File.Move(tmpPath, targetDll);
+                else
+                {
+                    try { File.Delete(tmpPath); } catch { }
+                }
+            }
+
+            SetDllDirectory(cacheDir);
+            LoadLibrary(targetDll);
+            return targetDll;
+        }
+    }
+
     internal static class Program
     {
         internal const string VirtualOrigin = "https://app.waveform.local";
@@ -39,6 +167,61 @@ namespace WaveformAnalyzer
                     gz.CopyTo(ms);
                     return ms.ToArray();
                 }
+            }
+        }
+
+        internal static bool IsSupportedWaveformFile(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                return false;
+            string ext = Path.GetExtension(filePath).ToLowerInvariant();
+            return ext == ".rec" || ext == ".csv";
+        }
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            try
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] == "--self-test")
+                    {
+                        byte[] probeHtml = LoadEmbeddedHtmlBytes();
+                        Console.WriteLine("SELF_TEST_OK:bytes=" + probeHtml.Length);
+                        return 0;
+                    }
+                }
+
+                // Install in-memory managed assembly loader and SHA-256 verified native loader BEFORE JIT compiles WebView2 types
+                EmbeddedDependencyLoader.Install();
+                EmbeddedDependencyLoader.EnsureNativeWebView2Loader();
+
+                return RunDesktopHost(args);
+            }
+            catch (DllNotFoundException dllEx)
+            {
+                MessageBox.Show(
+                    "Gerekli yerel WebView2 bileşeni (WebView2Loader.dll) yüklenemedi.\n" +
+                    "Detay: " + dllEx.Message,
+                    "Waveform Analyzer — Eksik Bağımlılık",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+                return 3;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Uygulama başlatılırken bir hata oluştu:\n\n" + ex.Message,
+                    "Waveform Analyzer",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+                return 1;
             }
         }
 
@@ -63,129 +246,87 @@ namespace WaveformAnalyzer
             }
         }
 
-        internal static bool IsSupportedWaveformFile(string filePath)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int RunDesktopHost(string[] args)
         {
-            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
-                return false;
-            string ext = Path.GetExtension(filePath).ToLowerInvariant();
-            return ext == ".rec" || ext == ".csv";
-        }
+            string initialFilePath = null;
+            string verifyUiOutPath = null;
+            bool enableDevTools = false;
+            bool simulateMissingRuntime = false;
 
-        [STAThread]
-        private static int Main(string[] args)
-        {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-
-            try
+            for (int i = 0; i < args.Length; i++)
             {
-                string initialFilePath = null;
-                string verifyUiOutPath = null;
-                bool enableDevTools = false;
-                bool simulateMissingRuntime = false;
-
-                for (int i = 0; i < args.Length; i++)
+                string arg = args[i];
+                if (arg == "--check-runtime")
                 {
-                    string arg = args[i];
-                    if (arg == "--self-test")
+                    string ver = CheckWebView2RuntimeVersion();
+                    if (string.IsNullOrEmpty(ver))
                     {
-                        byte[] probeHtml = LoadEmbeddedHtmlBytes();
-                        Console.WriteLine("SELF_TEST_OK:bytes=" + probeHtml.Length);
-                        return 0;
-                    }
-                    else if (arg == "--check-runtime")
-                    {
-                        string ver = CheckWebView2RuntimeVersion();
-                        if (string.IsNullOrEmpty(ver))
-                        {
-                            Console.Error.WriteLine("WEBVIEW2_RUNTIME_MISSING");
-                            return 2;
-                        }
-                        Console.WriteLine("WEBVIEW2_RUNTIME_OK:version=" + ver);
-                        return 0;
-                    }
-                    else if (arg == "--simulate-missing-runtime")
-                    {
-                        simulateMissingRuntime = true;
-                    }
-                    else if (arg == "--devtools")
-                    {
-                        enableDevTools = true;
-                    }
-                    else if (arg.StartsWith("--verify-ui-out=", StringComparison.Ordinal))
-                    {
-                        verifyUiOutPath = arg.Substring("--verify-ui-out=".Length);
-                    }
-                    else if (!arg.StartsWith("--", StringComparison.Ordinal) && File.Exists(arg))
-                    {
-                        initialFilePath = Path.GetFullPath(arg);
-                    }
-                }
-
-                byte[] htmlBytes = LoadEmbeddedHtmlBytes();
-
-                string runtimeVersion = simulateMissingRuntime ? null : CheckWebView2RuntimeVersion();
-                if (string.IsNullOrEmpty(runtimeVersion))
-                {
-                    if (!string.IsNullOrEmpty(verifyUiOutPath))
-                    {
-                        File.WriteAllText(verifyUiOutPath, "{\"ok\":false,\"error\":\"WEBVIEW2_RUNTIME_MISSING\"}", Encoding.UTF8);
+                        Console.Error.WriteLine("WEBVIEW2_RUNTIME_MISSING");
                         return 2;
                     }
+                    Console.WriteLine("WEBVIEW2_RUNTIME_OK:version=" + ver);
+                    return 0;
+                }
+                else if (arg == "--simulate-missing-runtime")
+                {
+                    simulateMissingRuntime = true;
+                }
+                else if (arg == "--devtools")
+                {
+                    enableDevTools = true;
+                }
+                else if (arg.StartsWith("--verify-ui-out=", StringComparison.Ordinal))
+                {
+                    verifyUiOutPath = arg.Substring("--verify-ui-out=".Length);
+                }
+                else if (!arg.StartsWith("--", StringComparison.Ordinal) && File.Exists(arg))
+                {
+                    initialFilePath = Path.GetFullPath(arg);
+                }
+            }
 
-                    using (RuntimeMissingDialog dlg = new RuntimeMissingDialog(htmlBytes))
+            byte[] htmlBytes = LoadEmbeddedHtmlBytes();
+
+            string runtimeVersion = simulateMissingRuntime ? null : CheckWebView2RuntimeVersion();
+            if (string.IsNullOrEmpty(runtimeVersion))
+            {
+                if (!string.IsNullOrEmpty(verifyUiOutPath))
+                {
+                    File.WriteAllText(verifyUiOutPath, "{\"ok\":false,\"error\":\"WEBVIEW2_RUNTIME_MISSING\"}", Encoding.UTF8);
+                    return 2;
+                }
+
+                using (RuntimeMissingDialog dlg = new RuntimeMissingDialog(htmlBytes))
+                {
+                    DialogResult res = dlg.ShowDialog();
+                    if (res == DialogResult.Retry)
                     {
-                        DialogResult res = dlg.ShowDialog();
-                        if (res == DialogResult.Retry)
-                        {
-                            runtimeVersion = CheckWebView2RuntimeVersion();
-                        }
-                        if (string.IsNullOrEmpty(runtimeVersion))
-                        {
-                            return 2;
-                        }
+                        runtimeVersion = CheckWebView2RuntimeVersion();
+                    }
+                    if (string.IsNullOrEmpty(runtimeVersion))
+                    {
+                        return 2;
                     }
                 }
-
-                if (!string.IsNullOrEmpty(initialFilePath) && !IsSupportedWaveformFile(initialFilePath))
-                {
-                    MessageBox.Show(
-                        "Desteklenmeyen dosya türü: " + Path.GetFileName(initialFilePath) + "\nYalnızca .REC ve .CSV dosyaları açılabilir.",
-                        "Waveform Analyzer",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning
-                    );
-                    initialFilePath = null;
-                }
-
-                using (MainForm form = new MainForm(htmlBytes, initialFilePath, enableDevTools, verifyUiOutPath))
-                {
-                    Application.Run(form);
-                }
-                return 0;
             }
-            catch (DllNotFoundException dllEx)
+
+            if (!string.IsNullOrEmpty(initialFilePath) && !IsSupportedWaveformFile(initialFilePath))
             {
                 MessageBox.Show(
-                    "Gerekli yerel WebView2 kütüphanesi (WebView2Loader.dll) bulunamadı.\n" +
-                    "Lütfen Waveform_Analyzer.exe ile birlikte gelen DLL dosyalarının aynı klasörde olduğundan emin olun.\n\n" +
-                    "Detay: " + dllEx.Message,
-                    "Waveform Analyzer — Eksik Bağımlılık",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
-                );
-                return 3;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    "Uygulama başlatılırken bir hata oluştu:\n\n" + ex.Message,
+                    "Desteklenmeyen dosya türü: " + Path.GetFileName(initialFilePath) + "\nYalnızca .REC ve .CSV dosyaları açılabilir.",
                     "Waveform Analyzer",
                     MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
+                    MessageBoxIcon.Warning
                 );
-                return 1;
+                initialFilePath = null;
             }
+
+            using (MainForm form = new MainForm(htmlBytes, initialFilePath, enableDevTools, verifyUiOutPath))
+            {
+                Application.Run(form);
+            }
+            return 0;
         }
     }
 
@@ -398,20 +539,20 @@ namespace WaveformAnalyzer
                 await _webView.EnsureCoreWebView2Async(env);
 
                 CoreWebView2 core = _webView.CoreWebView2;
+                // Lock down end-user interface by default: disable DevTools, browser view-source/inspect accelerators, and context menu
                 core.Settings.IsStatusBarEnabled = false;
-                core.Settings.AreBrowserAcceleratorKeysEnabled = true;
-                core.Settings.AreDefaultContextMenusEnabled = true;
                 core.Settings.AreDevToolsEnabled = _enableDevTools;
+                core.Settings.AreDefaultContextMenusEnabled = _enableDevTools;
+                core.Settings.AreBrowserAcceleratorKeysEnabled = _enableDevTools;
                 core.Settings.IsBuiltInErrorPageEnabled = true;
 
-                // Serve embedded HTML entirely from memory via WebResourceRequested (no HTTP server, no 2MB NavigateToString cap)
+                // Serve embedded HTML purely from RAM via WebResourceRequested (no HTTP server, no 2MB NavigateToString cap)
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 core.WebResourceRequested += delegate(object s, CoreWebView2WebResourceRequestedEventArgs args)
                 {
                     string uri = args.Request.Uri ?? string.Empty;
                     if (uri.StartsWith(Program.VirtualOrigin + "/", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Do not wrap MemoryStream in 'using': WebView2 reads asynchronously via COM IStream
                         MemoryStream ms = new MemoryStream(_htmlBytes, false);
                         args.Response = env.CreateWebResourceResponse(
                             ms,
@@ -423,7 +564,6 @@ namespace WaveformAnalyzer
                     else if (!uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) &&
                              !uri.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Strict offline guard: block any external network resource
                         args.Response = env.CreateWebResourceResponse(null, 403, "Offline Blocked", "");
                     }
                 };
@@ -436,7 +576,6 @@ namespace WaveformAnalyzer
 
                     args.Cancel = true;
 
-                    // If user dropped a file onto WebView2 causing a file:// navigation attempt, open it safely via WebMessage
                     if (uri.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
                     {
                         try
@@ -552,6 +691,17 @@ namespace WaveformAnalyzer
                 else if (msgType == "verify-ui-result")
                 {
                     object payloadObj = msg.ContainsKey("payload") ? msg["payload"] : msg;
+                    if (payloadObj is Dictionary<string, object>)
+                    {
+                        Dictionary<string, object> dict = (Dictionary<string, object>)payloadObj;
+                        CoreWebView2Settings s = _webView != null && _webView.CoreWebView2 != null ? _webView.CoreWebView2.Settings : null;
+                        if (s != null)
+                        {
+                            dict["devToolsEnabled"] = s.AreDevToolsEnabled;
+                            dict["defaultContextMenusEnabled"] = s.AreDefaultContextMenusEnabled;
+                            dict["browserAcceleratorKeysEnabled"] = s.AreBrowserAcceleratorKeysEnabled;
+                        }
+                    }
                     File.WriteAllText(_verifyUiOutPath, _json.Serialize(payloadObj), Encoding.UTF8);
                     Close();
                 }
@@ -593,7 +743,6 @@ namespace WaveformAnalyzer
             payload["kind"] = ext == ".rec" ? "REC" : "CSV";
             payload["gzipBase64"] = Convert.ToBase64String(gzBytes);
 
-            // PostWebMessageAsJson delivers structured JSON directly to JS listener without touching HTML/script text
             _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(payload));
         }
 
@@ -607,44 +756,76 @@ namespace WaveformAnalyzer
                         try {
                             const wait = ms => new Promise(r => setTimeout(r, ms));
                             const p = document.getElementById('plot');
-                            const statsInitial = document.getElementById('statsText') ? document.getElementById('statsText').textContent : '';
+                            const stripInitial = document.getElementById('compactChannelStrip') ? document.getElementById('compactChannelStrip').textContent : '';
                             const srcBadge = document.getElementById('sourceBadge') ? document.getElementById('sourceBadge').textContent : '';
-                            const drawerHiddenInitially = !document.getElementById('advancedDrawer').classList.contains('open');
+                            const tabReviewActive = document.getElementById('tabReview').classList.contains('active');
+                            const modalClosedInitially = !document.getElementById('settingsModalBackdrop').classList.contains('open');
 
-                            // Interaction 1: Compact V/div display scale
+                            // Interaction 1: Compact V/div display scale & wheel inverse zoom
                             document.getElementById('viewDiv').value = '0.5';
                             document.getElementById('viewCenter').value = '5';
                             document.getElementById('applyDiv').click();
-                            await wait(250);
-                            const yRangeAfterDiv = p && p.layout && p.layout.yaxis ? p.layout.yaxis.range : null;
+                            await wait(200);
+                            const yRangeAfterDiv = p && p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null;
 
-                            // Interaction 2: Step to candidate & verify summary card
-                            document.getElementById('nextClue').click();
-                            await wait(250);
+                            // Wheel inverse check in real WebView2
+                            let wheelInverseOk = false;
+                            if (p && p.data && p.data.length > 0 && p._fullLayout && p._fullLayout.xaxis) {
+                                const fl = p._fullLayout;
+                                const r = p.getBoundingClientRect();
+                                const cx = r.left + fl.xaxis._offset + fl.xaxis._length * 0.5;
+                                const cy = r.top + fl.yaxis._offset + fl.yaxis._length * 0.5;
+                                p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+                                await wait(120);
+                                const preX = p.layout.xaxis.range.slice();
+                                p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+                                await wait(120);
+                                p.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: cx, clientY: cy, bubbles: true, cancelable: true }));
+                                await wait(120);
+                                const postX = p.layout.xaxis.range.slice();
+                                wheelInverseOk = Math.abs(postX[0] - preX[0]) < 1e-8 && Math.abs(postX[1] - preX[1]) < 1e-8;
+                            }
+
+                            // Interaction 2: Step to finding & open concise card + switch tabs + Settings modal
+                            if (p && p.data && p.data.length > 0) {
+                                document.getElementById('nextClue').click();
+                                await wait(250);
+                            }
                             const cardOpen = document.getElementById('selectedCandidateCard').classList.contains('open');
                             const cardText = document.getElementById('selectedCandidateCard').textContent || '';
-                            const xRangeAfterClue = p && p.layout && p.layout.xaxis ? p.layout.xaxis.range : null;
 
-                            // Interaction 3: Open advanced drawer & compute equivalent mm
-                            document.getElementById('toggleAdvancedBtn').click();
+                            document.getElementById('tabBtnFindings').click();
+                            await wait(120);
+                            const findingsTabActive = document.getElementById('tabFindings').classList.contains('active');
+                            const findingRows = document.querySelectorAll('#findingsTable tbody tr.finding-row').length;
+
+                            document.getElementById('tabBtnReview').click();
                             await wait(150);
-                            const drawerOpened = document.getElementById('advancedDrawer').classList.contains('open');
+
+                            document.getElementById('openSettingsBtn').click();
+                            await wait(120);
+                            const modalOpened = document.getElementById('settingsModalBackdrop').classList.contains('open');
+                            document.getElementById('settingsCancelBtn').click();
+                            await wait(100);
 
                             window.chrome.webview.postMessage({
                                 type: 'verify-ui-result',
                                 payload: {
-                                    ok: Boolean(p && p.data && p.data.length >= 6),
+                                    ok: Boolean(p && p.data && p.data.length >= 4),
                                     url: window.location.href,
                                     plotlyType: typeof window.Plotly,
                                     traceCount: p && p.data ? p.data.length : 0,
                                     srcBadge: srcBadge,
-                                    statsInitial: statsInitial,
-                                    drawerHiddenInitially: drawerHiddenInitially,
-                                    drawerOpened: drawerOpened,
+                                    stripInitial: stripInitial,
+                                    tabReviewActive: tabReviewActive,
+                                    findingsTabActive: findingsTabActive,
+                                    findingRows: findingRows,
+                                    modalClosedInitially: modalClosedInitially,
+                                    modalOpened: modalOpened,
+                                    wheelInverseOk: wheelInverseOk,
                                     yRangeAfterDiv: yRangeAfterDiv,
                                     cardOpen: cardOpen,
-                                    cardHasReason: cardText.includes('Şüphe Nedeni:'),
-                                    xRangeAfterClue: xRangeAfterClue,
+                                    cardHasDeviation: cardText.includes('Ölçülen Sapma:'),
                                     errText: document.getElementById('err') ? document.getElementById('err').textContent : ''
                                 }
                             });

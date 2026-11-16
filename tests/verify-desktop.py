@@ -159,6 +159,10 @@ def main():
         assert res_full["helpOpened"] is True, "Integrated Help modal did not open in WebView2"
         assert res_full["helpEnOk"] is True, "Help modal TR/EN language switch failed in WebView2"
         assert res_full["helpHasHantekPending"] is True, "Hantek DSO4072C pending verification state missing in WebView2 Help modal"
+        assert res_full["globalLangSyncOk"] is True, "Global TR->EN switch did not sync UI/Evidence/Help in WebView2"
+        assert res_full["globalLangRestoredOk"] is True, "Global EN->TR restore failed in WebView2"
+        assert res_full["middlePanOnlyOk"] is True, "Middle-mouse drag must pan ONLY without Plotly zoombox in WebView2"
+        assert res_full["rapidVdivFinalOk"] is True, f"Rapid V/div switches -> 2 V/div failed in WebView2: {res_full.get('rapidVdivRange')}"
         assert res_full["wheelInverseOk"] is True, "Exact inverse wheel zoom failed inside real WebView2"
         assert res_full["yRangeAfterDiv"] == [3, 7]
         assert res_full["cardOpen"] is True and res_full["cardHasDeviation"] is True

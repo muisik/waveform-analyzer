@@ -1120,3 +1120,34 @@ summary {
     display: none;
   }
 }
+
+.topbar-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #1e293b;
+  border: 1px solid #475569;
+  border-radius: 5px;
+  padding: 2px;
+}
+
+.topbar-lang button {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.topbar-lang button.active-mode {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+#plot.is-middle-panning,
+#plot.is-middle-panning .nsewdrag {
+  cursor: grabbing !important;
+}

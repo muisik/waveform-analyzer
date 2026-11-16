@@ -13,6 +13,11 @@
  */
 
 import { quantileSorted } from '../analysis/local-variation.js';
+import {
+  normalizeLang,
+  formatEquivPositionText,
+  formatResolvedRangeLabel
+} from '../i18n/translations.js';
 
 export const PRODUCT_PRESETS = Object.freeze([
   {
@@ -133,7 +138,8 @@ export function getProductPresetById(id) {
  * Resolve effective Wiper voltage span [vMinV, vMaxV] cleanly without guessing unverified limits.
  * User-entered Vmin/Vmax (or legacy fullScaleV) takes priority; provisionalRange is marked explicitly.
  */
-export function resolveVoltageSpanConfig(productConfig, provisionalRange = null) {
+export function resolveVoltageSpanConfig(productConfig, provisionalRange = null, lang = 'tr') {
+  const l = normalizeLang(lang);
   const cfg = productConfig || {};
   const hasMin = cfg.vMinV !== null && cfg.vMinV !== undefined && Number.isFinite(Number(cfg.vMinV));
   const hasMax = cfg.vMaxV !== null && cfg.vMaxV !== undefined && Number.isFinite(Number(cfg.vMaxV));
@@ -143,63 +149,68 @@ export function resolveVoltageSpanConfig(productConfig, provisionalRange = null)
   if (hasMin && hasMax && Number(cfg.vMaxV) > Number(cfg.vMinV)) {
     const vMinV = Number(cfg.vMinV);
     const vMaxV = Number(cfg.vMaxV);
-    return {
+    const res = {
       usable: true,
       vMinV,
       vMaxV,
       vSpanV: vMaxV - vMinV,
       strokeMm,
       strokeReversed,
-      rangeSource: 'user_verified',
-      rangeLabel: `${vMinV}–${vMaxV} V (Doğrulanmış aralık)`
+      rangeSource: 'user_verified'
     };
+    res.rangeLabel = formatResolvedRangeLabel(res, l);
+    return res;
   }
 
   const fsV = Number(cfg.fullScaleV);
   if (Number.isFinite(fsV) && fsV > 0) {
     const vMinV = hasMin ? Number(cfg.vMinV) : 0;
     const vMaxV = vMinV + fsV;
-    return {
+    const res = {
       usable: true,
       vMinV,
       vMaxV,
       vSpanV: fsV,
       strokeMm,
       strokeReversed,
-      rangeSource: 'user_verified',
-      rangeLabel: `${vMinV}–${vMaxV} V (Doğrulanmış aralık)`
+      rangeSource: 'user_verified'
     };
+    res.rangeLabel = formatResolvedRangeLabel(res, l);
+    return res;
   }
 
   if (provisionalRange && provisionalRange.usable && Number.isFinite(provisionalRange.vSpanV) && provisionalRange.vSpanV > 0) {
-    return {
+    const res = {
       usable: true,
       vMinV: provisionalRange.vMinV,
       vMaxV: provisionalRange.vMaxV,
       vSpanV: provisionalRange.vSpanV,
       strokeMm,
       strokeReversed,
-      rangeSource: 'provisional_inferred',
-      rangeLabel: `~${provisionalRange.vMinV.toFixed(2)}–${provisionalRange.vMaxV.toFixed(2)} V (Geçici gözlenen aralık — tam strok varsayılmaz)`
+      rangeSource: 'provisional_inferred'
     };
+    res.rangeLabel = formatResolvedRangeLabel(res, l);
+    return res;
   }
 
-  return {
+  const res = {
     usable: false,
     vMinV: null,
     vMaxV: null,
     vSpanV: null,
     strokeMm,
     strokeReversed,
-    rangeSource: 'undetermined',
-    rangeLabel: 'Çıkış aralığı belirlenemedi'
+    rangeSource: 'undetermined'
   };
+  res.rangeLabel = formatResolvedRangeLabel(res, l);
+  return res;
 }
 
 /**
  * Compute %FS and equivalent position fluctuation (mm) ONLY when applicable (Wiper role).
  */
-export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 'wiper') {
+export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 'wiper', lang = 'tr') {
+  const l = normalizeLang(lang);
   if (channelRole === 'noise' || channelRole === 'reference') {
     return {
       pctFs: null,
@@ -213,7 +224,7 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
   if (!productConfig || !Number.isFinite(deltaMv)) {
     return { pctFs: null, equivMm: null, exceedsTolerance: false, suppressedForRole: false, formattedText: '' };
   }
-  const resolved = resolveVoltageSpanConfig(productConfig, null);
+  const resolved = resolveVoltageSpanConfig(productConfig, null, l);
   const fsV = resolved.usable ? resolved.vSpanV : Number(productConfig.fullScaleV);
   const strokeMm = Number(productConfig.strokeMm);
   const tolMv = Number(productConfig.toleranceMv);
@@ -226,19 +237,12 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
   const equivMm = hasFs && hasStroke ? (deltaMv / (fsV * 1000)) * strokeMm : null;
   const exceedsTolerance = hasTol ? deltaMv > tolMv : false;
 
-  const parts = [];
-  if (pctFs !== null) parts.push(`%${pctFs.toFixed(2)} FS`);
-  if (equivMm !== null) parts.push(`${equivMm.toFixed(2)} mm eşdeğer konum dalgalanması`);
-  if (hasTol) {
-    parts.push(exceedsTolerance ? `(Tolerans ${tolMv} mV aşıldı)` : `(Tolerans ≤ ${tolMv} mV içinde)`);
-  }
-
   return {
     pctFs,
     equivMm,
     exceedsTolerance,
     suppressedForRole: false,
-    formattedText: parts.join(' · ')
+    formattedText: formatEquivPositionText({ pctFs, equivMm, exceedsTolerance, tolMv: hasTol ? tolMv : null }, l)
   };
 }
 
@@ -248,8 +252,10 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
  * @param {number} voltageV
  * @param {Object} productConfig
  * @param {Object | null} [provisionalRange=null]
+ * @param {string} [lang='tr']
  */
-export function estimateStrokePosition(voltageV, productConfig, provisionalRange = null) {
+export function estimateStrokePosition(voltageV, productConfig, provisionalRange = null, lang = 'tr') {
+  const l = normalizeLang(lang);
   if (!Number.isFinite(voltageV)) {
     return {
       pctStroke: null,
@@ -260,7 +266,7 @@ export function estimateStrokePosition(voltageV, productConfig, provisionalRange
     };
   }
 
-  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange);
+  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange, l);
   if (!resolved.usable) {
     return {
       pctStroke: null,
@@ -278,10 +284,18 @@ export function estimateStrokePosition(voltageV, productConfig, provisionalRange
   const outOfRange = pctStroke < -0.05 ? 'below' : pctStroke > 100.05 ? 'above' : null;
   const estMm = resolved.strokeMm !== null ? (resolved.strokeMm * pctStroke) / 100 : null;
 
-  const provisionalPrefix = resolved.rangeSource === 'provisional_inferred' ? 'Geçici ~' : 'Yaklaşık ';
-  const oorTag = outOfRange ? ' [Aralık dışı]' : '';
-  const pctStr = `%${pctStroke.toFixed(1).replace(/\.0$/, '')}`;
+  const provisionalPrefix =
+    resolved.rangeSource === 'provisional_inferred'
+      ? l === 'en'
+        ? 'Provisional ~'
+        : 'Geçici ~'
+      : l === 'en'
+        ? 'Approx. '
+        : 'Yaklaşık ';
+  const oorTag = outOfRange ? (l === 'en' ? ' [Out of range]' : ' [Aralık dışı]') : '';
+  const pctStr = l === 'en' ? `${pctStroke.toFixed(1).replace(/\.0$/, '')}%` : `%${pctStroke.toFixed(1).replace(/\.0$/, '')}`;
   const mmStr = estMm !== null ? ` / ${estMm.toFixed(1).replace(/\.0$/, '')} mm` : '';
+  const wordStroke = l === 'en' ? 'stroke' : 'strok';
 
   return {
     pctStroke,
@@ -291,7 +305,7 @@ export function estimateStrokePosition(voltageV, productConfig, provisionalRange
     vMinV: resolved.vMinV,
     vMaxV: resolved.vMaxV,
     strokeReversed: resolved.strokeReversed,
-    label: `${provisionalPrefix}${pctStr} strok${mmStr}${oorTag}`
+    label: `${provisionalPrefix}${pctStr} ${wordStroke}${mmStr}${oorTag}`
   };
 }
 
@@ -350,7 +364,8 @@ export function buildReferenceProfileFromSession(session, meta = {}) {
 /**
  * Evaluate Layer B (Comparison against selected Verified Healthy Reference Profile).
  */
-export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles, referenceProfile, productConfig) {
+export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles, referenceProfile, productConfig, lang = 'tr') {
+  const l = normalizeLang(lang);
   const strokeMm = Number(productConfig && productConfig.strokeMm);
   const isLongStroke = Number.isFinite(strokeMm) && strokeMm >= 300;
 
@@ -358,11 +373,15 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
     return {
       hasReference: false,
       status: 'unverified_no_reference',
-      label: 'Doğrulanmış referans profili seçilmedi',
+      label: l === 'en' ? 'No verified reference profile selected' : 'Doğrulanmış referans profili seçilmedi',
       detail:
         isLongStroke
-          ? `Uzun stroklu ürün (${strokeMm} mm) — kalıcı yüksek dalgalanma varsa incelenmelidir; ancak doğrulanmış sağlam referans profili olmadan kesin arıza kararı üretilmez.`
-          : 'Bu ürün ailesi ve strok grubu için doğrulanmış sağlam referans ölçümü yüklü değil; analiz yalnızca kayıt içi adaptif stabilite (Katman A) temelinde çalıştı.',
+          ? l === 'en'
+            ? `Long-stroke product (${strokeMm} mm) — inspect if persistent elevated ripple exists; no fault decision is made without a verified healthy reference.`
+            : `Uzun stroklu ürün (${strokeMm} mm) — kalıcı yüksek dalgalanma varsa incelenmelidir; ancak doğrulanmış sağlam referans profili olmadan kesin arıza kararı üretilmez.`
+          : l === 'en'
+            ? 'No verified healthy reference measurement is loaded for this product family/stroke; analysis relies on in-recording adaptive stability (Layer A).'
+            : 'Bu ürün ailesi ve strok grubu için doğrulanmış sağlam referans ölçümü yüklü değil; analiz yalnızca kayıt içi adaptif stabilite (Katman A) temelinde çalıştı.',
       comparisons: []
     };
   }
@@ -394,13 +413,16 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
       refStats.stepMv && base.typicalStepMv && Math.abs(refStats.stepMv - base.typicalStepMv) > 1e-6;
 
     let state = 'within_reference';
-    let stateLabel = 'Referans bandıyla uyumlu';
+    let elevReason = null;
+    let stateLabel = l === 'en' ? 'Matches reference band' : 'Referans bandıyla uyumlu';
     if (ratioP95 >= 1.8 && currentP95 - effRefP95 >= 40) {
       state = 'elevated_vs_reference';
-      stateLabel = `Referans P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
+      elevReason = 'p95';
+      stateLabel = l === 'en' ? `${ratioP95.toFixed(2)}× above ref P95` : `Referans P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
     } else if (ratioMed >= 1.5 && currentMed - effRefMed >= 30) {
       state = 'elevated_vs_reference';
-      stateLabel = `Referans medyanının ${ratioMed.toFixed(2)}× üzerinde`;
+      elevReason = 'med';
+      stateLabel = l === 'en' ? `${ratioMed.toFixed(2)}× above ref median` : `Referans medyanının ${ratioMed.toFixed(2)}× üzerinde`;
     }
 
     comparisons.push({
@@ -417,6 +439,7 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
       currentStepMv: base.typicalStepMv,
       refStepMv: refStats.stepMv,
       state,
+      elevReason,
       stateLabel
     });
   }
@@ -427,13 +450,21 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
     profileName: referenceProfile.name,
     status: anyElevated ? 'elevated_vs_reference' : 'within_reference',
     label: anyElevated
-      ? `Referans profilinden ayrışma (${referenceProfile.name})`
-      : `Referans profiliyle uyumlu (${referenceProfile.name})`,
+      ? l === 'en'
+        ? `Diverges from reference (${referenceProfile.name})`
+        : `Referans profilinden ayrışma (${referenceProfile.name})`
+      : l === 'en'
+        ? `Matches reference (${referenceProfile.name})`
+        : `Referans profiliyle uyumlu (${referenceProfile.name})`,
     detail: comparisons
       .map(
         x =>
           `${x.channelName}: med ${x.currentMedMv.toFixed(0)} vs ref ${x.refMedMv.toFixed(0)} mV (${x.stateLabel})` +
-          (x.scaleMismatch ? ` [Not: farklı adım ${x.currentStepMv} vs ${x.refStepMv} mV]` : '')
+          (x.scaleMismatch
+            ? l === 'en'
+              ? ` [Note: different step ${x.currentStepMv} vs ${x.refStepMv} mV]`
+              : ` [Not: farklı adım ${x.currentStepMv} vs ${x.refStepMv} mV]`
+            : '')
       )
       .join(' · '),
     comparisons

@@ -102,7 +102,7 @@ function renderManualBlock(block) {
   return document.createTextNode('');
 }
 
-export function initHelpManualController(getEl) {
+export function initHelpManualController(getEl, onLanguageChange = null) {
   const manual =
     typeof window !== 'undefined' && window.__WF_EMBEDDED_MANUAL__
       ? window.__WF_EMBEDDED_MANUAL__
@@ -120,6 +120,7 @@ export function initHelpManualController(getEl) {
   const titleEl = getEl('helpModalTitle');
   const footerNoteEl = getEl('helpFooterNote');
   const closeBottomBtn = getEl('closeHelpBottomBtn');
+  const closeTopBtn = getEl('closeHelpTopBtn');
 
   function renderSidebar() {
     sidebarEl.replaceChildren();
@@ -161,6 +162,7 @@ export function initHelpManualController(getEl) {
         ? 'Yerleşik Çevrimdışı Kılavuz (İnternet bağlantısı gerekmez)'
         : 'Integrated Offline Manual (No internet connection required)';
     closeBottomBtn.textContent = currentLang === 'tr' ? 'Kapat' : 'Close';
+    if (closeTopBtn) closeTopBtn.title = currentLang === 'tr' ? 'Kılavuzu kapat (ESC)' : 'Close manual (ESC)';
 
     langTrBtn.classList.toggle('active-mode', currentLang === 'tr');
     langEnBtn.classList.toggle('active-mode', currentLang === 'en');
@@ -185,6 +187,17 @@ export function initHelpManualController(getEl) {
     }
   }
 
+  function setLanguage(lang, { notify = false } = {}) {
+    const next = lang === 'en' ? 'en' : 'tr';
+    if (currentLang === next) return;
+    currentLang = next;
+    renderSidebar();
+    renderContent();
+    if (notify && typeof onLanguageChange === 'function') {
+      onLanguageChange(next);
+    }
+  }
+
   function openHelp() {
     renderSidebar();
     renderContent();
@@ -200,28 +213,19 @@ export function initHelpManualController(getEl) {
   }
 
   getEl('openHelpBtn').onclick = openHelp;
-  getEl('closeHelpTopBtn').onclick = closeHelp;
+  closeTopBtn.onclick = closeHelp;
   closeBottomBtn.onclick = closeHelp;
   backdrop.onclick = e => {
     if (e.target === backdrop) closeHelp();
   };
 
-  langTrBtn.onclick = () => {
-    if (currentLang === 'tr') return;
-    currentLang = 'tr';
-    renderSidebar();
-    renderContent();
-  };
-
-  langEnBtn.onclick = () => {
-    if (currentLang === 'en') return;
-    currentLang = 'en';
-    renderSidebar();
-    renderContent();
-  };
+  langTrBtn.onclick = () => setLanguage('tr', { notify: true });
+  langEnBtn.onclick = () => setLanguage('en', { notify: true });
 
   return {
     isOpen: () => backdrop.classList.contains('open'),
+    getLanguage: () => currentLang,
+    setLanguage: lang => setLanguage(lang, { notify: false }),
     open: openHelp,
     close: closeHelp
   };

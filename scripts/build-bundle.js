@@ -98,6 +98,7 @@ fs.writeFileSync(path.join(rootDir, 'docs', 'OSCILLOSCOPE_TEST_GUIDE_TR.md'), re
 fs.writeFileSync(path.join(rootDir, 'docs', 'OSCILLOSCOPE_TEST_GUIDE_EN.md'), renderOscilloscopeGuideMarkdown('en'), 'utf8');
 
 const moduleFiles = [
+  'src/i18n/translations.js',
   'src/io/rec-parser.js',
   'src/io/csv-parser.js',
   'src/calibration/voltage.js',
@@ -133,7 +134,7 @@ let templateHtml = fs.readFileSync(path.join(rootDir, 'src/ui/template.html'), '
 if (noFixtures) {
   templateHtml = templateHtml.replace(
     /<select id="demo"[\s\S]*?<\/select>/,
-    '<select id="demo" title="Örnek kayıt yok">\n          <option value="">— Çalışma Dosyası —</option>\n        </select>'
+    '<select id="demo" title="Örnek kayıt yok">\n          <option value="" data-i18n="demoWorkOpt">— Çalışma Dosyası —</option>\n        </select>'
   );
 }
 

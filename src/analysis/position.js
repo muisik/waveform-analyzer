@@ -13,6 +13,14 @@
 
 import { resolveVoltageSpanConfig, estimateStrokePosition } from '../model/profiles.js';
 import { quantileSorted } from './local-variation.js';
+import {
+  normalizeLang,
+  formatProvisionalRangeNote,
+  formatPositionDisplayText,
+  formatDirectionLabelText,
+  formatReliabilityLabelText,
+  formatSpatialGroupTexts
+} from '../i18n/translations.js';
 
 export const POSITION_RELIABILITY = Object.freeze({
   GOOD: 'estimated_good',
@@ -134,7 +142,8 @@ function fitTheilSen(xs, ys) {
  * Uses local 5-point moving medians inside frames so isolated electrical spikes do NOT dictate full-stroke bounds.
  * Marks `usable: false` when sweep motion is too small (< 0.8 V) to represent meaningful travel.
  */
-export function inferProvisionalWiperRange(recording, values, wiperChannelIdx) {
+export function inferProvisionalWiperRange(recording, values, wiperChannelIdx, lang = 'tr') {
+  const l = normalizeLang(lang);
   if (
     wiperChannelIdx !== 0 &&
     wiperChannelIdx !== 1 ||
@@ -143,15 +152,16 @@ export function inferProvisionalWiperRange(recording, values, wiperChannelIdx) {
     !values ||
     !values[wiperChannelIdx]
   ) {
-    return {
+    const out = {
       usable: false,
       reason: 'no_wiper_channel',
       vMinV: null,
       vMaxV: null,
       vSpanV: null,
-      rangeSource: 'undetermined',
-      note: 'Cetvel Çıkışı kanalı belirlenemediği için geçici gerilim aralığı hesaplanamadı.'
+      rangeSource: 'undetermined'
     };
+    out.note = formatProvisionalRangeNote(out, l);
+    return out;
   }
 
   const samples = [];
@@ -187,15 +197,16 @@ export function inferProvisionalWiperRange(recording, values, wiperChannelIdx) {
   }
 
   if (samples.length < 4 || !Number.isFinite(minFiltered) || !Number.isFinite(maxFiltered)) {
-    return {
+    const out = {
       usable: false,
       reason: 'insufficient_samples',
       vMinV: null,
       vMaxV: null,
       vSpanV: null,
-      rangeSource: 'undetermined',
-      note: 'Geçici aralık çıkarımı için yeterli temiz örnek bulunamadı.'
+      rangeSource: 'undetermined'
     };
+    out.note = formatProvisionalRangeNote(out, l);
+    return out;
   }
 
   const sorted = Float64Array.from(samples).sort();
@@ -207,7 +218,7 @@ export function inferProvisionalWiperRange(recording, values, wiperChannelIdx) {
   const spanV = robustMax > robustMin ? robustMax - robustMin : observedSpan;
 
   if (observedSpan < 0.8 || spanV < 0.8) {
-    return {
+    const out = {
       usable: false,
       reason: 'insufficient_stroke_motion',
       observedMinV: minFiltered,
@@ -216,12 +227,13 @@ export function inferProvisionalWiperRange(recording, values, wiperChannelIdx) {
       vMinV: null,
       vMaxV: null,
       vSpanV: null,
-      rangeSource: 'undetermined',
-      note: `Cetvel gerilimi ${minFiltered.toFixed(2)}–${maxFiltered.toFixed(2)} V (fark ${observedSpan.toFixed(2)} V): yeterli strok hareketi gözlenmedi. Tam strok varsayımı yapılmaz; lütfen Ayarlar'dan Vmin/Vmax girin.`
+      rangeSource: 'undetermined'
     };
+    out.note = formatProvisionalRangeNote(out, l);
+    return out;
   }
 
-  return {
+  const out = {
     usable: true,
     reason: 'observed_sweep',
     observedMinV: minFiltered,
@@ -229,9 +241,10 @@ export function inferProvisionalWiperRange(recording, values, wiperChannelIdx) {
     vMinV: robustMin,
     vMaxV: robustMax,
     vSpanV: spanV,
-    rangeSource: 'provisional_inferred',
-    note: `Kayıt dağılımından türetilmiş geçici aralık (${robustMin.toFixed(2)}–${robustMax.toFixed(2)} V) — tam strok varsayımı yapılmaz.`
+    rangeSource: 'provisional_inferred'
   };
+  out.note = formatProvisionalRangeNote(out, l);
+  return out;
 }
 
 /**
@@ -559,12 +572,6 @@ export function computeStrokeCoverage(recording, values, wiperChannelIdx, produc
   };
 }
 
-function fmtNum(v, decimals = 1) {
-  if (!Number.isFinite(v)) return '—';
-  const s = v.toFixed(decimals);
-  return s.endsWith('.0') ? s.slice(0, -2) : s;
-}
-
 /**
  * Estimate stroke position or stroke region for a finding (localized center vs prolonged multi-anchor range vs whole-recording).
  */
@@ -581,26 +588,21 @@ export function estimateFindingPosition(opts) {
     productConfig = null,
     provisionalRange = null,
     coverage = null,
-    dtFrameSpanSec = 0.5
+    dtFrameSpanSec = 0.5,
+    lang = 'tr'
   } = opts;
 
-  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange);
-  const langTr = POSITION_RELIABILITY_LABELS.tr;
+  const l = normalizeLang(lang);
+  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange, l);
 
   // Whole-recording baseline summaries are never pinned to an arbitrary point
   if (isWholeRecording) {
     if (coverage && coverage.usable && coverage.minVisitedPct !== null && coverage.maxVisitedPct !== null) {
-      const spanPct = coverage.maxVisitedPct - coverage.minVisitedPct;
-      const pctText = `%${fmtNum(coverage.minVisitedPct, 0)}–${fmtNum(coverage.maxVisitedPct, 0)}`;
-      const mmText =
-        coverage.minVisitedMm !== null && coverage.maxVisitedMm !== null
-          ? ` / ${fmtNum(coverage.minVisitedMm, 0)}–${fmtNum(coverage.maxVisitedMm, 0)} mm`
-          : '';
-      const scopeLabel =
-        spanPct >= 60
-          ? `Strok genelinde (${pctText}${mmText} kapsamı)`
-          : `İncelenen strok aralığında (${pctText}${mmText})`;
-      return {
+      const reliability =
+        resolved.rangeSource === 'user_verified'
+          ? POSITION_RELIABILITY.GOOD
+          : POSITION_RELIABILITY.LOW_CONFIDENCE;
+      const out = {
         mode: 'full_recording',
         isWholeRecording: true,
         isRange: true,
@@ -615,20 +617,15 @@ export function estimateFindingPosition(opts) {
             : null,
         outOfRange: coverage.hasOutOfRange ? 'mixed' : null,
         rangeSource: resolved.rangeSource,
-        reliability:
-          resolved.rangeSource === 'user_verified'
-            ? POSITION_RELIABILITY.GOOD
-            : POSITION_RELIABILITY.LOW_CONFIDENCE,
-        reliabilityLabel:
-          resolved.rangeSource === 'user_verified'
-            ? langTr.estimated_good
-            : langTr.low_confidence_corruption,
-        uncertaintyPct: 3,
-        displayText: scopeLabel
+        reliability,
+        reliabilityLabel: formatReliabilityLabelText(reliability, l),
+        uncertaintyPct: 3
       };
+      out.displayText = formatPositionDisplayText(out, l);
+      return out;
     }
 
-    return {
+    const out = {
       mode: 'full_recording',
       isWholeRecording: true,
       isRange: false,
@@ -641,10 +638,11 @@ export function estimateFindingPosition(opts) {
       outOfRange: null,
       rangeSource: 'undetermined',
       reliability: POSITION_RELIABILITY.UNDETERMINED,
-      reliabilityLabel: langTr.undetermined,
-      uncertaintyPct: null,
-      displayText: 'Konum belirlenemedi (çıkış aralığı veya yeterli hareket yok)'
+      reliabilityLabel: formatReliabilityLabelText(POSITION_RELIABILITY.UNDETERMINED, l),
+      uncertaintyPct: null
     };
+    out.displayText = formatPositionDisplayText(out, l);
+    return out;
   }
 
   if (
@@ -653,7 +651,7 @@ export function estimateFindingPosition(opts) {
     !values[wiperChannelIdx] ||
     !values[wiperChannelIdx][frameIndex]
   ) {
-    return {
+    const out = {
       mode: 'unavailable',
       isWholeRecording: false,
       isRange: false,
@@ -666,10 +664,11 @@ export function estimateFindingPosition(opts) {
       outOfRange: null,
       rangeSource: 'undetermined',
       reliability: POSITION_RELIABILITY.UNDETERMINED,
-      reliabilityLabel: langTr.undetermined,
-      uncertaintyPct: null,
-      displayText: 'Konum belirlenemedi (Cetvel Çıkışı kanalı tanımsız)'
+      reliabilityLabel: formatReliabilityLabelText(POSITION_RELIABILITY.UNDETERMINED, l),
+      uncertaintyPct: null
     };
+    out.displayText = formatPositionDisplayText(out, l);
+    return out;
   }
 
   const wArr = values[wiperChannelIdx][frameIndex];
@@ -700,7 +699,7 @@ export function estimateFindingPosition(opts) {
     const rawVoltages = [];
     for (let s = s0; s <= s1; s++) rawVoltages.push(wArr[s]);
     const medV = medianOf(rawVoltages);
-    return {
+    const out = {
       mode: isProlonged ? 'prolonged' : 'point',
       isWholeRecording: false,
       isRange: isProlonged,
@@ -716,12 +715,12 @@ export function estimateFindingPosition(opts) {
       outOfRange: null,
       rangeSource: resolved.rangeSource,
       reliability: POSITION_RELIABILITY.UNDETERMINED,
-      reliabilityLabel: langTr.undetermined,
+      reliabilityLabel: formatReliabilityLabelText(POSITION_RELIABILITY.UNDETERMINED, l),
       uncertaintyPct: null,
-      displayText: resolved.usable
-        ? 'Konum belirlenemedi (şiddetli sinyal bozulması)'
-        : `Konum belirlenemedi (~${medV.toFixed(2)} V · çıkış aralığı eksik veya hareket yetersiz)`
+      reasonCode: resolved.usable ? 'corrupted' : 'missing_span'
     };
+    out.displayText = formatPositionDisplayText(out, l);
+    return out;
   }
 
   const estVolts = valid.map(a => a.voltageV);
@@ -730,9 +729,9 @@ export function estimateFindingPosition(opts) {
   const centerA = valid[Math.floor(valid.length / 2)];
   const centerV = centerA.voltageV;
 
-  const pMinEst = estimateStrokePosition(minV, productConfig, provisionalRange);
-  const pMaxEst = estimateStrokePosition(maxV, productConfig, provisionalRange);
-  const pCenterEst = estimateStrokePosition(centerV, productConfig, provisionalRange);
+  const pMinEst = estimateStrokePosition(minV, productConfig, provisionalRange, l);
+  const pMaxEst = estimateStrokePosition(maxV, productConfig, provisionalRange, l);
+  const pCenterEst = estimateStrokePosition(centerV, productConfig, provisionalRange, l);
 
   const pctLo = Math.min(pMinEst.pctStroke, pMaxEst.pctStroke);
   const pctHi = Math.max(pMinEst.pctStroke, pMaxEst.pctStroke);
@@ -752,19 +751,6 @@ export function estimateFindingPosition(opts) {
   const uncertaintyPct = resolved.vSpanV > 0 ? Math.max(1.5, Math.min(20, (maxUncV / resolved.vSpanV) * 100 + 1.5)) : 5;
 
   const oor = pCenterEst.outOfRange || pMinEst.outOfRange || pMaxEst.outOfRange;
-  const oorSuffix = oor ? ' (Nominal aralık dışı)' : '';
-  const provPrefix = resolved.rangeSource === 'provisional_inferred' ? 'Geçici ~' : 'Yaklaşık ';
-
-  let displayText;
-  if (isProlonged && Math.abs(pctHi - pctLo) >= 1.0) {
-    const pctPart = `%${fmtNum(pctLo, 1)}–${fmtNum(pctHi, 1)} strok`;
-    const mmPart = mmLo !== null && mmHi !== null ? ` / ${fmtNum(mmLo, 1)}–${fmtNum(mmHi, 1)} mm` : '';
-    displayText = `${provPrefix}${pctPart}${mmPart}${oorSuffix}`;
-  } else {
-    const pctPart = `%${fmtNum(pCenterEst.pctStroke, 1)} strok`;
-    const mmPart = pCenterEst.estMm !== null ? ` / ${fmtNum(pCenterEst.estMm, 1)} mm` : '';
-    displayText = `${provPrefix}${pctPart}${mmPart}${oorSuffix}`;
-  }
 
   // Direction along stroke (inverting sign if user configured strokeReversed)
   const rawSlopePerSample =
@@ -777,14 +763,8 @@ export function estimateFindingPosition(opts) {
 
   const dirCode =
     logicalSlope > 0.65 ? 'forward' : logicalSlope < -0.65 ? 'reverse' : 'stationary';
-  const dirLabel =
-    dirCode === 'forward'
-      ? 'İleri hareket (+%)'
-      : dirCode === 'reverse'
-        ? 'Geri hareket (−%)'
-        : 'Sabit / yön değişimi';
 
-  return {
+  const out = {
     mode: isProlonged ? 'prolonged' : 'point',
     isWholeRecording: false,
     isRange: isProlonged && Math.abs(pctHi - pctLo) >= 1.0,
@@ -800,13 +780,14 @@ export function estimateFindingPosition(opts) {
     outOfRange: oor,
     rangeSource: resolved.rangeSource,
     reliability,
-    reliabilityLabel: langTr[reliability],
+    reliabilityLabel: formatReliabilityLabelText(reliability, l),
     uncertaintyPct,
     slopeVPerNomSec: rawSlopeVPerSec,
     directionCode: dirCode,
-    directionLabel: dirLabel,
-    displayText
+    directionLabel: formatDirectionLabelText(dirCode, l)
   };
+  out.displayText = formatPositionDisplayText(out, l);
+  return out;
 }
 
 /**
@@ -917,7 +898,8 @@ function assignTrajectoryPassIds(findings, values, wiperChannelIdx, strokeRevers
  * stroke positions across separate passes into shared Spatial Inspection Groups.
  * Distinct from temporal `groupedFindings`. Separates undetermined-location findings cleanly.
  */
-export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelIdx, productConfig, provisionalRange, tolerancePct = 5) {
+export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelIdx, productConfig, provisionalRange, tolerancePct = 5, lang = 'tr') {
+  const l = normalizeLang(lang);
   const unlocatedFindings = [];
   const locatableEvents = [];
 
@@ -934,7 +916,7 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
     }
   }
 
-  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange);
+  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange, l);
   const { passMap } = assignTrajectoryPassIds(locatableEvents, values, wiperChannelIdx, resolved.strokeReversed);
 
   // Order by pctCenter so spatial single-linkage clustering merges adjacent stroke positions deterministically
@@ -987,51 +969,32 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
     const uniquePasses = new Set(passEntries.map(p => p.passId));
     const passCountStatus = anyMotionVerified && uniquePasses.size >= 1 ? 'verified' : 'undetermined';
     const passCount = passCountStatus === 'verified' ? uniquePasses.size : null;
-    const passCountLabel =
-      passCountStatus === 'verified'
-        ? `${passCount} geçiş`
-        : 'Geçiş sayısı belirlenemedi';
 
-    const dirs = new Set(
-      members
-        .map(m => m.positionEst?.directionLabel)
-        .filter(Boolean)
+    const dirCodes = Array.from(
+      new Set(members.map(m => m.positionEst?.directionCode).filter(Boolean))
     );
-    const reasons = Array.from(new Set(members.map(m => m.categoryLabel)));
+    const seenReasons = new Map();
+    for (const m of members) {
+      const key = `${m.category}|${m.subVariant || ''}`;
+      if (!seenReasons.has(key)) {
+        seenReasons.set(key, { category: m.category, subVariant: m.subVariant || null });
+      }
+    }
+    const triggerMetaList = Array.from(seenReasons.values());
+
     const hasHigh = members.some(m => m.priorityTier === 'high');
     const hasMed = members.some(m => m.priorityTier === 'medium');
     const priorityTier = hasHigh ? 'high' : hasMed ? 'medium' : 'low';
-    const priorityLabel =
-      priorityTier === 'high' ? 'Yüksek' : priorityTier === 'medium' ? 'Orta' : 'Düşük';
 
-    const pctText =
-      Math.abs(c.maxPct - c.minPct) < 1.0
-        ? `%${fmtNum(c.anchorPct, 1)}`
-        : `%${fmtNum(c.minPct, 1)}–${fmtNum(c.maxPct, 1)}`;
     const minMm = strokeMm !== null ? (strokeMm * c.minPct) / 100 : null;
     const maxMm = strokeMm !== null ? (strokeMm * c.maxPct) / 100 : null;
-    const mmText =
-      minMm !== null && maxMm !== null
-        ? Math.abs(maxMm - minMm) < 0.8
-          ? ` / ${fmtNum((minMm + maxMm) / 2, 1)} mm`
-          : ` / ${fmtNum(minMm, 1)}–${fmtNum(maxMm, 1)} mm`
-        : '';
-
-    const dominantRole = members[0].channelRole;
-    const roleTitle = dominantRole === 'noise' ? 'Noise Monitor' : 'Cetvel Çıkışı';
-    const headline =
-      members.length >= 2
-        ? `${roleTitle} — ${pctText} strok bölgesinde tekrarlayan kararsızlık`
-        : `${roleTitle} — ${pctText} strok bölgesinde ${members[0].categoryLabel.toLowerCase()}`;
-
     const outOfRange = members.some(m => Boolean(m.positionEst?.outOfRange));
     const lowConfOnly = members.every(m => m.positionEst?.reliability !== POSITION_RELIABILITY.GOOD);
     const rangeSource = members[0].positionEst?.rangeSource || resolved.rangeSource;
-    const provTag = rangeSource === 'provisional_inferred' ? ' (geçici gözlenen aralık)' : '';
 
-    return {
+    const sg = {
       id: `spatial-${idx + 1}-${Math.round(c.minPct)}-${Math.round(c.maxPct)}`,
-      channelRole: dominantRole,
+      channelRole: members[0].channelRole,
       channelName: members[0].channelName,
       minPct: c.minPct,
       maxPct: c.maxPct,
@@ -1041,18 +1004,16 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
       outOfRange,
       rangeSource,
       reliability: lowConfOnly ? POSITION_RELIABILITY.LOW_CONFIDENCE : POSITION_RELIABILITY.GOOD,
-      positionLabel: `${rangeSource === 'provisional_inferred' ? 'Geçici ~' : 'Yaklaşık '}${pctText} strok${mmText}${outOfRange ? ' [Aralık dışı]' : ''}${provTag}`,
-      headline,
       occurrenceCount: members.length,
       passCount,
       passCountStatus,
-      passCountLabel,
-      directions: Array.from(dirs),
+      directionCodes: dirCodes,
+      triggerMetaList,
+      repCategory: members[0].category,
+      repSubVariant: members[0].subVariant || null,
       maxDeviationMv: maxDevMv,
       typicalDeviationMv: typicalDevMv,
-      triggerReasons: reasons,
       priorityTier,
-      priorityLabel,
       maxScore: Math.max(...members.map(m => m.score || 0)),
       findingIds: members.map(m => m.id),
       representativeFindingId: members[0].id,
@@ -1067,12 +1028,22 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
         recTimeSec: m.recTimeSec,
         measuredDeviationMv: m.measuredDeviationMv,
         pctCenter: m.positionEst?.pctCenter ?? null,
+        directionCode: m.positionEst?.directionCode || null,
         directionLabel: m.positionEst?.directionLabel || '—',
+        reliability: m.positionEst?.reliability || POSITION_RELIABILITY.UNDETERMINED,
         reliabilityLabel: m.positionEst?.reliabilityLabel || '—'
-      })),
-      disclaimer:
-        'Aynı strok bölgesinde gruplanan olaylar tekrar eden elektriksel inceleme bölgesidir; kesinlikle tek bir fiziksel arızadan kaynaklandığı iddia edilmez.'
+      }))
     };
+
+    const localized = formatSpatialGroupTexts(sg, l);
+    sg.positionLabel = localized.positionLabel;
+    sg.headline = localized.headline;
+    sg.passCountLabel = localized.passCountLabel;
+    sg.directions = localized.directions;
+    sg.triggerReasons = localized.triggerReasons;
+    sg.priorityLabel = localized.priorityLabel;
+    sg.disclaimer = localized.disclaimer;
+    return sg;
   });
 
   // Link back cleanly onto grouped findings without overwriting their individual temporal fields
@@ -1082,6 +1053,7 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
       groupByFindingId.set(fid, sg);
     }
   }
+  const evWord = l === 'en' ? 'events' : 'olay';
   for (const f of groupedFindings) {
     const sg = groupByFindingId.get(f.id);
     if (sg) {
@@ -1090,7 +1062,7 @@ export function buildSpatialFindingGroups(groupedFindings, values, wiperChannelI
       f.spatialPassCount = sg.passCount;
       f.spatialPassCountStatus = sg.passCountStatus;
       f.spatialPassCountLabel = sg.passCountLabel;
-      f.strokeRegionSummary = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCountLabel})`;
+      f.strokeRegionSummary = `${sg.positionLabel} (${sg.occurrenceCount} ${evWord} · ${sg.passCountLabel})`;
     } else if (f.positionEst) {
       f.spatialGroupId = null;
       f.spatialRepeatCount = 0;

@@ -12,7 +12,7 @@ export const MANUAL_SECTIONS = [
     badge: { tr: '2–5 dk Akış', en: '2–5 min Flow' },
     blocks: {
       tr: [
-        { type: 'callout', tone: 'info', text: 'Normal bir ürün incelemesi için hedeflenen değerlendirme süresi 2–5 dakikadır. Uygulama varsayılan adaptif ayarlarla ek parametre düzenlemesi olmadan çalışır.' },
+        { type: 'callout', tone: 'info', text: 'Normal bir ürün incelemesi için hedeflenen değerlendirme süresi 2–5 dakikadır. Uygulama varsayılan adaptif ayarlarla ek parametre düzenlemesi olmadan çalışır. Üst çubuktaki "TR / EN" anahtarı tüm arayüzü, grafikleri, raporları ve bu kılavuzu eşzamanlı olarak değiştirir.' },
         { type: 'heading', text: 'Temel İnceleme İş Akışı' },
         {
           type: 'steps',
@@ -23,25 +23,25 @@ export const MANUAL_SECTIONS = [
             'Biliniyorsa üst çubuktan veya Ayarlar modalından ürün ailesini, etkin stroku (L mm) ve nominal çıkış gerilim aralığını (Vspan) seçin.',
             'İnceleme sekmesinde üst grafikten orijinal fiziksel gerilimi (V), alt grafikten yerel dalgalanmayı (mV) inceleyin.',
             '"◀ Bulgu / Bulgu ▶" butonlarıyla veya yarı saydam bölge bantlarına / "🔎 Bulgular" sekmesine tıklayarak öncelikli inceleme bölgeleri arasında gezinin.',
-            'Gerektiğinde fare tekerleği / kutu zoom ile detaylara yaklaşın; A/B ölçüm imleçleriyle genlik (mV, LSB, Cetvel için %FS/mm) ve nominal süre farkını ölçün.',
+            'Gerektiğinde fare tekerleği, orta tuşla gezinme (pan) veya sol tuşla kutu seçimi ile detaylara yaklaşın; A/B ölçüm imleçleriyle genlik (mV, LSB, Cetvel için %FS/mm) ve nominal süre farkını ölçün.',
             'Gerekli gördüğünüz bölgelere not ekleyin ("📌 İşaretle") ve teknik değerlendirmenizi tamamlayın.'
           ]
         }
       ],
       en: [
-        { type: 'callout', tone: 'info', text: 'Target review duration per product is 2–5 minutes. Default adaptive settings work cleanly without manual tuning.' },
+        { type: 'callout', tone: 'info', text: 'Target review duration per product is 2–5 minutes. Default adaptive settings work cleanly without manual tuning. Use the topbar "TR / EN" toggle to switch the entire interface, charts, exports, and manual language together.' },
         { type: 'heading', text: 'Core Inspection Workflow' },
         {
           type: 'steps',
           items: [
             'Capture the original waveform recording (preferably .REC) from the oscilloscope.',
-            'Open the .REC or supported .CSV file via "📂 Dosya Aç" or drag-and-drop directly onto the application window.',
-            'Verify automatically detected channel roles (Noise Kanalı vs Cetvel Çıkışı / Position Output) in the legend and summary strip.',
+            'Open the .REC or supported .CSV file via "📂 Open File" ("📂 Dosya Aç") or drag-and-drop directly onto the application window.',
+            'Verify automatically detected channel roles (Noise Monitor vs Position Output) in the legend and summary strip.',
             'If known, select product family, effective stroke (mm), and output voltage span (Vspan) via the top selector or Settings modal.',
             'Examine physical voltage traces (V) in the upper plot and local signal variation (mV) in the lower plot.',
-            'Step through prioritized investigation regions using "◀ Bulgu / Bulgu ▶", clicking translucent plot bands, or using the Findings ("🔎 Bulgular") tab.',
-            'Zoom in cleanly as needed and measure amplitude (mV, LSB, plus %FS/mm on Position Output) and nominal time deltas with A/B cursors.',
-            'Add inspection annotations ("📌 İşaretle") where needed and finalize your technical assessment.'
+            'Step through prioritized investigation regions using "◀ Finding / Finding ▶", clicking translucent plot bands, or using the "🔎 Findings" tab.',
+            'Navigate with middle-mouse drag (pan only) or zoom with mouse wheel / left-drag box selection; measure amplitude (mV, LSB, plus %FS/mm on Position Output) and nominal time deltas with A/B cursors.',
+            'Add inspection annotations ("📌 Mark") where needed and finalize your technical assessment.'
           ]
         }
       ]
@@ -52,16 +52,17 @@ export const MANUAL_SECTIONS = [
     title: { tr: '2. Program Kullanım Talimatları', en: '2. Program Usage Guide' },
     blocks: {
       tr: [
-        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v2.1.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir.' },
+        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v2.1.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir. Üst çubuktaki TR / EN düğmeleri arayüzü, analiz metinlerini, dışa aktarmaları ve kılavuzu birlikte günceller (tarayıcı/oturum tercihinde saklanır).' },
         {
           type: 'list',
           items: [
+            { label: 'Dil Seçimi (TR / EN)', desc: 'Üst çubuktaki "TR / EN" butonları veya kılavuz içindeki dil seçicisi arayüzü, grafik eksenlerini, kanal rollerini, bulgu listesini, PNG/PDF çıktıları ve yardım kılavuzunu veri ile mevcut zoom konumunu koruyarak anında günceller.' },
             { label: 'Dosya Açma', desc: '"📂 Dosya Aç" butonu, pencere üzerine sürükle-bırak veya Windows masaüstünde .EXE simgesinin / komut satırının dosya argümanı (.rec / .csv, büyük/küçük harf duyarsız). Tam pakette üstteki "Örnek" listesinden gömülü örnekler açılabilir (--no-fixtures üretim paketinde gizlidir).' },
             { label: 'Kanal Görünürlüğü ve Rolleri', desc: 'Üst grafik legend isimlerine veya özet şeritteki kanal kutucuklarına tek tıklama kanalı açar/kapatır; legend üzerinde çift tıklama kanalı izole eder. "⚙ Ayarlar → 2. Kanal Rolleri" bölümünden Otomatik, Noise Kanalı, Cetvel Çıkışı veya Bilinmiyor seçilebilir.' },
-            { label: 'Otomatik ve Manuel Dikey Ölçek', desc: '"↕ Oto Y" (veya F tuşu) görünür veriye otomatik dikey sığdırır; "CH1 Y / CH2 Y" seçilen kanala odaklar. "Ortak Y / Çift Y" ortak veya bağımsız sol/sağ eksen seçer. "V/div" + "Merkez" + "Uygula" yalnızca ekran ızgarasını ayarlar (ölçüm verisini değiştirmez); "⚙ Ayarlar" içinde manuel "Y Alt / Üst" sınırları girilebilir. "⟲ Tüm Kayıt" (R) tüm kayda döner.' },
+            { label: 'Otomatik ve Manuel Dikey Ölçek', desc: '"↕ Oto Y" (veya F tuşu) görünür veriye otomatik dikey sığdırır; "CH1 Y / CH2 Y" seçilen kanala odaklar. "Ortak Y / Çift Y" ortak veya bağımsız sol/sağ eksen seçer. "V/div" + "Merkez" seçildiğinde veya "Uygula" butonuna basıldığında yalnızca ekran ızgarası ayarlanır (ölçüm verisini değiştirmez); "⚙ Ayarlar" içinde manuel "Y Alt / Üst" sınırları girilebilir. "⟲ Tüm Kayıt" (R) tüm kayda döner.' },
             { label: 'Fare Tekerleği ile Oransal Zoom', desc: 'İmlecin bulunduğu noktayı sabit tutarak 1/1.2 (yaklaş) ve 1.2 (uzaklaş) oranında tam matematiksel ters zoom uygular. Normal tekerlek hem X hem imleç altındaki panelin Y eksenini ölçekler; Shift+Tekerlek yalnızca X eksenini (iki grafikte senkron); Ctrl+Tekerlek yalnızca imleç altındaki panelin Y eksenini ölçekler (üst ve alt Y birbirinden bağımsız kalır).' },
-            { label: 'Orta Fare Tuşu ile Gezinme (Pan)', desc: 'Orta fare tuşunu basılı tutup sürükleyerek X ve aktif panelin Y ekseninde doğrudan kaydırma yapın (tarayıcı autoscroll ve metin seçimi devre dışıdır).' },
-            { label: 'Kutu Zoom ve Çift Tıklama', desc: 'Sol fare tuşuyla sürükleyerek dikdörtgen kutu zoom yapın; grafik üzerinde çift tıklayarak otomatik tüm kayıt görünümüne ve Oto-Y ölçeğe dönün.' },
+            { label: 'Orta Fare Tuşu ile Yalnızca Gezinme (Pan)', desc: 'Orta fare tuşunu basılı tutup sürükleyerek yalnızca X ve aktif panelin Y ekseninde doğrudan kaydırma yapın; kutu seçimi/zoom tetiklenmez, tarayıcı autoscroll ve metin seçimi devre dışıdır.' },
+            { label: 'Sol Tuşla Kutu Zoom ve Çift Tıklama', desc: 'Sol fare tuşuyla sürükleyerek dikdörtgen kutu seçimi/zoom yapın; grafik üzerinde çift tıklayarak otomatik tüm kayıt görünümüne ve Oto-Y ölçeğe dönün.' },
             { label: 'A/B Ölçüm İmleçleri', desc: '"İmleç A" / "İmleç B" butonlarıyla veya doğrudan üst grafikte Shift+Tık (A) ve Alt+Tık (ya da Ctrl+Tık) (B) ile iki örnek işaretleyin (Kayıt Bilgileri mikro-denetçisinde de A/B butonları mevcuttur). ΔV (V ve mV), aktif LSB karşılığı, Δt (nominal ms) ve Cetvel kanalında %FS / eşdeğer mm hesaplanır. "✕" imleçleri temizler.' },
             { label: 'Önceki / Sonraki İnceleme Bölgesi', desc: '"◀ Bulgu / Bulgu ▶" butonlarıyla öncelikli bölgeler arasında gezinin veya grafik üzerindeki yarı saydam kırmızı/turuncu bantlara ve işaretçilere tıklayarak ilgili bölgeye doğrudan yakınlaşıp özet kartını açın.' },
             { label: 'Bulgular, Strok Haritası ve Konumsal Gruplar', desc: '"🔎 Bulgular" sekmesi en üstte Position Output geriliminden türetilen yatay strok inceleme haritasını gösterir; gri bölgeler ölçüm kapsamı dışındadır ve sağlıklı varsayılmaz. Kullanıcı Vmin–Vmax aralığı girmediyse geçici gözlenen aralık (~%0–100 göreli) açık uyarı ve kesikli kenarlıkla ayrılır, doğrulanmış tam strok % ile karıştırılmaz. İleri-geri geçişlerde benzer strok bölgesinde tekrarlayan olaylar konumsal grup olarak toplanır; sabit veya hareketi doğrulanamayan kayıtlarda geçiş sayısı "Belirlenemedi" olarak kalır.' },
@@ -89,24 +90,25 @@ export const MANUAL_SECTIONS = [
         }
       ],
       en: [
-        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v2.1.0.' },
+        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v2.1.0. Switching the topbar TR / EN toggle updates the full UI, plots, findings, exports, and manual together while keeping your active viewport.' },
         {
           type: 'list',
           items: [
-            { label: 'Opening Files', desc: 'Use "📂 Dosya Aç", drag-and-drop onto the window, or pass a .REC / .CSV path via CLI/EXE icon drop (case-insensitive extensions). Sample fixture dropdown is shown only in full demo builds and omitted in --no-fixtures production builds.' },
-            { label: 'Channel Visibility & Roles', desc: 'Single-click upper legend items or summary pills to toggle channels; double-click legend items to isolate a single channel. Override auto-detected roles under "⚙ Ayarlar → 2. Kanal Rolleri" (Auto, Noise Kanalı, Cetvel Çıkışı, Unknown).' },
-            { label: 'Auto & Manual Vertical Scale', desc: '"↕ Oto Y" (F key) auto-fits visible upper traces; "CH1 Y / CH2 Y" fits a single channel; "Ortak Y / Çift Y" toggles shared vs dual Y axes. Compact V/div + Center apply display grid scaling only (never modifies data). Manual Y min/max bounds live in "⚙ Ayarlar". "⟲ Tüm Kayıt" (R) resets full span.' },
+            { label: 'Application Language (TR / EN)', desc: 'Use the topbar "TR / EN" toggle (or the Help modal language buttons) to switch every tab, axis label, channel role, finding summary, PNG/PDF evidence sheet, and manual text dynamically without resetting data or zoom.' },
+            { label: 'Opening Files', desc: 'Use "📂 Open File", drag-and-drop onto the window, or pass a .REC / .CSV path via CLI/EXE icon drop (case-insensitive extensions). Sample fixture dropdown is shown only in full demo builds and omitted in --no-fixtures production builds.' },
+            { label: 'Channel Visibility & Roles', desc: 'Single-click upper legend items or summary pills to toggle channels; double-click legend items to isolate a single channel. Override auto-detected roles under "⚙ Settings → 2. Channel Roles" (Auto, Noise Monitor, Position Output, Unknown).' },
+            { label: 'Auto & Manual Vertical Scale', desc: '"↕ Fit Y" (F key) auto-fits visible upper traces; "CH1 Y / CH2 Y" fits a single channel; "Shared Y / Dual Y Axes" toggles shared vs independent left/right Y axes. Selecting V/div or clicking "Apply" updates display grid scaling only (never modifies data). Manual Y min/max bounds live in "⚙ Settings". "⟲ Full Span" (R) resets full span.' },
             { label: 'Proportional Mouse Wheel Zoom', desc: 'Cursor-centered proportional X + active-panel Y zoom using exact inverse factors (1/1.2 zoom-in, 1.2 zoom-out). Shift+Wheel zooms X only (synced across both plots); Ctrl+Wheel zooms ONLY the hovered panel Y axis independently.' },
-            { label: 'Middle-Mouse Pan', desc: 'Hold and drag the middle mouse button to pan X and the hovered panel Y smoothly (browser autoscroll and drag selection are disabled).' },
-            { label: 'Box Zoom & Double-Click', desc: 'Drag left mouse button for rectangular box zoom; double-click canvas for automatic full X + Y fit.' },
-            { label: 'A/B Measurement Cursors', desc: 'Click "İmleç A / B" or Shift+Click (A) / Alt+Click (B) on the upper plot (also A/B buttons in Tab 3 micro-inspector). Displays ΔV (V, mV), active LSB, nominal Δt (ms), and %FS / equivalent mm for Position Output. "✕" clears.' },
-            { label: 'Prev / Next Finding & Bands', desc: '"◀ Bulgu / Bulgu ▶" steps through prioritized zones, or click any translucent shaded band/marker on either plot to zoom directly and open its summary card.' },
-            { label: 'Findings, Stroke Map & Spatial Groups (Tab 2)', desc: '"🔎 Bulgular" renders a horizontal Stroke Inspection Map at the top. Gray zones represent unmeasured stroke intervals and are NEVER assumed healthy. When user Vmin–Vmax is omitted, the map clearly switches to "Provisional Observed-Span (~0–100%)" styling so temporary observed swings are never confused with full-stroke %. Spatial pass counts remain "Undetermined" when physical sweep motion or reversal cannot be confirmed.' },
-            { label: 'Manual Marking & Notes', desc: '"📌 İşaretle", the region summary card, or Findings row "Not" saves verdicts and free-text notes managed in the bottom table of Tab 2 (jump, edit, delete).' },
-            { label: 'Fullscreen', desc: '"⛶ Tam ekran" expands the workspace preserving X/Y zoom and channel visibility; press ESC or toggle button to exit.' },
-            { label: 'Evidence PNG & 1-Page PDF Export', desc: 'Use "📤 Dışa Aktar" on the Review toolbar to save Visible Range PNG, Selected Finding PNG, Full Recording PNG, or Selected Finding 1-Page PDF on a crisp white technical sheet containing metadata, product parameters, stroke position, measurements, A/B cursors, and clean high-DPI plots—without capturing UI chrome or altering current zoom. CSV exports remain available in Tab 3.' },
-            { label: 'Adding Findings & Inspection Report Popup', desc: 'Queue temporal findings ("+ Rapor"), spatial pass clusters ("📋 Grubu Rapora Ekle"), or any manual zoomed graph view ("➕ Aktif Grafik Aralığını Rapora Ekle") without auto-including every candidate. Open "📑 Rapor Hazırla" to select TR/EN language, add optional technician assessment (defaults to "Değerlendirme yapılmadı / Not evaluated") and notes, and export a compact single- or multi-page offline PDF report.' },
-            { label: 'Factory Reset Settings', desc: 'Use "↺ Fabrika Varsayılanlarına Dön" inside the Settings modal footer to restore all default view, adaptive sensitivity, profile, and calibration settings.' }
+            { label: 'Middle-Mouse Pan Only', desc: 'Hold and drag the middle mouse button to pan/navigate X and hovered-panel Y cleanly; box selection is NOT triggered, and browser autoscroll/text selection are disabled.' },
+            { label: 'Left-Drag Box Zoom & Double-Click', desc: 'Drag the left mouse button for rectangular box selection / zoom; double-click canvas for automatic full X + Y fit.' },
+            { label: 'A/B Measurement Cursors', desc: 'Click "Cursor A / Cursor B" or Shift+Click (A) / Alt+Click (B) on the upper plot (also A/B buttons in Tab 3 micro-inspector). Displays ΔV (V, mV), active LSB, nominal Δt (ms), and %FS / equivalent mm for Position Output. "✕" clears.' },
+            { label: 'Prev / Next Finding & Bands', desc: '"◀ Finding / Finding ▶" steps through prioritized zones, or click any translucent shaded band/marker on either plot to zoom directly and open its summary card.' },
+            { label: 'Findings, Stroke Map & Spatial Groups (Tab 2)', desc: '"🔎 Findings" renders a horizontal Stroke Inspection Map at the top. Gray zones represent unmeasured stroke intervals and are NEVER assumed healthy. When user Vmin–Vmax is omitted, the map switches to "Provisional Observed-Span (~0–100%)" styling so temporary observed swings are never confused with full-stroke %. Spatial pass counts remain "Undetermined" when physical sweep motion or reversal cannot be confirmed.' },
+            { label: 'Manual Marking & Notes', desc: '"📌 Mark", the region summary card, or Findings row "Note" saves verdicts and free-text notes managed in the bottom table of Tab 2 (jump, edit, delete).' },
+            { label: 'Fullscreen', desc: '"⛶ Fullscreen" expands the workspace preserving X/Y zoom and channel visibility; press ESC or toggle button to exit.' },
+            { label: 'Evidence PNG & 1-Page PDF Export', desc: 'Use "📤 Export" on the Review toolbar to save Visible Range PNG, Selected Finding PNG, Full Recording PNG, or Selected Finding 1-Page PDF on a crisp white technical sheet containing metadata, product parameters, stroke position, measurements, A/B cursors, and clean high-DPI plots—without capturing UI chrome or altering current zoom. CSV exports remain available in Tab 3.' },
+            { label: 'Adding Findings & Inspection Report Popup', desc: 'Queue temporal findings ("+ Report"), spatial pass clusters ("📋 Queue Group for Report"), or any manual zoomed graph view ("➕ Add Active Plot Range to Report") without auto-including every candidate. Open "📑 Build Report" to select TR/EN language, add optional technician assessment (defaults to "Not evaluated") and notes, and export a compact single- or multi-page offline PDF report.' },
+            { label: 'Factory Reset Settings', desc: 'Use "↺ Reset to Factory Defaults" inside the Settings modal footer to restore all default view, adaptive sensitivity, profile, and calibration settings.' }
           ]
         },
         {
@@ -116,8 +118,8 @@ export const MANUAL_SECTIONS = [
             ['Wheel Up / Down', 'Cursor-centered proportional X + hovered-panel Y zoom (1/1.2 <-> 1.2)'],
             ['Shift + Wheel', 'Horizontal X-only zoom (synced across both plots)'],
             ['Ctrl + Wheel', 'Vertical Y-only zoom on hovered panel independently'],
-            ['Middle-Button Drag', 'Pan X and hovered-panel Y without browser autoscroll'],
-            ['Left-Button Drag', 'Box zoom'],
+            ['Middle-Button Drag', 'Pan/navigate X and hovered-panel Y only (no box selection)'],
+            ['Left-Button Drag', 'Box selection / zoom'],
             ['Double-Click', 'Auto-scale full extent X and fit Y'],
             ['Shift+Click / Alt+Click (Upper)', 'Set Measurement Cursor A / B'],
             ['ArrowLeft/Right | Shift+Arrows', 'Prev/Next block | Prev/Next frame'],

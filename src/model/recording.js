@@ -23,9 +23,11 @@ import {
 import {
   detectBoundaryFlags,
   suggestChannelRoles,
-  scanInspectionCandidates
+  scanInspectionCandidates,
+  localizeEventsAndScan
 } from '../analysis/events.js';
 import { computeEquivalentPosition } from './profiles.js';
+import { normalizeLang, getLowerModeMeta } from '../i18n/translations.js';
 
 export { computeEquivalentPosition };
 export const MAX_RAW_RENDER_POINTS_PER_CHANNEL = 150000;
@@ -39,6 +41,7 @@ export function createRecordingSession(recording, options = {}) {
   let crossCheckReport = companionCsv ? crossCheckWithCSV(recording, companionCsv) : null;
   let userRoleOverrides = [null, null];
   let scannerOptions = { ...(options.scannerOptions || {}) };
+  let currentLang = normalizeLang(options.lang || scannerOptions.lang);
   let referenceProfile = options.referenceProfile || null;
   let productConfig = options.productConfig
     ? { ...options.productConfig }
@@ -92,7 +95,7 @@ export function createRecordingSession(recording, options = {}) {
       flags,
       effectiveRoles,
       windows,
-      scannerOptions,
+      { ...scannerOptions, lang: currentLang },
       productConfig,
       frameConversionParams,
       referenceProfile
@@ -114,8 +117,8 @@ export function createRecordingSession(recording, options = {}) {
     }
 
     blockMetrics = computeAllBlockMetrics(values, windows, blockSize);
-    flags = detectBoundaryFlags(recording, windows, values);
-    roleSuggestion = suggestChannelRoles(recording, values, blockMetrics);
+    flags = detectBoundaryFlags(recording, windows, values, currentLang);
+    roleSuggestion = suggestChannelRoles(recording, values, blockMetrics, currentLang);
     runCandidateScan();
   }
 
@@ -233,12 +236,24 @@ export function createRecordingSession(recording, options = {}) {
       return candidateScan;
     },
 
-    formatEquivalentPosition(deltaMv, channelIndex = null) {
+    get language() {
+      return currentLang;
+    },
+
+    setLanguage(lang) {
+      const next = normalizeLang(lang);
+      currentLang = next;
+      scannerOptions.lang = next;
+      localizeEventsAndScan(candidateScan, flags, roleSuggestion, referenceProfile, productConfig, next);
+      return next;
+    },
+
+    formatEquivalentPosition(deltaMv, channelIndex = null, lang = currentLang) {
       const role =
         channelIndex === 0 || channelIndex === 1
           ? userRoleOverrides[channelIndex] || roleSuggestion.roles[channelIndex]
           : 'wiper';
-      return computeEquivalentPosition(deltaMv, productConfig, role);
+      return computeEquivalentPosition(deltaMv, productConfig, role, lang);
     },
 
     setBlockSize(newSize) {
@@ -614,7 +629,9 @@ export function createRecordingSession(recording, options = {}) {
       return { x, y, pointIds, isDownsampled: true, renderedPoints: y.length };
     },
 
-    buildLowerVariationTraces(channelIndex, mode = 'variation', viewRange = extent) {
+    buildLowerVariationTraces(channelIndex, mode = 'variation', viewRange = extent, lang = currentLang) {
+      const l = normalizeLang(lang);
+      const lowerMeta = getLowerModeMeta(mode, l);
       const blocks = blockMetrics[channelIndex];
 
       if (mode === 'sample_residual') {
@@ -662,9 +679,9 @@ export function createRecordingSession(recording, options = {}) {
           lineY: sy,
           markerY: null,
           blockRefs,
-          lineLabel: 'Nokta bazlı trend sapması r_j (mV)',
-          markerLabel: null,
-          yAxisTitle: 'Trendden Sapma r_j (mV)'
+          lineLabel: lowerMeta.lineLabel,
+          markerLabel: lowerMeta.markerLabel,
+          yAxisTitle: lowerMeta.traceYTitle
         };
       }
 
@@ -710,7 +727,7 @@ export function createRecordingSession(recording, options = {}) {
         ]);
       }
 
-      if (mode === 'outlier') {
+      if (mode === 'outlier' || mode === 'pair_spread') {
         return {
           mode,
           sx,
@@ -719,23 +736,9 @@ export function createRecordingSession(recording, options = {}) {
           blockRefs,
           p90: lineY,
           pp: markerY,
-          lineLabel: 'Outlier farkı (Min–Max − P5–P95)',
-          markerLabel: 'Çift orta-nokta sıçraması',
-          yAxisTitle: 'Outlier / Darbe Farkı (mV)'
-        };
-      }
-      if (mode === 'pair_spread') {
-        return {
-          mode,
-          sx,
-          lineY,
-          markerY,
-          blockRefs,
-          p90: lineY,
-          pp: markerY,
-          lineLabel: 'Maks. çift içi fark |V[2k]−V[2k+1]|',
-          markerLabel: 'Çift orta-nokta sıçraması',
-          yAxisTitle: 'Çift Zarfı & Adım (mV)'
+          lineLabel: lowerMeta.lineLabel,
+          markerLabel: lowerMeta.markerLabel,
+          yAxisTitle: lowerMeta.traceYTitle
         };
       }
       if (mode === 'velocity') {
@@ -747,9 +750,9 @@ export function createRecordingSession(recording, options = {}) {
           blockRefs,
           p90: lineY,
           pp: lineY,
-          lineLabel: 'Nominal gerilim eğimi dV/dt (V/nom.s)',
+          lineLabel: lowerMeta.lineLabel,
           markerLabel: null,
-          yAxisTitle: 'Nominal Eğim (V/nom.s)'
+          yAxisTitle: lowerMeta.traceYTitle
         };
       }
 
@@ -761,9 +764,9 @@ export function createRecordingSession(recording, options = {}) {
         blockRefs,
         p90: lineY,
         pp: markerY,
-        lineLabel: 'Yerel değişim (P5–P95)',
-        markerLabel: 'Tam aralık (min–max)',
-        yAxisTitle: 'Yerel dalgalanma (mV)'
+        lineLabel: lowerMeta.lineLabel,
+        markerLabel: lowerMeta.markerLabel,
+        yAxisTitle: lowerMeta.traceYTitle
       };
     },
 

@@ -16,6 +16,9 @@ import pathlib
 import subprocess
 import time
 from selenium import webdriver
+from selenium.webdriver.common.actions import interaction
+from selenium.webdriver.common.actions.action_builder import ActionBuilder
+from selenium.webdriver.common.actions.pointer_input import PointerInput
 from selenium.webdriver.common.by import By
 from selenium.webdriver.edge.options import Options
 from selenium.webdriver.support.ui import Select
@@ -147,20 +150,56 @@ def run_browser_smoke_tests():
         assert (ctrl_zoom["y"][1] - ctrl_zoom["y"][0]) < (shift_zoom["y"][1] - shift_zoom["y"][0]), "Ctrl+Wheel must zoom Y"
         assert abs(ctrl_zoom["y2"][0] - y2_before[0]) < 1e-6, "Upper Y zoom must leave lower Y independent"
 
-        # Middle-mouse button Pan (button=1) -> pans X/Y smoothly without autoscroll
+        # Real W3C PointerInput Middle-mouse drag Pan on .nsewdrag (must pan ONLY without triggering Plotly box-zoom)
+        drag_pt = driver.execute_script("""
+            const d = document.querySelector('#plot .nsewdrag') || document.getElementById('plot');
+            const r = d.getBoundingClientRect();
+            return { x: Math.round(r.left + r.width * 0.5), y: Math.round(r.top + r.height * 0.5) };
+        """)
         x_before_pan = ctrl_zoom["x"][0]
-        driver.execute_script("""
-            const p = document.getElementById('plot');
-            p.dispatchEvent(new MouseEvent('mousedown', { button: 1, buttons: 4, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
-            window.dispatchEvent(new MouseEvent('mousemove', { button: 1, buttons: 4, clientX: arguments[0] + 120, clientY: arguments[1], bubbles: true }));
-        """, center_xy["x"], center_xy["y"])
+        span_before_pan = ctrl_zoom["x"][1] - ctrl_zoom["x"][0]
+        mouse_mid = PointerInput(interaction.POINTER_MOUSE, "mouse")
+        act_mid_down = ActionBuilder(driver, mouse=mouse_mid)
+        act_mid_down.pointer_action.move_to_location(drag_pt["x"], drag_pt["y"])
+        act_mid_down.pointer_action.pointer_down(button=1)
+        act_mid_down.pointer_action.move_by(120, 0)
+        act_mid_down.perform()
+        time.sleep(0.08)
+        zoombox_during_mid = driver.execute_script("return document.querySelectorAll('#plot .zoomlayer path').length;")
+        assert zoombox_during_mid == 0, f"Middle-mouse drag must NOT draw Plotly box-zoom selection (zoomlayer paths={zoombox_during_mid})"
+        act_mid_up = ActionBuilder(driver, mouse=mouse_mid)
+        act_mid_up.pointer_action.pointer_up(button=1)
+        act_mid_up.perform()
         time.sleep(0.15)
-        driver.execute_script("""
-            window.dispatchEvent(new MouseEvent('mouseup', { button: 1, buttons: 0, clientX: arguments[0] + 120, clientY: arguments[1], bubbles: true }));
-        """, center_xy["x"], center_xy["y"])
-        time.sleep(0.15)
-        x_after_pan = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
-        assert x_after_pan[0] < x_before_pan, "Dragging right with middle mouse button must pan viewport left"
+        x_after_pan_range = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert x_after_pan_range[0] < x_before_pan, f"Middle drag right must pan left: before={x_before_pan}, after={x_after_pan_range}"
+        assert abs((x_after_pan_range[1] - x_after_pan_range[0]) - span_before_pan) < 0.05, f"Middle drag must preserve zoom span (pan only): before={span_before_pan}, after={x_after_pan_range}"
+
+        # Real W3C PointerInput Left-mouse drag on .nsewdrag MUST still perform box zoom selection
+        mouse_left = PointerInput(interaction.POINTER_MOUSE, "mouse")
+        act_left = ActionBuilder(driver, mouse=mouse_left)
+        act_left.pointer_action.move_to_location(drag_pt["x"] - 60, drag_pt["y"] - 30)
+        act_left.pointer_action.pointer_down(button=0)
+        act_left.pointer_action.move_by(120, 60)
+        act_left.pointer_action.pause(0.05)
+        act_left.pointer_action.pointer_up(button=0)
+        act_left.perform()
+        time.sleep(0.25)
+        x_after_left_box = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert (x_after_left_box[1] - x_after_left_box[0]) < span_before_pan * 0.7, f"Left drag must perform box zoom: {x_after_left_box}"
+
+        # Rapid consecutive V/div switches ending in 2 V/div -> verify coalescing & stability
+        driver.find_element(By.ID, "viewCenter").clear()
+        driver.find_element(By.ID, "viewCenter").send_keys("5")
+        vdiv_sel = Select(driver.find_element(By.ID, "viewDiv"))
+        for v_opt in ["1", "0.5", "0.2", "0.1", "0.08", "0.04", "0.02", "0.01", "0.005", "1", "0.5", "2"]:
+            vdiv_sel.select_by_value(v_opt)
+            driver.find_element(By.ID, "applyDiv").click()
+            time.sleep(0.02)
+        time.sleep(0.25)
+        rapid_vdiv = driver.execute_script("const ya = document.getElementById('plot').layout.yaxis; return { r: ya.range.slice(), dtick: ya.dtick, err: document.getElementById('err').textContent };")
+        assert abs(rapid_vdiv["r"][0] - (-3)) < 0.05 and abs(rapid_vdiv["r"][1] - 13) < 0.05 and float(rapid_vdiv["dtick"]) == 2.0, f"Rapid V/div -> 2 V/div mismatch: {rapid_vdiv}"
+        assert rapid_vdiv["err"] == ""
 
         # Double-click auto-scale resets back to full extent [0, 18.0]
         driver.execute_script("""
@@ -435,7 +474,39 @@ def run_browser_smoke_tests():
         time.sleep(0.3)
         x_after_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         assert abs(x_after_fs[0] - x_before_fs[0]) < 1e-6
-        print("  [PASS] Grouped findings, Tab 2/3, Settings modal, Help manual (TR/EN/ESC/zoom lock) & Fullscreen preserved")
+
+        # Global Topbar EN / TR bidirectional language switch check across all tabs, Help manual & Evidence model
+        driver.find_element(By.ID, "appLangEnBtn").click()
+        time.sleep(0.3)
+        en_checks = driver.execute_script("""
+            const p = document.getElementById('plot');
+            const ev = window.__WF_TEST_HOOKS__.getEvidenceModel('full');
+            return {
+                lang: document.documentElement.lang,
+                tab1: document.getElementById('tabBtnReview').textContent,
+                resetBtn: document.getElementById('reset').textContent,
+                strip: document.getElementById('compactChannelStrip').textContent,
+                y2Title: (typeof p.layout.yaxis2.title === 'string' ? p.layout.yaxis2.title : p.layout.yaxis2.title?.text) || p._fullLayout?.yaxis2?.title?.text || '',
+                evRole0: ev.channels[0].roleLabel,
+                evRole1: ev.channels[1].roleLabel
+            };
+        """)
+        assert en_checks["lang"] == "en" and "Review" in en_checks["tab1"] and "Full Span" in en_checks["resetBtn"], f"Topbar EN switch failed: {en_checks}"
+        assert "Noise Monitor" in en_checks["strip"] and "Position Output" in en_checks["strip"], f"Summary strip EN role failed: {en_checks}"
+        assert "Local variation" in en_checks["y2Title"], f"Lower plot axis EN failed: {en_checks}"
+        assert en_checks["evRole0"] == "Noise Monitor" and en_checks["evRole1"] == "Position Output"
+
+        driver.find_element(By.ID, "openHelpBtn").click()
+        time.sleep(0.15)
+        assert "User Manual" in driver.find_element(By.ID, "helpModalTitle").text, "Help manual must auto-sync to EN"
+        driver.find_element(By.ID, "closeHelpTopBtn").click()
+        time.sleep(0.1)
+
+        driver.find_element(By.ID, "appLangTrBtn").click()
+        time.sleep(0.3)
+        assert driver.execute_script("return document.documentElement.lang;") == "tr"
+        assert "İnceleme" in driver.find_element(By.ID, "tabBtnReview").text
+        print("  [PASS] Grouped findings, Tab 2/3, Settings, Global TR<->EN sync, W3C Middle-Pan vs Left-Box, Rapid V/div->2, Fullscreen preserved")
 
     finally:
         driver.quit()

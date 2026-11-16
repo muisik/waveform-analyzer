@@ -14,10 +14,8 @@
 
 import { parseREC } from '../io/rec-parser.js';
 import { parseCSV } from '../io/csv-parser.js';
-import { CONVERSION_STATUS_LABELS } from '../calibration/voltage.js';
 import {
   CHANNEL_ROLES,
-  CHANNEL_ROLE_LABELS,
   normalizeChannelRole,
   DEFAULT_SCANNER_OPTIONS,
   SENSITIVITY_PRESETS
@@ -40,6 +38,14 @@ import {
   triggerBlobDownload
 } from '../export/evidence-export.js';
 import { initHelpManualController } from './manual-viewer.js';
+import {
+  UI_I18N,
+  normalizeLang,
+  getChannelRoleLabelText,
+  getConversionStatusLabelText,
+  getLowerModeMeta,
+  formatPassCountLabelText
+} from '../i18n/translations.js';
 
 const $ = id => document.getElementById(id);
 const COLORS = ['#2563eb', '#d97706']; // CH1 Blue, CH2 Amber/Orange
@@ -49,6 +55,7 @@ const ZOOM_OUT_FACTOR = 1.2;
 const SETTINGS_STORAGE_KEY = 'wf_analyzer_settings_v2';
 
 const FACTORY_DEFAULTS = Object.freeze({
+  lang: 'tr',
   lowerMode: 'variation',
   upperAxisMode: 'shared',
   viewDivCount: 8,
@@ -91,7 +98,7 @@ let yrange = [0, 10];
 let y2range = null; // Independent Y range for lower fluctuation plot
 let yrangeCh2Dual = [0, 10];
 let marks = [];
-let changingPlot = false;
+let changingPlotDepth = 0;
 let plotListenersAttached = false;
 let customMouseAttached = false;
 let visibleChannels = [true, true];
@@ -110,10 +117,139 @@ let activeBandList = []; // Synced with shapes drawn on plot for click hit-testi
 let strokeClusterFilterIds = null; // Optional Set of finding ids when filtering by stroke cluster
 let activeSpatialGroupId = null;
 let reportItems = [];
+let appLang = 'tr';
 let reportModalLang = 'tr';
 let expandedDetailIds = new Set();
 let savedRefProfiles = [];
 let suppressPlotClickUntil = 0;
+let helpController = null;
+let scaleApplyBusy = false;
+let scaleApplyQueued = false;
+
+function t() {
+  return UI_I18N[appLang] || UI_I18N.tr;
+}
+
+function localeTag() {
+  return appLang === 'en' ? 'en-US' : 'tr-TR';
+}
+
+async function runWithPlotLock(fn) {
+  changingPlotDepth++;
+  try {
+    return await fn();
+  } finally {
+    changingPlotDepth = Math.max(0, changingPlotDepth - 1);
+  }
+}
+
+function syncSelectOptions(selectId, map) {
+  const el = $(selectId);
+  if (!el || !map) return;
+  const cur = el.value;
+  for (const opt of el.options) {
+    if (Object.prototype.hasOwnProperty.call(map, opt.value)) {
+      opt.textContent = map[opt.value];
+    }
+  }
+  el.value = cur;
+}
+
+function applyStaticUiTranslations(lang) {
+  const l = normalizeLang(lang);
+  const tr = UI_I18N[l] || UI_I18N.tr;
+  document.documentElement.lang = l;
+
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    const key = el.getAttribute('data-i18n');
+    if (key && Object.prototype.hasOwnProperty.call(tr, key)) {
+      el.textContent = tr[key];
+    }
+  }
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    const key = el.getAttribute('data-i18n-title');
+    if (key && Object.prototype.hasOwnProperty.call(tr, key)) {
+      el.title = tr[key];
+    }
+  }
+  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+    const key = el.getAttribute('data-i18n-placeholder');
+    if (key && Object.prototype.hasOwnProperty.call(tr, key)) {
+      el.placeholder = tr[key];
+    }
+  }
+
+  // Settings numeric/text placeholders
+  if ($('prodFamily')) $('prodFamily').placeholder = l === 'en' ? 'e.g., LIN / POS' : 'Örn: LIN / POS';
+  if ($('prodModelInput')) $('prodModelInput').placeholder = l === 'en' ? 'e.g., LIN-100-S' : 'Örn: LIN-100-S';
+  if ($('prodSerialInput')) $('prodSerialInput').placeholder = l === 'en' ? 'e.g., SN-2026-0412' : 'Örn: SN-2026-0412';
+  if ($('prodStrokeMm')) $('prodStrokeMm').placeholder = l === 'en' ? 'e.g., 100' : 'Örn: 100';
+  if ($('prodVminV')) $('prodVminV').placeholder = l === 'en' ? 'e.g., 0' : 'Örn: 0';
+  if ($('prodVmaxV')) $('prodVmaxV').placeholder = l === 'en' ? 'e.g., 10' : 'Örn: 10';
+  if ($('prodResKOhm')) $('prodResKOhm').placeholder = l === 'en' ? 'e.g., 5' : 'Örn: 5';
+  if ($('prodTolMv')) $('prodTolMv').placeholder = l === 'en' ? 'Leave blank if unknown' : 'Bilinmiyorsa boş bırakın';
+  if ($('ymin')) $('ymin').title = l === 'en' ? 'Min Y (V)' : 'Alt Y (V)';
+  if ($('ymax')) $('ymax').title = l === 'en' ? 'Max Y (V)' : 'Üst Y (V)';
+  if ($('closeSettingsTopBtn')) $('closeSettingsTopBtn').title = l === 'en' ? 'Close settings (ESC)' : 'Ayarları kapat (ESC)';
+  if ($('closeReportTopBtn')) $('closeReportTopBtn').title = l === 'en' ? 'Close (ESC)' : 'Kapat (ESC)';
+
+  if ($('markNoteInput')) {
+    const noteVal = $('markNoteInput').value;
+    if (noteVal === UI_I18N.tr.markNoteDefault || noteVal === UI_I18N.en.markNoteDefault) {
+      $('markNoteInput').value = tr.markNoteDefault;
+    }
+  }
+
+  // Select options
+  if (tr.options) {
+    syncSelectOptions('prodPresetQuick', tr.options.prodPresetQuick);
+    syncSelectOptions('candFilterTier', tr.options.candFilterTier);
+    syncSelectOptions('candFilterCh', tr.options.candFilterCh);
+    syncSelectOptions('candFilterCat', tr.options.candFilterCat);
+    syncSelectOptions('exportScope', tr.options.exportScope);
+    syncSelectOptions('lowerMode', tr.options.lowerMode);
+    syncSelectOptions('upperAxisMode', tr.options.upperAxisMode);
+    syncSelectOptions('viewDivCount', tr.options.viewDivCount);
+    syncSelectOptions('roleCh1', tr.options.roleCh);
+    syncSelectOptions('roleCh2', tr.options.roleCh);
+    syncSelectOptions('scanModeSelect', tr.options.scanModeSelect);
+    syncSelectOptions('blockSizeSelect', tr.options.blockSizeSelect);
+    syncSelectOptions('markVerdict', tr.options.markVerdict);
+    syncSelectOptions('reportAssessmentSelect', tr.options.reportAssessmentSelect);
+  }
+
+  const demoSel = $('demo');
+  if (demoSel) {
+    for (const opt of demoSel.options) {
+      if (opt.value === '') {
+        opt.textContent = tr.demoWorkOpt;
+      } else {
+        opt.textContent = opt.textContent.replace(/\((\d+)\s+(?:kare|frames?)\)/, (_, n) => {
+          const count = Number(n);
+          const unit = l === 'en' ? (count === 1 ? 'frame' : 'frames') : 'kare';
+          return `(${n} ${unit})`;
+        });
+      }
+    }
+    if ($('demoWrap') && $('demoWrap').style.display === 'none') {
+      demoSel.title = l === 'en' ? 'No embedded sample' : 'Örnek kayıt yok';
+    }
+  }
+
+  if ($('appLangTrBtn')) $('appLangTrBtn').classList.toggle('active-mode', l === 'tr');
+  if ($('appLangEnBtn')) $('appLangEnBtn').classList.toggle('active-mode', l === 'en');
+
+  const fsBtn = $('fullscreen');
+  if (fsBtn) {
+    const ss = $('scopeShell');
+    const isFs = Boolean(document.fullscreenElement === ss || (ss && ss.classList.contains('scope-expanded')));
+    fsBtn.textContent = isFs ? tr.fullscreenOn : tr.fullscreenOff;
+  }
+
+  if (!$('hoverReadout').dataset.hasData) {
+    $('hoverReadout').textContent = tr.hoverDefault;
+  }
+}
 
 function loadStoredSettings() {
   try {
@@ -129,6 +265,7 @@ function loadStoredSettings() {
 function persistSettings() {
   try {
     const payload = {
+      lang: appLang,
       lowerMode: $('lowerMode').value,
       upperAxisMode: $('upperAxisMode').value,
       viewDivCount: Number($('viewDivCount').value) || 8,
@@ -163,6 +300,8 @@ function persistSettings() {
 }
 
 function applySettingsToDom(cfg) {
+  appLang = normalizeLang(cfg.lang);
+  reportModalLang = appLang;
   $('lowerMode').value = cfg.lowerMode || 'variation';
   $('upperAxisMode').value = cfg.upperAxisMode || 'shared';
   $('viewDivCount').value = String(cfg.viewDivCount || 8);
@@ -188,6 +327,7 @@ function applySettingsToDom(cfg) {
   $('prodResKOhm').value = cfg.prodResKOhm ? String(cfg.prodResKOhm) : '';
   $('prodTolMv').value = cfg.prodTolMv ? String(cfg.prodTolMv) : '';
   savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
+  applyStaticUiTranslations(appLang);
   renderRefProfileOptions(cfg.selectedRefProfileId || '');
   updateAxisToggleLabel();
 }
@@ -197,7 +337,7 @@ function renderRefProfileOptions(selectedId = '') {
   sel.replaceChildren();
   const noneOpt = document.createElement('option');
   noneOpt.value = '';
-  noneOpt.textContent = '— Seçili Referans Yok —';
+  noneOpt.textContent = appLang === 'en' ? '— No Reference Selected —' : '— Seçili Referans Yok —';
   sel.append(noneOpt);
 
   for (const prof of savedRefProfiles) {
@@ -209,8 +349,10 @@ function renderRefProfileOptions(selectedId = '') {
   sel.value = savedRefProfiles.some(p => p.id === selectedId) ? selectedId : '';
   const activeProf = savedRefProfiles.find(p => p.id === sel.value) || null;
   $('refProfileDetail').textContent = activeProf
-    ? `Kaynak: ${activeProf.sourceRecordingName} (${activeProf.family || 'Genel'}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${activeProf.resistanceKOhm ? ` · ${activeProf.resistanceKOhm} kΩ` : ''})`
-    : 'Doğrulanmış sağlam referans ölçümünü yükleyip buradan profil oluşturabilirsiniz.';
+    ? `${appLang === 'en' ? 'Source' : 'Kaynak'}: ${activeProf.sourceRecordingName} (${activeProf.family || (appLang === 'en' ? 'General' : 'Genel')}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${activeProf.resistanceKOhm ? ` · ${activeProf.resistanceKOhm} kΩ` : ''})`
+    : appLang === 'en'
+      ? 'Load a verified healthy reference recording and create a comparison profile here.'
+      : 'Doğrulanmış sağlam referans ölçümünü yükleyip buradan profil oluşturabilirsiniz.';
 }
 
 async function decompressBase64Gzip(b64) {
@@ -262,21 +404,25 @@ async function getSampleFrame1Companion() {
 function getChannelRoleLabel(c) {
   if (!session) return `CH${c + 1}`;
   const eff = normalizeChannelRole(session.effectiveRoles[c]);
-  if (eff === CHANNEL_ROLES.NOISE) return `CH${c + 1} · Noise Kanalı`;
-  if (eff === CHANNEL_ROLES.WIPER) return `CH${c + 1} · Cetvel Çıkışı`;
-  return `CH${c + 1} (Rol Belirsiz)`;
+  return `CH${c + 1} · ${getChannelRoleLabelText(eff, appLang, 'full')}`;
 }
 
 function updateAxisToggleLabel() {
+  const tr = t();
   const isDual = $('upperAxisMode').value === 'dual';
-  $('axisModeToggleBtn').textContent = isDual ? 'Çift Y Eksen' : 'Ortak Y';
+  $('axisModeToggleBtn').textContent = isDual ? tr.axisDual : tr.axisShared;
   $('axisModeToggleBtn').classList.toggle('active-mode', isDual);
 
   if (session) {
     const r0 = normalizeChannelRole(session.effectiveRoles[0]);
     const r1 = normalizeChannelRole(session.effectiveRoles[1]);
-    $('ch1Y').textContent = r0 === CHANNEL_ROLES.NOISE ? 'CH1 Noise Y' : r0 === CHANNEL_ROLES.WIPER ? 'CH1 Cetvel Y' : 'CH1 Y';
-    $('ch2Y').textContent = r1 === CHANNEL_ROLES.WIPER ? 'CH2 Cetvel Y' : r1 === CHANNEL_ROLES.NOISE ? 'CH2 Noise Y' : 'CH2 Y';
+    const b0 = r0 === CHANNEL_ROLES.UNKNOWN ? '' : ` ${getChannelRoleLabelText(r0, appLang, 'badge')}`;
+    const b1 = r1 === CHANNEL_ROLES.UNKNOWN ? '' : ` ${getChannelRoleLabelText(r1, appLang, 'badge')}`;
+    $('ch1Y').textContent = `CH1${b0} Y`;
+    $('ch2Y').textContent = `CH2${b1} Y`;
+  } else {
+    $('ch1Y').textContent = tr.ch1YDefault;
+    $('ch2Y').textContent = tr.ch2YDefault;
   }
 }
 
@@ -312,29 +458,37 @@ function getFilteredFindings() {
 
 function formatEquivSuffix(deltaMv, channelIndex = null) {
   if (!session || !Number.isFinite(deltaMv)) return '';
-  const eq = session.formatEquivalentPosition(deltaMv, channelIndex);
+  const eq = session.formatEquivalentPosition(deltaMv, channelIndex, appLang);
   return eq.formattedText ? ` · ${eq.formattedText}` : '';
 }
 
 function formatPointInspectorHtml(pt) {
   if (!pt) return '';
+  const isEn = appLang === 'en';
   const chClass = pt.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
   const rawPart =
     pt.rawCode !== null
-      ? `Kod: <strong>${pt.rawCode}</strong> (${pt.effectiveStepMv} mV/kod)`
+      ? isEn
+        ? `Code: <strong>${pt.rawCode}</strong> (${pt.effectiveStepMv} mV/code)`
+        : `Kod: <strong>${pt.rawCode}</strong> (${pt.effectiveStepMv} mV/kod)`
       : pt.effectiveStepMv
-        ? `CSV V (Başlık adımı: ${pt.effectiveStepMv} mV)`
-        : `CSV fiziksel V (çözünürlük bilinmiyor)`;
+        ? isEn
+          ? `CSV V (Header step: ${pt.effectiveStepMv} mV)`
+          : `CSV V (Başlık adımı: ${pt.effectiveStepMv} mV)`
+        : isEn
+          ? 'CSV physical V (resolution unknown)'
+          : 'CSV fiziksel V (çözünürlük bilinmiyor)';
   const recTimePart = pt.recFrameTimeSec !== null ? ` · REC t: ${pt.recFrameTimeSec.toFixed(3)} s` : '';
   const resPart =
     pt.localResidualMv !== null
-      ? ` · Yerel sapma: ${pt.localResidualMv >= 0 ? '+' : ''}${pt.localResidualMv.toFixed(1)} mV`
+      ? ` · ${isEn ? 'Local residual' : 'Yerel sapma'}: ${pt.localResidualMv >= 0 ? '+' : ''}${pt.localResidualMv.toFixed(1)} mV`
       : '';
+  const frameWord = isEn ? 'Frame' : 'Kare';
 
   return (
     `<span class="${chClass}">${pt.channelName}</span> ` +
     `<strong>${pt.voltageV.toFixed(4)} V</strong> · ` +
-    `Kare ${pt.frameNumber} #${pt.sampleNumber} @ ${pt.nominalTimeSec.toFixed(4)} s` +
+    `${frameWord} ${pt.frameNumber} #${pt.sampleNumber} @ ${pt.nominalTimeSec.toFixed(4)} s` +
     `${recTimePart} · ${rawPart}${resPart}`
   );
 }
@@ -348,52 +502,61 @@ function showCandidateCard(cand) {
     return;
   }
 
+  const isEn = appLang === 'en';
   const chClass = cand.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
   const devMv = cand.measuredDeviationMv ?? cand.deltaMv ?? 0;
   const lsbVal = cand.lsbEquivalent;
   const eqText = formatEquivSuffix(devMv, cand.channelIndex);
   const lsbText =
     lsbVal !== null && Number.isFinite(lsbVal)
-      ? `${lsbVal.toFixed(1)} LSB (${cand.stepMv} mV/kod)`
-      : 'LSB bilinmiyor (CSV)';
+      ? `${lsbVal.toFixed(1)} LSB (${cand.stepMv} mV/${isEn ? 'code' : 'kod'})`
+      : isEn
+        ? 'LSB unknown (CSV)'
+        : 'LSB bilinmiyor (CSV)';
   const ratioText =
     cand.baselineValueMv > 0
-      ? `${cand.baselineRatio.toFixed(2)}× taban (${cand.baselineValueMv.toFixed(0)} mV)`
+      ? `${cand.baselineRatio.toFixed(2)}× ${isEn ? 'baseline' : 'taban'} (${cand.baselineValueMv.toFixed(0)} mV)`
       : '—';
   const strokeText = cand.positionEst && cand.positionEst.displayText
     ? `${cand.positionEst.displayText} (${cand.positionEst.reliabilityLabel})`
-    : cand.strokeRegionSummary || 'Belirlenemedi';
+    : cand.strokeRegionSummary || (isEn ? 'Undetermined' : 'Belirlenemedi');
 
   content.innerHTML =
-    `<span class="badge ${cand.priorityTier === 'high' ? 'badge-danger' : 'badge-warn'}">${cand.priorityLabel || 'İnceleme Bölgesi'}</span>` +
-    `<span class="candidate-card-item"><strong>Strok Konumu:</strong> ${strokeText}</span>` +
-    `<span class="candidate-card-item"><strong>Kanal:</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${CHANNEL_ROLE_LABELS[cand.channelRole] || '—'})</span>` +
-    `<span class="candidate-card-item"><strong>Ölçülen Sapma:</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
-    `<span class="candidate-card-item"><strong>Ayrışma:</strong> ${ratioText}</span>` +
-    `<span class="candidate-card-item"><strong>Tür:</strong> ${cand.categoryLabel}</span>` +
-    `<span class="candidate-card-item"><strong>Kayıt İzlenebilirliği:</strong> Kare ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (Tepe #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
+    `<span class="badge ${cand.priorityTier === 'high' ? 'badge-danger' : 'badge-warn'}">${cand.priorityLabel || (isEn ? 'Inspection Zone' : 'İnceleme Bölgesi')}</span>` +
+    `<span class="candidate-card-item"><strong>${isEn ? 'Stroke Position:' : 'Strok Konumu:'}</strong> ${strokeText}</span>` +
+    `<span class="candidate-card-item"><strong>${isEn ? 'Channel:' : 'Kanal:'}</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${getChannelRoleLabelText(cand.channelRole, appLang, 'short')})</span>` +
+    `<span class="candidate-card-item"><strong>${isEn ? 'Measured Deviation:' : 'Ölçülen Sapma:'}</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
+    `<span class="candidate-card-item"><strong>${isEn ? 'Separation:' : 'Ayrışma:'}</strong> ${ratioText}</span>` +
+    `<span class="candidate-card-item"><strong>${isEn ? 'Type:' : 'Tür:'}</strong> ${cand.categoryLabel}</span>` +
+    `<span class="candidate-card-item"><strong>${isEn ? 'Traceability:' : 'Kayıt İzlenebilirliği:'}</strong> ${isEn ? 'Frame' : 'Kare'} ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
 
   card.classList.add('open');
 }
 
 function updateCursorReadout() {
   const el = $('cursorReadout');
+  const isEn = appLang === 'en';
   if (!cursorA && !cursorB) {
     el.innerHTML = cursorMode
-      ? `<strong>[İmleç ${cursorMode} aktif]</strong> Grafikte bir örneğe tıklayın.`
-      : `<strong>A/B İmleç:</strong> Shift+Tık (A) · Alt+Tık (B)`;
+      ? isEn
+        ? `<strong>[Cursor ${cursorMode} active]</strong> Click a sample on the plot.`
+        : `<strong>[İmleç ${cursorMode} aktif]</strong> Grafikte bir örneğe tıklayın.`
+      : isEn
+        ? `<strong>A/B Cursors:</strong> Shift+Click (A) · Alt+Click (B)`
+        : `<strong>A/B İmleç:</strong> Shift+Tık (A) · Alt+Tık (B)`;
     return;
   }
 
+  const fPref = isEn ? 'F' : 'K';
   const fmtSingle = (label, c) =>
-    `<strong>${label}:</strong> ${c.channelName} ${c.voltageV.toFixed(4)} V (K${c.frameNumber} #${c.sampleNumber})`;
+    `<strong>${label}:</strong> ${c.channelName} ${c.voltageV.toFixed(4)} V (${fPref}${c.frameNumber} #${c.sampleNumber})`;
 
   if (cursorA && !cursorB) {
-    el.innerHTML = `${fmtSingle('A', cursorA)} · <em>B seçilmedi</em>`;
+    el.innerHTML = `${fmtSingle('A', cursorA)} · <em>${isEn ? 'B unset' : 'B seçilmedi'}</em>`;
     return;
   }
   if (!cursorA && cursorB) {
-    el.innerHTML = `<em>A seçilmedi</em> · ${fmtSingle('B', cursorB)}`;
+    el.innerHTML = `<em>${isEn ? 'A unset' : 'A seçilmedi'}</em> · ${fmtSingle('B', cursorB)}`;
     return;
   }
 
@@ -423,10 +586,17 @@ function buildTraces() {
   const lowerMode = $('lowerMode').value;
   const upperMode = showMarkers ? 'lines+markers' : 'lines';
 
+  const isEn = appLang === 'en';
+  const envWord = isEn ? 'Envelope' : 'Zarf';
+  const frameWord = isEn ? 'Frame' : 'Kare';
+  const ptsWord = isEn ? 'Samples' : 'Noktalar';
+  const zoomHint = isEn ? 'Click to zoom into region' : 'Bölgeye yakınlaşmak için tıklayın';
+  const zoneBadge = isEn ? 'Inspection Zone' : 'İnceleme Bölgesi';
+
   for (let c = 0; c < 2; c++) {
     const isVis = visibleChannels[c] ? true : 'legendonly';
     const upper = session.buildUpperRenderTrace(c, view);
-    const lower = session.buildLowerVariationTraces(c, lowerMode, view);
+    const lower = session.buildLowerVariationTraces(c, lowerMode, view, appLang);
     const group = `ch${c}`;
     const roleLegendName = getChannelRoleLabel(c);
     const chShort = `CH${c + 1}`;
@@ -439,7 +609,7 @@ function buildTraces() {
       y: upper.y,
       yaxis: yAxisName,
       customdata: upper.pointIds,
-      name: upper.isDownsampled ? `${roleLegendName} (Zarf)` : roleLegendName,
+      name: upper.isDownsampled ? `${roleLegendName} (${envWord})` : roleLegendName,
       legendgroup: group,
       visible: isVis,
       connectgaps: false,
@@ -459,7 +629,7 @@ function buildTraces() {
         x: trend.x,
         y: trend.y,
         yaxis: yAxisName,
-        name: `${chShort} türetilmiş yerel trend`,
+        name: isEn ? `${chShort} derived local trend` : `${chShort} türetilmiş yerel trend`,
         legendgroup: group,
         showlegend: false,
         visible: isVis,
@@ -484,7 +654,7 @@ function buildTraces() {
       connectgaps: false,
       hovertemplate:
         `<strong>%{y:.1f}</strong> (${lower.lineLabel})<br>` +
-        `Kare %{customdata[0]} · Noktalar %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
+        `${frameWord} %{customdata[0]} · ${ptsWord} %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
     });
 
     if (lower.markerY) {
@@ -502,7 +672,7 @@ function buildTraces() {
         marker: { color: COLORS[c], size: 4.5, symbol: 'circle-open', opacity: 0.65 },
         hovertemplate:
           `<strong>%{y:.1f} mV</strong> (${lower.markerLabel})<br>` +
-          `Kare %{customdata[0]} · Noktalar %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
+          `${frameWord} %{customdata[0]} · ${ptsWord} %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
       });
     }
   }
@@ -527,7 +697,7 @@ function buildTraces() {
         y: chBands.map(item => item.peakY),
         yaxis: yAxisName,
         customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
-        name: `CH${c + 1} İnceleme Bölgeleri`,
+        name: `CH${c + 1} ${zoneBadge}`,
         legendgroup: `ch${c}`,
         showlegend: false,
         visible: isVis,
@@ -540,9 +710,9 @@ function buildTraces() {
         },
         hovertemplate: chBands.map(
           item =>
-            `<strong>[${item.channelName} · Kare ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
+            `<strong>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
             `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV (${item.priorityLabel})<br>` +
-            `<em>Bölgeye yakınlaşmak için tıklayın</em><extra>İnceleme Bölgesi</extra>`
+            `<em>${zoomHint}</em><extra>${zoneBadge}</extra>`
         )
       });
 
@@ -554,7 +724,7 @@ function buildTraces() {
         y: chBands.map(item => Math.max(20, item.measuredDeviationMv)),
         yaxis: 'y2',
         customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
-        name: `CH${c + 1} Alt Bölge İşareti`,
+        name: `CH${c + 1} ${isEn ? 'Lower Zone Marker' : 'Alt Bölge İşareti'}`,
         legendgroup: `ch${c}`,
         showlegend: false,
         visible: isVis,
@@ -566,9 +736,9 @@ function buildTraces() {
         },
         hovertemplate: chBands.map(
           item =>
-            `<strong>[${item.channelName} · Kare ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
+            `<strong>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
             `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV<br>` +
-            `<em>Bölgeye yakınlaşmak için tıklayın</em><extra>İnceleme Bölgesi</extra>`
+            `<em>${zoomHint}</em><extra>${zoneBadge}</extra>`
         )
       });
     }
@@ -696,23 +866,7 @@ function buildShapes() {
 }
 
 function getLowerModeDescription() {
-  const mode = $('lowerMode').value;
-  if (mode === 'outlier') {
-    return { yAxisTitle: 'Sıçrama Farkı (mV)', caption: 'Yerel Sıçrama Farkı (Min–Max − P5–P95 · mV)' };
-  }
-  if (mode === 'pair_spread') {
-    return { yAxisTitle: 'Çift Farkı (mV)', caption: 'Çift-İçi Fark |V[2k]−V[2k+1]| (mV — tanısal gözlem)' };
-  }
-  if (mode === 'sample_residual') {
-    return { yAxisTitle: 'Residual r_j (mV)', caption: 'Nokta Bazlı Trend Sapması r_j (mV)' };
-  }
-  if (mode === 'velocity') {
-    return { yAxisTitle: 'Eğim (V/nom.s)', caption: 'Nominal Gerilim Eğimi dV/dt (V/nominal s — fiziksel hız değildir)' };
-  }
-  return {
-    yAxisTitle: 'Yerel dalgalanma (mV)',
-    caption: 'Yerel Sinyal Dalgalanması (P5–P95 çizgisi ve min–max noktaları · mV)'
-  };
+  return getLowerModeMeta($('lowerMode').value, appLang);
 }
 
 function buildAnnotations() {
@@ -776,7 +930,7 @@ function buildPlotLayout() {
     dragmode: 'zoom', // Left button drag = box zoom by default
     xaxis: {
       anchor: 'y2',
-      title: 'Nominal kayıt süresi (s)',
+      title: appLang === 'en' ? 'Nominal recording duration (s)' : 'Nominal kayıt süresi (s)',
       range: view,
       autorange: false,
       gridcolor: '#e2e8f0',
@@ -784,7 +938,7 @@ function buildPlotLayout() {
     },
     yaxis: {
       domain: [0.32, 1],
-      title: upperAxisMode === 'dual' ? `${getChannelRoleLabel(0)} (V)` : 'Gerilim (V)',
+      title: upperAxisMode === 'dual' ? `${getChannelRoleLabel(0)} (V)` : appLang === 'en' ? 'Voltage (V)' : 'Gerilim (V)',
       range: yrange,
       autorange: false,
       gridcolor: '#e2e8f0',
@@ -829,6 +983,8 @@ function buildPlotLayout() {
 function updateCompactSummaryStrip() {
   const strip = $('compactChannelStrip');
   if (!session) return;
+  const isEn = appLang === 'en';
+  const loc = localeTag();
 
   const chips = [0, 1].map(c => {
     const s = session.computeVisibleStats(c, view, false);
@@ -839,9 +995,9 @@ function updateCompactSummaryStrip() {
 
     if (!s) {
       return (
-        `<span class="${pillClass}" data-toggle-ch="${c}" title="Görünürlüğü aç/kapa">` +
+        `<span class="${pillClass}" data-toggle-ch="${c}" title="${isEn ? 'Toggle channel visibility' : 'Görünürlüğü aç/kapa'}">` +
         `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
-        `<strong>${roleLabel}</strong>: veri yok</span>`
+        `<strong>${roleLabel}</strong>: ${isEn ? 'no data' : 'veri yok'}</span>`
       );
     }
 
@@ -852,11 +1008,28 @@ function updateCompactSummaryStrip() {
       role === CHANNEL_ROLES.WIPER && s.maxBlockPpMv !== null
         ? formatEquivSuffix(s.maxBlockPpMv, c)
         : '';
-    const metricPrefix = role === CHANNEL_ROLES.WIPER ? 'Trend arınd. P5–P95' : 'Ham blok P5–P95';
-    const ppLabel = role === CHANNEL_ROLES.WIPER ? 'Trend arınd. maks P-P' : 'Ham blok maks P-P';
+    const metricPrefix =
+      role === CHANNEL_ROLES.WIPER
+        ? isEn
+          ? 'Detrended P5–P95'
+          : 'Trend arınd. P5–P95'
+        : isEn
+          ? 'Raw block P5–P95'
+          : 'Ham blok P5–P95';
+    const ppLabel =
+      role === CHANNEL_ROLES.WIPER
+        ? isEn
+          ? 'Detrended max P-P'
+          : 'Trend arınd. maks P-P'
+        : isEn
+          ? 'Raw block max P-P'
+          : 'Ham blok maks P-P';
+    const tipText = isEn
+      ? `Toggle channel (Visible span: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · Full raw P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString(loc)} samples)`
+      : `Kanalı aç/kapa (Görünür aralık: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · Tüm aralık ham P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString(loc)} örnek)`;
 
     return (
-      `<span class="${pillClass}" data-toggle-ch="${c}" title="Kanalı aç/kapa (Görünür aralık: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · Tüm aralık ham P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString('tr-TR')} örnek)">` +
+      `<span class="${pillClass}" data-toggle-ch="${c}" title="${tipText}">` +
       `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
       `<strong>${roleLabel}:</strong> ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ` +
       `${metricPrefix} med ${typMv} / P95 ${p95Mv} mV · ${ppLabel} ${maxMv} mV${maxEq}` +
@@ -880,11 +1053,14 @@ function updateCompactSummaryStrip() {
 function updateProductSummary() {
   if (!session) return;
   const el = $('prodSummaryText');
+  const isEn = appLang === 'en';
   const cfg = session.productConfig;
   const prov = session.candidateScan ? session.candidateScan.provisionalRange : null;
   if (!cfg.fullScaleV && !(cfg.vMaxV > cfg.vMinV) && !cfg.strokeMm && !cfg.toleranceMv) {
     const provHint = prov && prov.usable ? ` ${prov.note}` : '';
-    el.textContent = `Strok ve Vmin/Vmax seçildiğinde eşdeğer mm dalgalanması yalnızca Cetvel Çıkışı kanalına uygulanır (Noise kanalına uygulanmaz).${provHint}`;
+    el.textContent = isEn
+      ? `When Stroke and Vmin/Vmax are specified, equivalent mm fluctuation is calculated strictly on Position Output (never applied to Noise Monitor).${provHint}`
+      : `Strok ve Vmin/Vmax seçildiğinde eşdeğer mm dalgalanması yalnızca Cetvel Çıkışı kanalına uygulanır (Noise kanalına uygulanmaz).${provHint}`;
     return;
   }
 
@@ -893,14 +1069,18 @@ function updateProductSummary() {
     const r = normalizeChannelRole(roles[c]);
     const b = session.candidateScan.channelBaselines[c];
     if (r === CHANNEL_ROLES.NOISE) {
-      return `CH${c + 1} (Noise): med ${b.medianPpMv.toFixed(0)} mV (konuma çevrilmez)`;
+      return isEn
+        ? `CH${c + 1} (Noise): med ${b.medianPpMv.toFixed(0)} mV (not converted to mm)`
+        : `CH${c + 1} (Noise): med ${b.medianPpMv.toFixed(0)} mV (konuma çevrilmez)`;
     }
-    const eq = session.formatEquivalentPosition(b.medianPpMv, c);
-    return `CH${c + 1} (${CHANNEL_ROLE_LABELS[r]}): med ${b.medianPpMv.toFixed(0)} mV (${eq.formattedText || '—'})`;
+    const eq = session.formatEquivalentPosition(b.medianPpMv, c, appLang);
+    return `CH${c + 1} (${getChannelRoleLabelText(r, appLang, 'short')}): med ${b.medianPpMv.toFixed(0)} mV (${eq.formattedText || '—'})`;
   });
 
-  const revNote = cfg.strokeReversed ? ' [Ters yön aktif]' : '';
-  el.textContent = `${parts.join('  |  ')}${revNote} — Eşdeğer konum dalgalanması ölçülmüş mekanik hata değildir.`;
+  const revNote = cfg.strokeReversed ? (isEn ? ' [Reversed polarity active]' : ' [Ters yön aktif]') : '';
+  el.textContent = isEn
+    ? `${parts.join('  |  ')}${revNote} — Equivalent mm fluctuation is electrical conversion, NOT measured mechanical error.`
+    : `${parts.join('  |  ')}${revNote} — Eşdeğer konum dalgalanması ölçülmüş mekanik hata değildir.`;
 }
 
 async function setY(range, tickOpts = null) {
@@ -917,9 +1097,31 @@ async function setY(range, tickOpts = null) {
   if (tickOpts && tickOpts.tick0 !== undefined) {
     update['yaxis.tick0'] = tickOpts.tick0;
   }
-  changingPlot = true;
-  await Plotly.relayout('plot', update);
-  changingPlot = false;
+  await runWithPlotLock(() => Plotly.relayout('plot', update));
+}
+
+async function applyDisplayScale() {
+  if (!session) return;
+  scaleApplyQueued = true;
+  if (scaleApplyBusy) return;
+  scaleApplyBusy = true;
+  try {
+    while (scaleApplyQueued) {
+      scaleApplyQueued = false;
+      const div = Number($('viewDiv').value);
+      const center = Number($('viewCenter').value);
+      const divCount = Number($('viewDivCount').value) || 8;
+      if (!Number.isFinite(div) || div <= 0 || !Number.isFinite(center) || !(divCount > 0)) continue;
+      const halfSpan = (divCount / 2) * div;
+      await setY([center - halfSpan, center + halfSpan], {
+        tickmode: 'linear',
+        dtick: div,
+        tick0: center
+      });
+    }
+  } finally {
+    scaleApplyBusy = false;
+  }
 }
 
 async function fitY(channelIndex = undefined) {
@@ -938,14 +1140,14 @@ async function fitY(channelIndex = undefined) {
       const pad1 = Math.max((s1.max - s1.min) * 0.12, 0.04);
       yrangeCh2Dual = [s1.min - pad1, s1.max + pad1];
     }
-    changingPlot = true;
-    await Plotly.relayout('plot', {
-      'yaxis.range': yrange,
-      'yaxis.autorange': false,
-      'yaxis3.range': yrangeCh2Dual,
-      'yaxis3.autorange': false
-    });
-    changingPlot = false;
+    await runWithPlotLock(() =>
+      Plotly.relayout('plot', {
+        'yaxis.range': yrange,
+        'yaxis.autorange': false,
+        'yaxis3.range': yrangeCh2Dual,
+        'yaxis3.autorange': false
+      })
+    );
     return;
   }
 
@@ -978,9 +1180,7 @@ async function zoomX(a, b, highlightBlock = null) {
     $('frame').value = loc.frameNumber;
   }
 
-  changingPlot = true;
-  await Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG);
-  changingPlot = false;
+  await runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
   updateCompactSummaryStrip();
 }
 
@@ -1013,10 +1213,12 @@ async function zoomToBlock(
   const b = Math.min(session.extent[1], endX + contextPad);
 
   $('frame').value = frameNumber;
+  const fWord = appLang === 'en' ? 'Frame' : 'Kare';
+  const ptsWord = appLang === 'en' ? 'Samples' : 'Noktalar';
   await zoomX(a, b, {
     startX,
     endX,
-    label: `Kare ${frameNumber} · Noktalar ${startSampleNumber}–${endSampleNumber}`
+    label: `${fWord} ${frameNumber} · ${ptsWord} ${startSampleNumber}–${endSampleNumber}`
   });
   await fitY(channelIndex);
 
@@ -1093,12 +1295,14 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
   const tbody = $('sampleInspectorTable').querySelector('tbody');
   tbody.replaceChildren();
 
+  const isEn = appLang === 'en';
   const sEnd = startSampleIndex + rows.length;
   $('sampleInspectorTitle').textContent =
-    `Kare ${frameIndex + 1} · Noktalar #${startSampleIndex + 1}–${sEnd}` +
-    (peakSampleNumber ? ` (Seçili Nokta: #${peakSampleNumber})` : '');
+    `${isEn ? 'Frame' : 'Kare'} ${frameIndex + 1} · ${isEn ? 'Samples' : 'Noktalar'} #${startSampleIndex + 1}–${sEnd}` +
+    (peakSampleNumber ? ` (${isEn ? 'Selected Sample' : 'Seçili Nokta'}: #${peakSampleNumber})` : '');
 
   const filteredRows = onlyNotable ? rows.filter(r => r.isNotable || r.sampleNumber === peakSampleNumber) : rows;
+  const fPref = isEn ? 'F' : 'K';
 
   for (const r of filteredRows) {
     const tr = document.createElement('tr');
@@ -1109,7 +1313,7 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
       tr.style.fontWeight = '700';
     }
 
-    tr.insertCell().textContent = `K${r.frameNumber} · #${r.sampleNumber}`;
+    tr.insertCell().textContent = `${fPref}${r.frameNumber} · #${r.sampleNumber}`;
     tr.insertCell().textContent = `${r.nominalTimeSec.toFixed(6)} s`;
     tr.insertCell().textContent = r.ch1Code !== null ? String(r.ch1Code) : '—';
     tr.insertCell().textContent = `${r.ch1V.toFixed(4)} V`;
@@ -1165,21 +1369,26 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
     const tr = tbody.insertRow();
     const td = tr.insertCell();
     td.colSpan = 11;
-    td.textContent = 'Bu blokta filtreye uyan örnek yok.';
+    td.textContent = appLang === 'en' ? 'No samples match filter in this block.' : 'Bu blokta filtreye uyan örnek yok.';
   }
 }
 
 function initCalibrationControls() {
   const sel = $('calGroup');
+  const prevKey = sel.value;
   sel.replaceChildren();
   const groups = session ? session.calibrationGroups : new Map();
+  const isEn = appLang === 'en';
+  const fWord = isEn ? 'frames' : 'kare';
+  const offWord = isEn ? 'offset' : 'ofset';
 
   for (const [key, g] of groups) {
     const opt = document.createElement('option');
     opt.value = key;
-    opt.textContent = `CH${g.channelIndex + 1} · ${g.scale} V/div · ofset ${g.offset} · ${g.frameNumbers.length} kare`;
+    opt.textContent = `CH${g.channelIndex + 1} · ${g.scale} V/div · ${offWord} ${g.offset} · ${g.frameNumbers.length} ${fWord}`;
     sel.append(opt);
   }
+  if (prevKey && groups.has(prevKey)) sel.value = prevKey;
 
   const hasGroups = groups.size > 0;
   for (const id of ['calGroup', 'calStep', 'calZero', 'calApply', 'calReset']) {
@@ -1193,9 +1402,12 @@ function syncCalibrationReadout() {
   const groups = session.calibrationGroups;
   const key = $('calGroup').value;
   const g = groups.get(key);
+  const isEn = appLang === 'en';
 
   if (!g) {
-    $('calInfo').textContent = 'CSV kaydı doğrudan fiziksel gerilim değerleri içerir; ham ADC kodu dönüşümü uygulanmaz.';
+    $('calInfo').textContent = isEn
+      ? 'CSV recordings store direct physical voltage values; raw ADC code conversion is not applied.'
+      : 'CSV kaydı doğrudan fiziksel gerilim değerleri içerir; ham ADC kodu dönüşümü uygulanmaz.';
     $('calStatusSummary').textContent = $('calInfo').textContent;
     return;
   }
@@ -1208,11 +1420,11 @@ function syncCalibrationReadout() {
   const frameListPreview =
     g.frameNumbers.length <= 12
       ? g.frameNumbers.join(', ')
-      : `${g.frameNumbers.slice(0, 10).join(', ')} ... (${g.frameNumbers.length} kare)`;
+      : `${g.frameNumbers.slice(0, 10).join(', ')} ... (${g.frameNumbers.length} ${isEn ? 'frames' : 'kare'})`;
 
-  const txt =
-    `Kareler: ${frameListPreview}  |  Formül: V = (ham_kod − ${params.zero}) × ${params.step} / 1000  |  ` +
-    `Durum: ${CONVERSION_STATUS_LABELS[params.status] || params.status} (${params.status})`;
+  const txt = isEn
+    ? `Frames: ${frameListPreview}  |  Formula: V = (raw_code − ${params.zero}) × ${params.step} / 1000  |  Status: ${getConversionStatusLabelText(params.status, 'en')} (${params.status})`
+    : `Kareler: ${frameListPreview}  |  Formül: V = (ham_kod − ${params.zero}) × ${params.step} / 1000  |  Durum: ${getConversionStatusLabelText(params.status, 'tr')} (${params.status})`;
   $('calInfo').textContent = txt;
   $('calStatusSummary').textContent = txt;
 }
@@ -1220,44 +1432,51 @@ function syncCalibrationReadout() {
 function updateMetadataAndHeader() {
   if (!session) return;
   const rec = session.recording;
+  const tr = t();
+  const isEn = appLang === 'en';
+  const loc = localeTag();
 
   const srcBadge = $('sourceBadge');
   if (rec.isDemo) {
     srcBadge.className = 'badge badge-demo';
-    srcBadge.textContent = 'Örnek Fixture';
+    srcBadge.textContent = tr.badgeDemo;
   } else {
     srcBadge.className = 'badge badge-work';
-    srcBadge.textContent = 'Çalışma Dosyası';
+    srcBadge.textContent = tr.badgeWork;
   }
 
   const convBadge = $('convBadge');
   convBadge.style.display = 'inline-flex';
+  const fPref = isEn ? 'F' : 'K';
   if (rec.kind === 'CSV') {
-    convBadge.textContent = 'Dönüşüm: csv_voltage';
+    convBadge.textContent = `${tr.convPrefix}: csv_voltage`;
   } else if (session.calibrationOverrides.size > 0) {
-    convBadge.textContent = 'Dönüşüm: manual_unverified';
+    convBadge.textContent = `${tr.convPrefix}: manual_unverified`;
   } else if (session.crossCheckReport && session.crossCheckReport.verified) {
-    convBadge.textContent = `Dönüşüm: CSV doğrulamalı (K${session.crossCheckReport.matchedFrameNumber})`;
+    convBadge.textContent = `${tr.convPrefix}: ${tr.convCsvVerified} (${fPref}${session.crossCheckReport.matchedFrameNumber})`;
   } else {
-    convBadge.textContent = 'Dönüşüm: file_metadata_inferred';
+    convBadge.textContent = `${tr.convPrefix}: file_metadata_inferred`;
   }
 
   const counts = session.candidateScan.priorityCounts || { high: 0, medium: 0, low: 0, total: 0 };
   const prioCount = counts.high + counts.medium;
-  $('clueCountBadge').textContent = `${prioCount} öncelikli / ${counts.total}`;
+  $('clueCountBadge').textContent = isEn
+    ? `${prioCount} priority / ${counts.total}`
+    : `${prioCount} öncelikli / ${counts.total}`;
 
   const ccEl = $('crossCheckInfo');
   if (session.crossCheckReport) {
     const r = session.crossCheckReport;
     if (r.verified) {
       ccEl.style.color = '#166534';
-      ccEl.textContent =
-        `✓ CSV Çapraz Doğrulama: Kare ${r.matchedFrameNumber} içindeki ${r.totalPointCount.toLocaleString('tr-TR')} değerin tamamı ` +
-        `CSV ile eşleşti (maks. fark: ${r.maxAbsDiffV.toExponential(2)} V ≤ 1e-9 V).`;
+      ccEl.textContent = isEn
+        ? `✓ CSV Cross-Check: All ${r.totalPointCount.toLocaleString(loc)} samples in Frame ${r.matchedFrameNumber} match CSV identically (max diff: ${r.maxAbsDiffV.toExponential(2)} V ≤ 1e-9 V).`
+        : `✓ CSV Çapraz Doğrulama: Kare ${r.matchedFrameNumber} içindeki ${r.totalPointCount.toLocaleString(loc)} değerin tamamı CSV ile eşleşti (maks. fark: ${r.maxAbsDiffV.toExponential(2)} V ≤ 1e-9 V).`;
     } else {
       ccEl.style.color = '#9a3412';
-      ccEl.textContent =
-        `⚠ Yüklenen CSV bu REC kaydıyla 1e-9 V toleransta tam eşleşmedi (en yakın: Kare ${r.bestFrameNumber}, maks. fark: ${r.maxAbsDiffV.toFixed(4)} V).`;
+      ccEl.textContent = isEn
+        ? `⚠ Loaded CSV did not match this REC within 1e-9 V (closest: Frame ${r.bestFrameNumber}, max diff: ${r.maxAbsDiffV.toFixed(4)} V).`
+        : `⚠ Yüklenen CSV bu REC kaydıyla 1e-9 V toleransta tam eşleşmedi (en yakın: Kare ${r.bestFrameNumber}, maks. fark: ${r.maxAbsDiffV.toFixed(4)} V).`;
     }
   } else {
     ccEl.textContent = '';
@@ -1270,45 +1489,82 @@ function updateMetadataAndHeader() {
 
   const staleText =
     rec.staleSlotInfo && (rec.staleSlotInfo.staleNonEmptySlotsCh1 > 0 || rec.staleSlotInfo.staleNonEmptySlotsCh2 > 0)
-      ? `${rec.staleSlotInfo.staleNonEmptySlotsCh1} eski slot yoksayıldı`
-      : `Kapasite: ${rec.capacity} slot`;
+      ? isEn
+        ? `${rec.staleSlotInfo.staleNonEmptySlotsCh1} stale slots ignored`
+        : `${rec.staleSlotInfo.staleNonEmptySlotsCh1} eski slot yoksayıldı`
+      : isEn
+        ? `Capacity: ${rec.capacity} slots`
+        : `Kapasite: ${rec.capacity} slot`;
 
   const step0 = session.candidateScan.channelBaselines[0].typicalStepMv;
   const step1 = session.candidateScan.channelBaselines[1].typicalStepMv;
-  const resText =
-    `CH1: ${step0 !== null ? step0 + ' mV/adım' : 'Bilinmiyor'} · CH2: ${step1 !== null ? step1 + ' mV/adım' : 'Bilinmiyor'}`;
+  const unkWord = isEn ? 'Unknown' : 'Bilinmiyor';
+  const stepUnit = isEn ? 'mV/step' : 'mV/adım';
+  const resText = `CH1: ${step0 !== null ? `${step0} ${stepUnit}` : unkWord} · CH2: ${step1 !== null ? `${step1} ${stepUnit}` : unkWord}`;
 
-  const cards = [
-    {
-      title: 'Kayıt Kaynağı & Kimlik',
-      main: rec.name,
-      sub: `${rec.kind} · Parmak izi: ${rec.fingerprint} · ${staleText}`
-    },
-    {
-      title: 'Kare / Örnek Sayısı',
-      main: `${rec.frames.length} kare · ${totalPerCh.toLocaleString('tr-TR')} örnek/kanal`,
-      sub: `Toplam ${(totalPerCh * 2).toLocaleString('tr-TR')} ölçüm · Alt grafik bloku: ${session.blockSize} nokta`
-    },
-    {
-      title: 'Nominal Süre vs REC Zaman Sayacı',
-      main: `${session.extent[1].toFixed(3)} s nominal`,
-      sub: ts
-        ? `REC span: ${ts.totalTimestampSpanSec.toFixed(6)} s · Med Δt: ${ts.medianDeltaSec ? ts.medianDeltaSec.toFixed(4) + ' s' : '—'} · CH2−CH1: ${ts.medianCh2MinusCh1Us.toFixed(1)} µs`
-        : `CSV tek ekran kaydı (40 kSa/s başlık)`
-    },
-    {
-      title: 'Ölçüm Çözünürlüğü ve Kanal Rolleri',
-      main: resText,
-      sub: `${getChannelRoleLabel(0)} | ${getChannelRoleLabel(1)}`
-    },
-    {
-      title: 'Çift Sırası Gözlemi (Kare 1)',
-      main: session.pairOrderingSummary
-        ? `v[2k]≥v[2k+1]: CH1 ${session.pairOrderingSummary[0].firstGeSecondCount}/${session.pairOrderingSummary[0].totalPairs} · CH2 ${session.pairOrderingSummary[1].firstGeSecondCount}/${session.pairOrderingSummary[1].totalPairs}`
-        : '—',
-      sub: 'Min/max zarf ihtimali doğrulanmadığından ham sıra korunur'
-    }
-  ];
+  const cards = isEn
+    ? [
+        {
+          title: 'Source Identity & Fingerprint',
+          main: rec.name,
+          sub: `${rec.kind} · Fingerprint: ${rec.fingerprint} · ${staleText}`
+        },
+        {
+          title: 'Frame / Sample Count',
+          main: `${rec.frames.length} frames · ${totalPerCh.toLocaleString(loc)} samples/ch`,
+          sub: `Total ${(totalPerCh * 2).toLocaleString(loc)} values · Lower plot block: ${session.blockSize} pts`
+        },
+        {
+          title: 'Nominal Axis vs REC Timestamp',
+          main: `${session.extent[1].toFixed(3)} s nominal`,
+          sub: ts
+            ? `REC span: ${ts.totalTimestampSpanSec.toFixed(6)} s · Med Δt: ${ts.medianDeltaSec ? ts.medianDeltaSec.toFixed(4) + ' s' : '—'} · CH2−CH1: ${ts.medianCh2MinusCh1Us.toFixed(1)} µs`
+            : 'CSV single-screen export (40 kSa/s header)'
+        },
+        {
+          title: 'Voltage Resolution & Channel Roles',
+          main: resText,
+          sub: `${getChannelRoleLabel(0)} | ${getChannelRoleLabel(1)}`
+        },
+        {
+          title: 'Consecutive Pair Ordering (Frame 1)',
+          main: session.pairOrderingSummary
+            ? `v[2k]≥v[2k+1]: CH1 ${session.pairOrderingSummary[0].firstGeSecondCount}/${session.pairOrderingSummary[0].totalPairs} · CH2 ${session.pairOrderingSummary[1].firstGeSecondCount}/${session.pairOrderingSummary[1].totalPairs}`
+            : '—',
+          sub: 'Original sample order preserved (min/max envelope unconfirmed)'
+        }
+      ]
+    : [
+        {
+          title: 'Kayıt Kaynağı & Kimlik',
+          main: rec.name,
+          sub: `${rec.kind} · Parmak izi: ${rec.fingerprint} · ${staleText}`
+        },
+        {
+          title: 'Kare / Örnek Sayısı',
+          main: `${rec.frames.length} kare · ${totalPerCh.toLocaleString(loc)} örnek/kanal`,
+          sub: `Toplam ${(totalPerCh * 2).toLocaleString(loc)} ölçüm · Alt grafik bloku: ${session.blockSize} nokta`
+        },
+        {
+          title: 'Nominal Süre vs REC Zaman Sayacı',
+          main: `${session.extent[1].toFixed(3)} s nominal`,
+          sub: ts
+            ? `REC span: ${ts.totalTimestampSpanSec.toFixed(6)} s · Med Δt: ${ts.medianDeltaSec ? ts.medianDeltaSec.toFixed(4) + ' s' : '—'} · CH2−CH1: ${ts.medianCh2MinusCh1Us.toFixed(1)} µs`
+            : 'CSV tek ekran kaydı (40 kSa/s başlık)'
+        },
+        {
+          title: 'Ölçüm Çözünürlüğü ve Kanal Rolleri',
+          main: resText,
+          sub: `${getChannelRoleLabel(0)} | ${getChannelRoleLabel(1)}`
+        },
+        {
+          title: 'Çift Sırası Gözlemi (Kare 1)',
+          main: session.pairOrderingSummary
+            ? `v[2k]≥v[2k+1]: CH1 ${session.pairOrderingSummary[0].firstGeSecondCount}/${session.pairOrderingSummary[0].totalPairs} · CH2 ${session.pairOrderingSummary[1].firstGeSecondCount}/${session.pairOrderingSummary[1].totalPairs}`
+            : '—',
+          sub: 'Min/max zarf ihtimali doğrulanmadığından ham sıra korunur'
+        }
+      ];
 
   for (const c of cards) {
     const div = document.createElement('div');
@@ -1326,15 +1582,18 @@ function updateMetadataAndHeader() {
 
   $('warn').textContent =
     rec.kind === 'REC'
-      ? 'Bilgi Notu: X ekseni kayıt sırasına göre nominal ekran penceresidir (0,5 s/kare); kesintisiz fiziksel edinim zamanı veya mekanik hız değildir. ' +
-        'Noise kanalının elektriksel kuplaj katsayısı bilinmediğinden bu kanal doğrudan konum hatasına dönüştürülmez. ' +
-        'Bulgular otomatik arıza/sağlam hükmü değil, önceliklendirilmiş inceleme bölgeleridir.'
-      : 'CSV tek ekran kaydıdır. Başlıkta Amplitude resolution yoksa yapay ADC çözünürlüğü üretilmez.';
+      ? isEn
+        ? 'Technical Note: X axis is the nominal oscilloscope screen window (0.5 s/frame), NOT continuous real-time acquisition or mechanical velocity. Noise channel voltage is never converted to position error because its coupling transfer function is unverified. Findings represent prioritized investigation zones rather than pass/fail judgments.'
+        : 'Bilgi Notu: X ekseni kayıt sırasına göre nominal ekran penceresidir (0,5 s/kare); kesintisiz fiziksel edinim zamanı veya mekanik hız değildir. Noise kanalının elektriksel kuplaj katsayısı bilinmediğinden bu kanal doğrudan konum hatasına dönüştürülmez. Bulgular otomatik arıza/sağlam hükmü değil, önceliklendirilmiş inceleme bölgeleridir.'
+      : isEn
+        ? 'Single-frame CSV recording. Synthetic ADC resolution is never fabricated when missing from file headers.'
+        : 'CSV tek ekran kaydıdır. Başlıkta Amplitude resolution yoksa yapay ADC çözünürlüğü üretilmez.';
 
   const eff = session.effectiveRoles;
   const rs = session.roleSuggestion;
-  $('roleHint').textContent =
-    `Aktif Roller: CH1 = ${CHANNEL_ROLE_LABELS[eff[0]]} · CH2 = ${CHANNEL_ROLE_LABELS[eff[1]]} (${rs.reasons[0]})`;
+  $('roleHint').textContent = isEn
+    ? `Active Roles: CH1 = ${getChannelRoleLabelText(eff[0], 'en')} · CH2 = ${getChannelRoleLabelText(eff[1], 'en')} (${rs.reasons[0]})`
+    : `Aktif Roller: CH1 = ${getChannelRoleLabelText(eff[0], 'tr')} · CH2 = ${getChannelRoleLabelText(eff[1], 'tr')} (${rs.reasons[0]})`;
 
   updateAxisToggleLabel();
   updateProductSummary();
@@ -1344,9 +1603,10 @@ function updateMetadataAndHeader() {
 function updateReportQueueButtons() {
   const cnt = reportItems.length;
   const btn = $('openReportModalBtn');
-  if (btn) btn.textContent = `📑 Rapor Hazırla (${cnt})`;
+  const label = appLang === 'en' ? `📑 Report Builder (${cnt})` : `📑 Rapor Hazırla (${cnt})`;
+  if (btn) btn.textContent = label;
   const menuBtn = $('openReportFromMenuBtn');
-  if (menuBtn) menuBtn.textContent = `📑 Rapor Hazırla (${cnt})...`;
+  if (menuBtn) menuBtn.textContent = `${label}...`;
   const cntEl = $('reportQueueCountText');
   if (cntEl) cntEl.textContent = String(cnt);
 }
@@ -1416,8 +1676,8 @@ function addVisibleRangeToReport(customNote = '') {
       startSample,
       endFrame,
       endSample,
-      title: 'Manuel Seçilen Grafik Bölgesi',
-      note: customNote || 'Kullanıcı tarafından seçilen görünür aralık'
+      title: appLang === 'en' ? 'Manual Selected Graph Region' : 'Manuel Seçilen Grafik Bölgesi',
+      note: customNote || (appLang === 'en' ? 'Visible range selected by inspector' : 'Kullanıcı tarafından seçilen görünür aralık')
     });
   }
   updateReportQueueButtons();
@@ -1432,6 +1692,7 @@ function renderStrokeMapAndSpatialGroups() {
   const unlocBar = $('unlocatedFindingsBar');
   if (!session || !trackEl) return;
 
+  const isEn = appLang === 'en';
   const scan = session.candidateScan;
   const cov = scan.strokeCoverage;
   const spatialGroups = scan.spatialGroups || [];
@@ -1444,10 +1705,16 @@ function renderStrokeMapAndSpatialGroups() {
 
   if (titleEl) {
     titleEl.textContent = isUndet
-      ? 'Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
+      ? isEn
+        ? 'Stroke Inspection Map (Output Span Undetermined)'
+        : 'Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
       : isProvisional
-        ? 'Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
-        : 'Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
+        ? isEn
+          ? 'Provisional Observed-Span Map (~0–100% Relative · Full Stroke Unverified)'
+          : 'Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
+        : isEn
+          ? 'Stroke Inspection Map (0–100% · Verified Output Span)'
+          : 'Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
   }
   trackEl.classList.toggle('provisional-mode', isProvisional);
 
@@ -1456,7 +1723,9 @@ function renderStrokeMapAndSpatialGroups() {
     metaEl.textContent = resolved.rangeLabel;
   } else {
     metaEl.className = 'badge badge-muted';
-    metaEl.textContent = (scan.provisionalRange && scan.provisionalRange.note) || 'Konum aralığı belirlenemedi (Ayarlar → Vmin/Vmax)';
+    metaEl.textContent =
+      (scan.provisionalRange && scan.provisionalRange.note) ||
+      (isEn ? 'Position span undetermined (Settings → Vmin/Vmax)' : 'Konum aralığı belirlenemedi (Ayarlar → Vmin/Vmax)');
   }
 
   trackEl.replaceChildren();
@@ -1473,6 +1742,7 @@ function renderStrokeMapAndSpatialGroups() {
     }
   }
 
+  const evWord = isEn ? 'events' : 'olay';
   for (const sg of spatialGroups) {
     const p0 = Math.max(0, Math.min(99, sg.minPct));
     const p1 = Math.max(p0 + 1.5, Math.min(100, sg.maxPct));
@@ -1481,7 +1751,8 @@ function renderStrokeMapAndSpatialGroups() {
     band.style.left = `${p0.toFixed(2)}%`;
     band.style.width = `${Math.max(2.2, p1 - p0).toFixed(2)}%`;
     band.textContent = sg.occurrenceCount > 1 ? `${sg.occurrenceCount}×` : '';
-    band.title = `${sg.headline} (${sg.occurrenceCount} olay · ${sg.passCount} geçiş)`;
+    const passStr = sg.passCountLabel || formatPassCountLabelText(sg.passCountStatus, sg.passCount, appLang);
+    band.title = `${sg.headline} (${sg.occurrenceCount} ${evWord} · ${passStr})`;
     band.onclick = () => {
       if (activeSpatialGroupId === sg.id) {
         activeSpatialGroupId = null;
@@ -1501,23 +1772,38 @@ function renderStrokeMapAndSpatialGroups() {
   for (let p = 0; p <= 100; p += 20) {
     const span = document.createElement('span');
     if (isProvisional) {
-      const mmTag = strokeMm ? ` (geçici ~${Math.round((strokeMm * p) / 100)} mm)` : '';
-      span.textContent = p === 0 ? `~%0 (gözlenen alt)${mmTag}` : p === 100 ? `~%100 (gözlenen üst)${mmTag}` : `~%${p}`;
+      const mmTag = strokeMm
+        ? ` (${isEn ? 'prov. ~' : 'geçici ~'}${Math.round((strokeMm * p) / 100)} mm)`
+        : '';
+      span.textContent =
+        p === 0
+          ? isEn
+            ? `~0% (observed low)${mmTag}`
+            : `~%0 (gözlenen alt)${mmTag}`
+          : p === 100
+            ? isEn
+              ? `~100% (observed high)${mmTag}`
+              : `~%100 (gözlenen üst)${mmTag}`
+            : isEn
+              ? `~${p}%`
+              : `~%${p}`;
     } else if (isUndet) {
       span.textContent = strokeMm ? `— (${Math.round((strokeMm * p) / 100)} mm)` : '—';
     } else {
-      span.textContent = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)} mm)` : `%${p}`;
+      const pTok = isEn ? `${p}%` : `%${p}`;
+      span.textContent = strokeMm ? `${pTok} (${Math.round((strokeMm * p) / 100)} mm)` : pTok;
     }
     ticksEl.append(span);
   }
 
+  const fPref = isEn ? 'F' : 'K';
   unlocBar.replaceChildren();
   if (unlocated.length > 0) {
-    unlocBar.textContent = `Konumu belirlenemeyen olay: ${unlocated.length} `;
+    unlocBar.textContent = `${isEn ? 'Unlocated events:' : 'Konumu belirlenemeyen olay:'} ${unlocated.length} `;
     for (const u of unlocated.slice(0, 3)) {
       const a = document.createElement('button');
       a.className = 'sm';
-      a.textContent = `K${u.frameNumber}#${u.startSampleNumber}`;
+      a.textContent = `${fPref}${u.frameNumber}#${u.startSampleNumber}`;
       a.onclick = () => zoomToFinding(u);
       unlocBar.append(a);
     }
@@ -1528,14 +1814,14 @@ function renderStrokeMapAndSpatialGroups() {
   groupsBar.replaceChildren();
   if (spatialGroups.length > 0) {
     const lbl = document.createElement('strong');
-    lbl.textContent = 'Konumsal İlişkili Olay Grupları:';
+    lbl.textContent = isEn ? 'Spatially Grouped Events:' : 'Konumsal İlişkili Olay Grupları:';
     groupsBar.append(lbl);
 
     for (const sg of spatialGroups.slice(0, 8)) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `sm${activeSpatialGroupId === sg.id ? ' active-mode' : ''}`;
-      btn.textContent = `${sg.positionLabel} (${sg.occurrenceCount} olay · ${sg.passCountLabel})`;
+      btn.textContent = `${sg.positionLabel} (${sg.occurrenceCount} ${evWord} · ${sg.passCountLabel})`;
       btn.title = sg.headline;
       btn.onclick = () => {
         if (activeSpatialGroupId === sg.id) {
@@ -1554,7 +1840,7 @@ function renderStrokeMapAndSpatialGroups() {
     if (activeSpatialGroupId) {
       const clr = document.createElement('button');
       clr.className = 'sm';
-      clr.textContent = 'Grup Filtresini Temizle';
+      clr.textContent = isEn ? 'Clear Group Filter' : 'Grup Filtresini Temizle';
       clr.onclick = () => {
         activeSpatialGroupId = null;
         strokeClusterFilterIds = null;
@@ -1563,7 +1849,7 @@ function renderStrokeMapAndSpatialGroups() {
       groupsBar.append(clr);
     }
   } else {
-    groupsBar.textContent = 'Konumsal olarak eşleşen inceleme grubu bulunmuyor.';
+    groupsBar.textContent = isEn ? 'No spatially matching inspection group found.' : 'Konumsal olarak eşleşen inceleme grubu bulunmuyor.';
   }
 
   const activeSg = activeSpatialGroupId ? spatialGroups.find(g => g.id === activeSpatialGroupId) : null;
@@ -1572,29 +1858,33 @@ function renderStrokeMapAndSpatialGroups() {
     detailCard.replaceChildren();
     const headRow = document.createElement('div');
     headRow.className = 'row-between';
-    const titleEl = document.createElement('strong');
-    titleEl.textContent = `${activeSg.headline} · Maks. ${activeSg.maxDeviationMv.toFixed(0)} mV (Tipik ${activeSg.typicalDeviationMv.toFixed(0)} mV)`;
+    const titleEl2 = document.createElement('strong');
+    titleEl2.textContent = isEn
+      ? `${activeSg.headline} · Max ${activeSg.maxDeviationMv.toFixed(0)} mV (Typical ${activeSg.typicalDeviationMv.toFixed(0)} mV)`
+      : `${activeSg.headline} · Maks. ${activeSg.maxDeviationMv.toFixed(0)} mV (Tipik ${activeSg.typicalDeviationMv.toFixed(0)} mV)`;
     const addBtn = document.createElement('button');
     addBtn.className = 'sm primary';
-    addBtn.textContent = '📋 Grubu Rapora Ekle';
+    addBtn.textContent = isEn ? '📋 Add Group to Report' : '📋 Grubu Rapora Ekle';
     addBtn.onclick = () => addSpatialGroupToReport(activeSg);
-    headRow.append(titleEl, addBtn);
+    headRow.append(titleEl2, addBtn);
 
     const metaLine = document.createElement('div');
     metaLine.className = 'hint';
-    metaLine.textContent = `${activeSg.occurrenceCount} ayrı olay · ${activeSg.passCountLabel} (${activeSg.directions.join(', ') || '—'}) · Nedenler: ${activeSg.triggerReasons.join(', ')} · Not: ${activeSg.disclaimer}`;
+    metaLine.textContent = isEn
+      ? `${activeSg.occurrenceCount} event(s) · ${activeSg.passCountLabel} (${activeSg.directions.join(', ') || '—'}) · Triggers: ${activeSg.triggerReasons.join(', ')} · Note: ${activeSg.disclaimer}`
+      : `${activeSg.occurrenceCount} ayrı olay · ${activeSg.passCountLabel} (${activeSg.directions.join(', ') || '—'}) · Nedenler: ${activeSg.triggerReasons.join(', ')} · Not: ${activeSg.disclaimer}`;
 
     const jumpRow = document.createElement('div');
     jumpRow.className = 'row';
     const jLbl = document.createElement('span');
     jLbl.style.fontSize = '12px';
     jLbl.style.fontWeight = '600';
-    jLbl.textContent = 'İlişkili Olaylara Git:';
+    jLbl.textContent = isEn ? 'Jump to Occurrences:' : 'İlişkili Olaylara Git:';
     jumpRow.append(jLbl);
     for (const r of activeSg.originalRanges) {
       const jb = document.createElement('button');
       jb.className = 'sm';
-      jb.textContent = `K${r.frameNumber} #${r.startSampleNumber}–${r.endSampleNumber} (${Math.round(r.measuredDeviationMv || 0)} mV)`;
+      jb.textContent = `${fPref}${r.frameNumber} #${r.startSampleNumber}–${r.endSampleNumber} (${Math.round(r.measuredDeviationMv || 0)} mV)`;
       jb.onclick = () => {
         const target = scan.findings.find(f => f.id === r.findingId);
         if (target) zoomToFinding(target);
@@ -1610,6 +1900,7 @@ function renderStrokeMapAndSpatialGroups() {
 
 function renderFindingsTab() {
   if (!session || !session.candidateScan) return;
+  const isEn = appLang === 'en';
   const scan = session.candidateScan;
   const le = scan.layerEval;
 
@@ -1618,9 +1909,21 @@ function renderFindingsTab() {
 
   // Render Layer A/B/C status badges concisely
   $('layerSummaryBadges').innerHTML =
-    `<span class="badge badge-status" title="${le.layerA.label}">Katman A: ${le.layerA.highCount} Yüksek · ${le.layerA.mediumCount} Orta · ${le.layerA.lowCount} Düşük</span>` +
-    `<span class="badge ${le.layerB.status === 'elevated_vs_reference' ? 'badge-danger' : 'badge-muted'}" title="${le.layerB.detail}">Katman B: ${le.layerB.hasReference ? le.layerB.label : 'Doğrulanmış Referans Yok'}</span>` +
-    `<span class="badge ${le.layerC.status === 'exceeds_tolerance' ? 'badge-danger' : 'badge-muted'}" title="${le.layerC.label}">Katman C: ${le.layerC.hasTolerance ? le.layerC.toleranceMv + ' mV Tol.' : 'Tolerans Tanımsız'}</span>`;
+    `<span class="badge badge-status" title="${le.layerA.label}">` +
+    (isEn
+      ? `Layer A: ${le.layerA.highCount} High · ${le.layerA.mediumCount} Medium · ${le.layerA.lowCount} Low`
+      : `Katman A: ${le.layerA.highCount} Yüksek · ${le.layerA.mediumCount} Orta · ${le.layerA.lowCount} Düşük`) +
+    `</span>` +
+    `<span class="badge ${le.layerB.status === 'elevated_vs_reference' ? 'badge-danger' : 'badge-muted'}" title="${le.layerB.detail}">` +
+    (isEn
+      ? `Layer B: ${le.layerB.hasReference ? le.layerB.label : 'No Verified Reference'}`
+      : `Katman B: ${le.layerB.hasReference ? le.layerB.label : 'Doğrulanmış Referans Yok'}`) +
+    `</span>` +
+    `<span class="badge ${le.layerC.status === 'exceeds_tolerance' ? 'badge-danger' : 'badge-muted'}" title="${le.layerC.label}">` +
+    (isEn
+      ? `Layer C: ${le.layerC.hasTolerance ? le.layerC.toleranceMv + ' mV Tol.' : 'Tolerance Unset'}`
+      : `Katman C: ${le.layerC.hasTolerance ? le.layerC.toleranceMv + ' mV Tol.' : 'Tolerans Tanımsız'}`) +
+    `</span>`;
 
   // Hide legacy secondary cluster strip (now rendered natively inside #strokeMapPanel)
   $('strokeClusterBar').style.display = 'none';
@@ -1628,17 +1931,20 @@ function renderFindingsTab() {
   const tbody = $('findingsTable').querySelector('tbody');
   tbody.replaceChildren();
   const tierMode = $('candFilterTier').value;
+  const fPref = isEn ? 'F' : 'K';
 
   if (tierMode === 'topblocks') {
     for (const b of scan.topBlocks) {
       const tr = document.createElement('tr');
       tr.className = 'finding-row';
-      tr.insertCell().innerHTML = `<span class="badge badge-status">Blok</span>`;
+      tr.insertCell().innerHTML = `<span class="badge badge-status">${isEn ? 'Block' : 'Blok'}</span>`;
       const tdCh = tr.insertCell();
       tdCh.className = b.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
-      tdCh.textContent = `${b.channelName} (${CHANNEL_ROLE_LABELS[b.channelRole]})`;
-      tr.insertCell().textContent = `En Yüksek Yerel Dalgalanma (${b.motionLabel})`;
-      tr.insertCell().textContent = `Kare ${b.frameNumber} · #${b.startSampleNumber}–${b.endSampleNumber}`;
+      tdCh.textContent = `${b.channelName} (${getChannelRoleLabelText(b.channelRole, appLang, 'short')})`;
+      tr.insertCell().textContent = isEn
+        ? `Peak Local Variation (${b.motionLabel})`
+        : `En Yüksek Yerel Dalgalanma (${b.motionLabel})`;
+      tr.insertCell().textContent = `${isEn ? 'Frame' : 'Kare'} ${b.frameNumber} · #${b.startSampleNumber}–${b.endSampleNumber}`;
       const eq = formatEquivSuffix(b.ppShowMv, b.channelIndex);
       tr.insertCell().innerHTML = `<strong>${b.ppShowMv.toFixed(0)} mV</strong> (P5–P95: ${b.p90ShowMv.toFixed(0)} mV)${eq}`;
       tr.insertCell().textContent = b.crossChannelNote;
@@ -1646,7 +1952,7 @@ function renderFindingsTab() {
       const tdAct = tr.insertCell();
       const btnGo = document.createElement('button');
       btnGo.className = 'sm primary';
-      btnGo.textContent = 'İncele';
+      btnGo.textContent = isEn ? 'Inspect' : 'İncele';
       btnGo.onclick = e => {
         e.stopPropagation();
         zoomToBlock(b.frameNumber, b.startSampleNumber, b.endSampleNumber, b.startX, b.endX, b.channelIndex, b.maxAbsResSampleNumber);
@@ -1670,24 +1976,39 @@ function renderFindingsTab() {
 
     const tdCh = tr.insertCell();
     tdCh.className = item.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
-    tdCh.textContent = `${(item.channels || [item.channelName]).join('+')} (${CHANNEL_ROLE_LABELS[item.channelRole] || '—'})`;
+    tdCh.textContent = `${(item.channels || [item.channelName]).join('+')} (${getChannelRoleLabelText(item.channelRole, appLang, 'short')})`;
 
     const tdType = tr.insertCell();
-    const trigTag = item.groupedTriggerCount > 1 ? ` · ${item.groupedTriggerCount} tetik birleşti` : '';
+    const trigTag =
+      item.groupedTriggerCount > 1
+        ? isEn
+          ? ` · ${item.groupedTriggerCount} triggers merged`
+          : ` · ${item.groupedTriggerCount} tetik birleşti`
+        : '';
     tdType.innerHTML = `<strong>${item.categoryLabel}</strong><small style="color:#64748b">${trigTag}</small>`;
 
     const tdLoc = tr.insertCell();
-    tdLoc.textContent = `K${item.frameNumber} · #${item.startSampleNumber}–${item.endSampleNumber} (Tepe #${item.peakSampleNumber})`;
+    tdLoc.textContent = `${fPref}${item.frameNumber} · #${item.startSampleNumber}–${item.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${item.peakSampleNumber})`;
 
     const devMv = item.measuredDeviationMv ?? 0;
-    const lsbTxt = item.lsbEquivalent !== null ? `${item.lsbEquivalent.toFixed(1)} LSB` : 'LSB bilinmiyor';
+    const lsbTxt =
+      item.lsbEquivalent !== null
+        ? `${item.lsbEquivalent.toFixed(1)} LSB`
+        : isEn
+          ? 'LSB unknown'
+          : 'LSB bilinmiyor';
     const eqTxt = formatEquivSuffix(devMv, item.channelIndex);
     const tdDev = tr.insertCell();
     tdDev.innerHTML = `<strong>${devMv.toFixed(0)} mV</strong> (${lsbTxt})${eqTxt}`;
 
     const tdSep = tr.insertCell();
-    const baseTxt = item.baselineValueMv > 0 ? `${item.baselineRatio.toFixed(2)}× taban (${item.baselineValueMv.toFixed(0)} mV)` : '—';
-    tdSep.textContent = item.exceedsTolerance ? `${baseTxt} · Tolerans Üstü` : baseTxt;
+    const baseTxt =
+      item.baselineValueMv > 0
+        ? `${item.baselineRatio.toFixed(2)}× ${isEn ? 'baseline' : 'taban'} (${item.baselineValueMv.toFixed(0)} mV)`
+        : '—';
+    tdSep.textContent = item.exceedsTolerance
+      ? `${baseTxt} · ${isEn ? 'Above Tolerance' : 'Tolerans Üstü'}`
+      : baseTxt;
 
     const tdStroke = tr.insertCell();
     tdStroke.textContent = item.strokeRegionSummary || '—';
@@ -1695,7 +2016,7 @@ function renderFindingsTab() {
     const tdAct = tr.insertCell();
     const btnGo = document.createElement('button');
     btnGo.className = 'sm primary';
-    btnGo.textContent = 'İncele';
+    btnGo.textContent = isEn ? 'Inspect' : 'İncele';
     btnGo.onclick = e => {
       e.stopPropagation();
       zoomToFinding(item);
@@ -1704,7 +2025,7 @@ function renderFindingsTab() {
     const btnNote = document.createElement('button');
     btnNote.className = 'sm';
     btnNote.style.marginLeft = '4px';
-    btnNote.textContent = 'Not';
+    btnNote.textContent = isEn ? 'Note' : 'Not';
     btnNote.onclick = e => {
       e.stopPropagation();
       marks.push({
@@ -1716,8 +2037,8 @@ function renderFindingsTab() {
         endFrame: item.frameNumber,
         endSample: item.endSampleNumber,
         axisType: 'nominal_time_s',
-        verdict: `İnceleme (${item.categoryLabel})`,
-        note: `${item.channelName} K${item.frameNumber} #${item.startSampleNumber}-${item.endSampleNumber}: ${devMv.toFixed(0)} mV`
+        verdict: isEn ? `Review (${item.categoryLabel})` : `İnceleme (${item.categoryLabel})`,
+        note: `${item.channelName} ${fPref}${item.frameNumber} #${item.startSampleNumber}-${item.endSampleNumber}: ${devMv.toFixed(0)} mV`
       });
       renderMarksTable();
       plotDirty = true;
@@ -1726,19 +2047,19 @@ function renderFindingsTab() {
     const btnRpt = document.createElement('button');
     btnRpt.className = 'sm';
     btnRpt.style.marginLeft = '4px';
-    btnRpt.textContent = '+ Rapor';
-    btnRpt.title = 'Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle';
+    btnRpt.textContent = isEn ? '+ Report' : '+ Rapor';
+    btnRpt.title = isEn ? 'Add this inspection zone to the PDF report queue' : 'Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle';
     btnRpt.onclick = e => {
       e.stopPropagation();
       addTemporalFindingToReport(item);
-      btnRpt.textContent = '✓ Eklendi';
+      btnRpt.textContent = isEn ? '✓ Added' : '✓ Eklendi';
     };
 
     const btnDet = document.createElement('button');
     btnDet.className = 'sm';
     btnDet.style.marginLeft = '4px';
     btnDet.textContent = expandedDetailIds.has(item.id) ? '▲' : 'ⓘ';
-    btnDet.title = 'Teknik ayrıntıyı aç/kapa';
+    btnDet.title = isEn ? 'Toggle technical details' : 'Teknik ayrıntıyı aç/kapa';
     btnDet.onclick = e => {
       e.stopPropagation();
       if (expandedDetailIds.has(item.id)) expandedDetailIds.delete(item.id);
@@ -1756,10 +2077,10 @@ function renderFindingsTab() {
       const dtd = dtr.insertCell();
       dtd.colSpan = 8;
       dtd.innerHTML =
-        `<strong>Neden:</strong> ${item.suspicionReason} · ` +
-        `<strong>Ölçekler:</strong> ${(item.scalesMatched || []).join(', ') || '—'} · ` +
-        `<strong>Diğer Kanal:</strong> ${item.otherChannelBehavior || '—'} · ` +
-        `<strong>Güvenilirlik:</strong> ${item.confidenceNote}`;
+        `<strong>${isEn ? 'Reason:' : 'Neden:'}</strong> ${item.suspicionReason} · ` +
+        `<strong>${isEn ? 'Scales:' : 'Ölçekler:'}</strong> ${(item.scalesMatched || []).join(', ') || '—'} · ` +
+        `<strong>${isEn ? 'Other Channel:' : 'Diğer Kanal:'}</strong> ${item.otherChannelBehavior || '—'} · ` +
+        `<strong>${isEn ? 'Confidence:' : 'Güvenilirlik:'}</strong> ${item.confidenceNote}`;
       tbody.append(dtr);
     }
   }
@@ -1770,13 +2091,18 @@ function renderFindingsTab() {
     td.colSpan = 8;
     td.textContent =
       tierMode === 'priority' && scan.findings.length > 0
-        ? `Yüksek veya orta öncelikli bulgu yok (${scan.findings.length} düşük öncelikli gözlem mevcut — 'Tüm Bulgular' filtresiyle görüntüleyebilirsiniz).`
-        : 'Seçili filtrelerde bulgu bulunmadı.';
+        ? isEn
+          ? `No high or medium priority findings (${scan.findings.length} low-priority observation(s) available — switch filter to 'All Findings' to inspect).`
+          : `Yüksek veya orta öncelikli bulgu yok (${scan.findings.length} düşük öncelikli gözlem mevcut — 'Tüm Bulgular' filtresiyle görüntüleyebilirsiniz).`
+        : isEn
+          ? 'No findings match the selected filters.'
+          : 'Seçili filtrelerde bulgu bulunmadı.';
   }
 }
 
 function renderFlagsTable() {
   if (!session) return;
+  const isEn = appLang === 'en';
   const tb = $('flags').querySelector('tbody');
   tb.replaceChildren();
 
@@ -1790,7 +2116,7 @@ function renderFlagsTable() {
     const td = document.createElement('td');
     const b = document.createElement('button');
     b.className = 'sm';
-    b.textContent = 'Geçişe Git';
+    b.textContent = isEn ? 'Jump to Boundary' : 'Geçişe Git';
     b.onclick = () => zoomFrame(f.i, true);
     td.append(b);
     tr.append(td);
@@ -1801,13 +2127,18 @@ function renderFlagsTable() {
     const tr = tb.insertRow();
     const td = tr.insertCell();
     td.colSpan = 4;
-    td.textContent = 'Kareler arasında dikey ölçek (V/div), ofset veya zaman sayacı boşluğu saptanmadı.';
+    td.textContent = isEn
+      ? 'No vertical scale (V/div), offset, or timestamp gap changes detected between frames.'
+      : 'Kareler arasında dikey ölçek (V/div), ofset veya zaman sayacı boşluğu saptanmadı.';
   }
 }
 
 function renderMarksTable() {
+  const isEn = appLang === 'en';
   const tb = $('events').querySelector('tbody');
   tb.replaceChildren();
+  const fPref = isEn ? 'F' : 'K';
+  const verdictDisplayMap = (UI_I18N[appLang] && UI_I18N[appLang].options && UI_I18N[appLang].options.markVerdict) || {};
 
   for (let i = 0; i < marks.length; i++) {
     const m = marks[i];
@@ -1815,28 +2146,29 @@ function renderMarksTable() {
     tr.insertCell().textContent = `${m.a.toFixed(3)} – ${m.b.toFixed(3)} s`;
     tr.insertCell().textContent =
       m.startFrame && m.endFrame
-        ? `${m.channel || 'CH1+CH2'} · K${m.startFrame} (#${m.startSample}) → K${m.endFrame} (#${m.endSample})`
+        ? `${m.channel || 'CH1+CH2'} · ${fPref}${m.startFrame} (#${m.startSample}) → ${fPref}${m.endFrame} (#${m.endSample})`
         : m.channel || '—';
 
     const tdVerdict = tr.insertCell();
     const selVerdict = document.createElement('select');
-    for (const vOpt of [
-      'İnceleme Adayı',
-      'Şüpheli Temas / Noise',
-      'Tekrarlanan Strok Bölgesi',
-      'Kayıt / Cihaz Ayar Artefaktı',
-      'Normal Değişim',
-      'Çözüldü'
-    ]) {
+    const baseOpts = [
+      ['İnceleme Adayı', verdictDisplayMap['İnceleme Adayı'] || 'İnceleme Adayı'],
+      ['Şüpheli Temas / Noise', verdictDisplayMap['Şüpheli Temas / Noise'] || 'Şüpheli Temas / Noise'],
+      ['Tekrarlanan Strok Bölgesi', verdictDisplayMap['Tekrarlanan Strok Bölgesi'] || 'Tekrarlanan Strok Bölgesi'],
+      ['Kayıt / Cihaz Ayar Artefaktı', verdictDisplayMap['Kayıt / Cihaz Ayar Artefaktı'] || 'Kayıt / Cihaz Ayar Artefaktı'],
+      ['Normal Değişim', verdictDisplayMap['Normal Değişim'] || 'Normal Değişim'],
+      ['Çözüldü', isEn ? 'Resolved' : 'Çözüldü']
+    ];
+    for (const [val, lbl] of baseOpts) {
       const o = document.createElement('option');
-      o.value = vOpt;
-      o.textContent = vOpt;
+      o.value = val;
+      o.textContent = lbl;
       selVerdict.append(o);
     }
     if (!Array.from(selVerdict.options).some(o => o.value === m.verdict)) {
       const o = document.createElement('option');
-      o.value = m.verdict || 'İnceleme Notu';
-      o.textContent = m.verdict || 'İnceleme Notu';
+      o.value = m.verdict || (isEn ? 'Inspection Note' : 'İnceleme Notu');
+      o.textContent = m.verdict || (isEn ? 'Inspection Note' : 'İnceleme Notu');
       selVerdict.append(o);
     }
     selVerdict.value = m.verdict || 'İnceleme Adayı';
@@ -1858,7 +2190,7 @@ function renderMarksTable() {
     const td = tr.insertCell();
     const btnGo = document.createElement('button');
     btnGo.className = 'sm';
-    btnGo.textContent = 'Git';
+    btnGo.textContent = isEn ? 'Go' : 'Git';
     btnGo.onclick = async () => {
       await switchTab('review');
       await zoomX(m.a, m.b);
@@ -1867,12 +2199,12 @@ function renderMarksTable() {
     const btnDel = document.createElement('button');
     btnDel.className = 'sm';
     btnDel.style.marginLeft = '4px';
-    btnDel.textContent = 'Sil';
+    btnDel.textContent = isEn ? 'Delete' : 'Sil';
     btnDel.onclick = async () => {
       marks.splice(i, 1);
       renderMarksTable();
       if (activeTab === 'review') {
-        await Plotly.relayout('plot', { shapes: buildShapes() });
+        await runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
       } else {
         plotDirty = true;
       }
@@ -1884,7 +2216,7 @@ function renderMarksTable() {
     const tr = tb.insertRow();
     const td = tr.insertCell();
     td.colSpan = 5;
-    td.textContent = 'Henüz manuel inceleme işareti eklenmedi.';
+    td.textContent = isEn ? 'No manual inspection marks added yet.' : 'Henüz manuel inceleme işareti eklenmedi.';
   }
 }
 
@@ -1895,9 +2227,7 @@ async function refreshPlotPreservingViewport() {
     return;
   }
   const traces = buildTraces();
-  changingPlot = true;
-  await Plotly.react('plot', traces, buildPlotLayout(), PLOTLY_CONFIG);
-  changingPlot = false;
+  await runWithPlotLock(() => Plotly.react('plot', traces, buildPlotLayout(), PLOTLY_CONFIG));
   plotDirty = false;
   updateCompactSummaryStrip();
 }
@@ -1925,24 +2255,24 @@ async function switchTab(tabName) {
     } else {
       const p = $('plot');
       if (p && p._fullLayout) {
-        changingPlot = true;
-        await Plotly.Plots.resize(p);
-        const rel = {
-          'xaxis.range': view,
-          'xaxis.autorange': false,
-          'yaxis.range': yrange,
-          'yaxis.autorange': false
-        };
-        if (y2range) {
-          rel['yaxis2.range'] = y2range;
-          rel['yaxis2.autorange'] = false;
-        }
-        if ($('upperAxisMode').value === 'dual') {
-          rel['yaxis3.range'] = yrangeCh2Dual;
-          rel['yaxis3.autorange'] = false;
-        }
-        await Plotly.relayout(p, rel);
-        changingPlot = false;
+        await runWithPlotLock(async () => {
+          await Plotly.Plots.resize(p);
+          const rel = {
+            'xaxis.range': view,
+            'xaxis.autorange': false,
+            'yaxis.range': yrange,
+            'yaxis.autorange': false
+          };
+          if (y2range) {
+            rel['yaxis2.range'] = y2range;
+            rel['yaxis2.autorange'] = false;
+          }
+          if ($('upperAxisMode').value === 'dual') {
+            rel['yaxis3.range'] = yrangeCh2Dual;
+            rel['yaxis3.autorange'] = false;
+          }
+          await Plotly.relayout(p, rel);
+        });
       }
     }
   }
@@ -2066,9 +2396,7 @@ function attachCustomPlotMouseInteractions(plotEl) {
         }
       }
 
-      changingPlot = true;
-      await Plotly.relayout(plotEl, relayoutPayload);
-      changingPlot = false;
+      await runWithPlotLock(() => Plotly.relayout(plotEl, relayoutPayload));
 
       if (doX && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
         await refreshPlotPreservingViewport();
@@ -2079,41 +2407,129 @@ function attachCustomPlotMouseInteractions(plotEl) {
     { passive: false }
   );
 
-  // Prevent Chromium middle-button autoscroll & handle middle-button Pan + band click detection
-  plotEl.addEventListener('mousedown', e => {
-    if (e.button === 1) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!session) return;
-      const geo = getPlotSubplotGeometry(plotEl, e.clientX, e.clientY);
-      if (!geo) return;
+  async function applyPanAtClient(clientX, clientY) {
+    if (!panState || !session) return;
+    const dxPx = clientX - panState.startClientX;
+    const dyPx = clientY - panState.startClientY;
 
-      const curY2 =
-        y2range ||
-        (geo.ya2 && Array.isArray(geo.ya2.range) ? [Number(geo.ya2.range[0]), Number(geo.ya2.range[1])] : [0, 200]);
-
-      panState = {
-        startClientX: e.clientX,
-        startClientY: e.clientY,
-        startView: [...view],
-        targetPanel: geo.targetPanel,
-        startY: geo.targetPanel === 'lower' ? [...curY2] : [...yrange],
-        startYDual: [...yrangeCh2Dual],
-        xLen: Math.max(1, geo.xa._length),
-        yLen: Math.max(1, geo.activeYa._length)
-      };
-      document.body.style.userSelect = 'none';
-    } else if (e.button === 0) {
-      leftDragStart = { x: e.clientX, y: e.clientY };
+    const xSpan = panState.startView[1] - panState.startView[0];
+    const dxData = -(dxPx / panState.xLen) * xSpan;
+    let nx0 = panState.startView[0] + dxData;
+    let nx1 = panState.startView[1] + dxData;
+    const maxExt = session.extent[1];
+    if (nx0 < 0) {
+      nx1 = Math.min(maxExt, nx1 - nx0);
+      nx0 = 0;
+    } else if (nx1 > maxExt) {
+      nx0 = Math.max(0, nx0 - (nx1 - maxExt));
+      nx1 = maxExt;
     }
-  });
+    view = [nx0, nx1];
 
-  plotEl.addEventListener('auxclick', e => {
-    if (e.button === 1) {
-      e.preventDefault();
-      e.stopPropagation();
+    const ySpan = panState.startY[1] - panState.startY[0];
+    const dyData = (dyPx / panState.yLen) * ySpan;
+    const ny0 = panState.startY[0] + dyData;
+    const ny1 = panState.startY[1] + dyData;
+
+    const update = {
+      'xaxis.range': view,
+      'xaxis.autorange': false
+    };
+
+    if (panState.targetPanel === 'lower') {
+      y2range = [ny0, ny1];
+      update['yaxis2.range'] = y2range;
+      update['yaxis2.autorange'] = false;
+    } else {
+      yrange = [ny0, ny1];
+      $('ymin').value = yrange[0].toFixed(4);
+      $('ymax').value = yrange[1].toFixed(4);
+      update['yaxis.range'] = yrange;
+      update['yaxis.autorange'] = false;
+      if ($('upperAxisMode').value === 'dual') {
+        const y3Span = panState.startYDual[1] - panState.startYDual[0];
+        const dy3 = (dyPx / panState.yLen) * y3Span;
+        yrangeCh2Dual = [panState.startYDual[0] + dy3, panState.startYDual[1] + dy3];
+        update['yaxis3.range'] = yrangeCh2Dual;
+        update['yaxis3.autorange'] = false;
+      }
     }
-  });
+
+    await runWithPlotLock(() => Plotly.relayout(plotEl, update));
+    updateCompactSummaryStrip();
+  }
+
+  function clearMiddlePanState() {
+    if (panRafId) {
+      cancelAnimationFrame(panRafId);
+      panRafId = 0;
+    }
+    panState = null;
+    pendingPanClient = null;
+    plotEl.classList.remove('is-middle-panning');
+    document.body.style.userSelect = '';
+  }
+
+  // Capture-phase intercept BEFORE Plotly's .nsewdrag listener so middle-button ONLY pans.
+  // Do NOT call preventDefault() on pointerdown — in Chromium, preventDefault() on pointerdown suppresses
+  // compatibility mousedown/mousemove events; stopping propagation here blocks Plotly while mousedown prevents autoscroll.
+  plotEl.addEventListener(
+    'pointerdown',
+    e => {
+      if (e.button === 1) {
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    },
+    { capture: true }
+  );
+
+  plotEl.addEventListener(
+    'mousedown',
+    e => {
+      if (e.button === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (!session) return;
+        const geo = getPlotSubplotGeometry(plotEl, e.clientX, e.clientY);
+        if (!geo) return;
+
+        const curY2 =
+          y2range ||
+          (geo.ya2 && Array.isArray(geo.ya2.range) ? [Number(geo.ya2.range[0]), Number(geo.ya2.range[1])] : [0, 200]);
+
+        panState = {
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startView: [...view],
+          targetPanel: geo.targetPanel,
+          startY: geo.targetPanel === 'lower' ? [...curY2] : [...yrange],
+          startYDual: [...yrangeCh2Dual],
+          xLen: Math.max(1, geo.xa._length),
+          yLen: Math.max(1, geo.activeYa._length)
+        };
+        pendingPanClient = { x: e.clientX, y: e.clientY };
+        plotEl.classList.add('is-middle-panning');
+        document.body.style.userSelect = 'none';
+      } else if (e.button === 0) {
+        leftDragStart = { x: e.clientX, y: e.clientY };
+      }
+    },
+    { capture: true }
+  );
+
+  plotEl.addEventListener(
+    'auxclick',
+    e => {
+      if (e.button === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    },
+    { capture: true }
+  );
 
   window.addEventListener('mousemove', e => {
     if (!panState) return;
@@ -2123,72 +2539,41 @@ function attachCustomPlotMouseInteractions(plotEl) {
     panRafId = requestAnimationFrame(async () => {
       panRafId = 0;
       if (!panState || !pendingPanClient || !session) return;
-      const dxPx = pendingPanClient.x - panState.startClientX;
-      const dyPx = pendingPanClient.y - panState.startClientY;
-
-      const xSpan = panState.startView[1] - panState.startView[0];
-      const dxData = -(dxPx / panState.xLen) * xSpan;
-      let nx0 = panState.startView[0] + dxData;
-      let nx1 = panState.startView[1] + dxData;
-      const maxExt = session.extent[1];
-      if (nx0 < 0) {
-        nx1 = Math.min(maxExt, nx1 - nx0);
-        nx0 = 0;
-      } else if (nx1 > maxExt) {
-        nx0 = Math.max(0, nx0 - (nx1 - maxExt));
-        nx1 = maxExt;
-      }
-      view = [nx0, nx1];
-
-      const ySpan = panState.startY[1] - panState.startY[0];
-      const dyData = (dyPx / panState.yLen) * ySpan;
-      const ny0 = panState.startY[0] + dyData;
-      const ny1 = panState.startY[1] + dyData;
-
-      const update = {
-        'xaxis.range': view,
-        'xaxis.autorange': false
-      };
-
-      if (panState.targetPanel === 'lower') {
-        y2range = [ny0, ny1];
-        update['yaxis2.range'] = y2range;
-        update['yaxis2.autorange'] = false;
-      } else {
-        yrange = [ny0, ny1];
-        $('ymin').value = yrange[0].toFixed(4);
-        $('ymax').value = yrange[1].toFixed(4);
-        update['yaxis.range'] = yrange;
-        update['yaxis.autorange'] = false;
-        if ($('upperAxisMode').value === 'dual') {
-          const y3Span = panState.startYDual[1] - panState.startYDual[0];
-          const dy3 = (dyPx / panState.yLen) * y3Span;
-          yrangeCh2Dual = [panState.startYDual[0] + dy3, panState.startYDual[1] + dy3];
-          update['yaxis3.range'] = yrangeCh2Dual;
-          update['yaxis3.autorange'] = false;
-        }
-      }
-
-      changingPlot = true;
-      await Plotly.relayout(plotEl, update);
-      changingPlot = false;
-      updateCompactSummaryStrip();
+      await applyPanAtClient(pendingPanClient.x, pendingPanClient.y);
     });
   });
 
-  window.addEventListener('mouseup', async e => {
-    if (e.button === 1 && panState) {
-      e.preventDefault();
-      panState = null;
-      pendingPanClient = null;
-      document.body.style.userSelect = '';
-      if (session && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
-        await refreshPlotPreservingViewport();
-      } else {
-        updateCompactSummaryStrip();
+  window.addEventListener(
+    'mouseup',
+    async e => {
+      if (e.button === 0 && leftDragStart) {
+        // Clear leftDragStart right after this mouseup/click turn so a box-zoom drag that suppresses 'click' never leaves stale coordinates
+        setTimeout(() => {
+          leftDragStart = null;
+        }, 0);
       }
-    }
-  });
+      if (e.button === 1 && panState) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        const finalPos = pendingPanClient || { x: e.clientX, y: e.clientY };
+        if (panRafId) {
+          cancelAnimationFrame(panRafId);
+          panRafId = 0;
+        }
+        await applyPanAtClient(finalPos.x, finalPos.y);
+        clearMiddlePanState();
+        if (session && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
+          await refreshPlotPreservingViewport();
+        } else {
+          updateCompactSummaryStrip();
+        }
+      }
+    },
+    { capture: true }
+  );
+
+  window.addEventListener('blur', clearMiddlePanState);
 
   // Clicking anywhere inside a translucent suspected-region band zooms right to that band
   plotEl.addEventListener('click', async e => {
@@ -2223,6 +2608,54 @@ function attachCustomPlotMouseInteractions(plotEl) {
   });
 }
 
+function formatEmptyPlotLayout() {
+  const tr = t();
+  const lm = getLowerModeMeta($('lowerMode') ? $('lowerMode').value : 'variation', appLang);
+  const isEn = appLang === 'en';
+  return {
+    paper_bgcolor: '#ffffff',
+    plot_bgcolor: '#ffffff',
+    margin: { l: 62, r: 16, t: 26, b: 40 },
+    xaxis: { title: isEn ? 'Nominal recording time (s)' : 'Nominal kayıt süresi (s)', range: [0, 1], gridcolor: '#e2e8f0' },
+    yaxis: { domain: [0.32, 1], title: isEn ? 'Voltage (V)' : 'Gerilim (V)', range: [0, 10], gridcolor: '#e2e8f0' },
+    yaxis2: { domain: [0, 0.24], title: lm.yAxisTitle, range: [0, 200], gridcolor: '#e2e8f0' },
+    annotations: [
+      {
+        xref: 'paper',
+        yref: 'paper',
+        x: 0.5,
+        y: 0.65,
+        showarrow: false,
+        text: tr.emptyPlotText,
+        font: { size: 15, color: '#475569' }
+      }
+    ]
+  };
+}
+
+async function renderEmptyNoFileState() {
+  const tr = t();
+  const demoSel = $('demo');
+  if (demoSel) {
+    demoSel.replaceChildren();
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = tr.demoWorkOpt;
+    demoSel.append(emptyOpt);
+  }
+  if ($('demoWrap')) {
+    $('demoWrap').style.display = 'none';
+  }
+  $('sourceBadge').className = 'badge badge-status';
+  $('sourceBadge').textContent = tr.badgeWaiting;
+  $('compactChannelStrip').textContent = tr.emptyStripText;
+  if ($('clueCountBadge')) {
+    $('clueCountBadge').textContent = '0';
+  }
+  updateProductSummary();
+  await runWithPlotLock(() => Plotly.react('plot', [], formatEmptyPlotLayout(), PLOTLY_CONFIG));
+}
+
 function ensurePlotListeners() {
   if (plotListenersAttached) return;
   const plotEl = $('plot');
@@ -2231,7 +2664,7 @@ function ensurePlotListeners() {
   attachCustomPlotMouseInteractions(plotEl);
 
   plotEl.on('plotly_relayout', async e => {
-    if (changingPlot || !session) return;
+    if (changingPlotDepth > 0 || !session) return;
     let xChanged = false;
     if (e['xaxis.autorange']) {
       view = session.extent.slice();
@@ -2301,6 +2734,7 @@ function ensurePlotListeners() {
         (cand.peakSampleNumber || cand.startSampleNumber) - 1
       );
       if (info) {
+        $('hoverReadout').dataset.hasData = '1';
         $('hoverReadout').innerHTML =
           `<strong>[${cand.categoryLabel}]</strong> ` + formatPointInspectorHtml(info);
       }
@@ -2312,6 +2746,7 @@ function ensurePlotListeners() {
       const sampleMid = Math.floor((sStart - 1 + sEnd - 1) / 2);
       const info = session.inspectPoint(chIdx, frameNum - 1, sampleMid);
       if (info) {
+        $('hoverReadout').dataset.hasData = '1';
         $('hoverReadout').innerHTML = formatPointInspectorHtml(info);
       }
       return;
@@ -2322,6 +2757,7 @@ function ensurePlotListeners() {
       const sampleIdx = pt.customdata % 10000;
       const info = session.inspectPoint(chIdx, frameIdx, sampleIdx);
       if (info) {
+        $('hoverReadout').dataset.hasData = '1';
         $('hoverReadout').innerHTML = formatPointInspectorHtml(info);
       }
     }
@@ -2363,14 +2799,19 @@ function ensurePlotListeners() {
         cursorMode = null;
         $('cursorABtn').classList.remove('active-mode');
         updateCursorReadout();
-        await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+        await runWithPlotLock(() =>
+          Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
+        );
       } else if (targetCursor === 'B') {
         cursorB = info;
         cursorMode = null;
         $('cursorBBtn').classList.remove('active-mode');
         updateCursorReadout();
-        await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+        await runWithPlotLock(() =>
+          Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
+        );
       } else {
+        $('hoverReadout').dataset.hasData = '1';
         $('hoverReadout').innerHTML = formatPointInspectorHtml(info);
         const bSize = session.blockSize;
         const blockStart = Math.floor(sampleIdx / bSize) * bSize;
@@ -2433,7 +2874,8 @@ async function loadRecording(recording) {
     blockSize: chosenBlockSize,
     scannerOptions: getCurrentScannerOptionsFromDom(),
     productConfig: getCurrentProductConfigFromDom(),
-    referenceProfile: activeRef
+    referenceProfile: activeRef,
+    lang: appLang
   });
 
   visibleChannels = [true, true];
@@ -2480,9 +2922,7 @@ async function loadRecording(recording) {
   $('ymax').value = yrange[1].toFixed(4);
 
   if (activeTab === 'review') {
-    changingPlot = true;
-    await Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG);
-    changingPlot = false;
+    await runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
     plotDirty = false;
   } else {
     plotDirty = true;
@@ -2511,7 +2951,11 @@ async function handleUserFile(file) {
     const isRec = /\.rec$/i.test(file.name);
     const isCsv = /\.csv$/i.test(file.name);
     if (!isRec && !isCsv) {
-      throw new Error(`Desteklenmeyen dosya uzantısı ("${file.name}"). Yalnızca .REC ve .CSV dosyaları desteklenir.`);
+      throw new Error(
+        appLang === 'en'
+          ? `Unsupported file extension ("${file.name}"). Only .REC and .CSV files are supported.`
+          : `Desteklenmeyen dosya uzantısı ("${file.name}"). Yalnızca .REC ve .CSV dosyaları desteklenir.`
+      );
     }
     const parsed = isRec
       ? parseREC(await file.arrayBuffer(), file.name, { isDemo: false })
@@ -2527,8 +2971,73 @@ async function handleUserFile(file) {
 export async function initApp() {
   applySettingsToDom(loadStoredSettings());
 
+  const notifyHostLanguage = lang => {
+    if (window.chrome && window.chrome.webview) {
+      try {
+        window.chrome.webview.postMessage({ type: 'lang-changed', lang });
+      } catch (_) {}
+    }
+  };
+
+  async function setAppLanguage(nextLang, { persist = true, syncHelp = true, force = false } = {}) {
+    const normalized = normalizeLang(nextLang);
+    if (!force && normalized === appLang) return;
+    appLang = normalized;
+    reportModalLang = appLang;
+    applyStaticUiTranslations(appLang);
+    renderRefProfileOptions($('refProfileSelect') ? $('refProfileSelect').value : '');
+    updateAxisToggleLabel();
+    if (syncHelp && helpController) {
+      helpController.setLanguage(appLang, { notify: false });
+    }
+    notifyHostLanguage(appLang);
+
+    if (session) {
+      session.setLanguage(appLang);
+      if (selectedCandidate) {
+        selectedCandidate = getAllFindings().find(x => x.id === selectedCandidate.id) || selectedCandidate;
+      }
+      syncCalibrationReadout();
+      updateMetadataAndHeader();
+      renderFlagsTable();
+      renderMarksTable();
+      renderFindingsTab();
+      updateCursorReadout();
+      showCandidateCard(selectedCandidate);
+      if ($('hoverReadout') && $('hoverReadout').dataset.hasData) {
+        delete $('hoverReadout').dataset.hasData;
+        $('hoverReadout').textContent = t().hoverDefault;
+      }
+      renderSampleInspector(
+        inspectedNeighborhood.frameIndex,
+        inspectedNeighborhood.startSampleIndex,
+        inspectedNeighborhood.count,
+        inspectedNeighborhood.peakSampleNumber
+      );
+      updateCompactSummaryStrip();
+      await refreshPlotPreservingViewport();
+      if ($('reportModalBackdrop') && $('reportModalBackdrop').classList.contains('open')) {
+        renderReportModalContent();
+      }
+    } else {
+      await renderEmptyNoFileState();
+    }
+
+    if (persist) {
+      persistSettings();
+    }
+  }
+
   // Tab Navigation & Help Manual Modal (Preserves active recording, zoom viewport, visibility, selection)
-  const helpController = initHelpManualController($);
+  helpController = initHelpManualController($, nextLang => {
+    void setAppLanguage(nextLang, { syncHelp: false });
+  });
+  helpController.setLanguage(appLang, { notify: false });
+  notifyHostLanguage(appLang);
+
+  if ($('appLangTrBtn')) $('appLangTrBtn').onclick = () => setAppLanguage('tr');
+  if ($('appLangEnBtn')) $('appLangEnBtn').onclick = () => setAppLanguage('en');
+
   $('tabBtnReview').onclick = () => switchTab('review');
   $('tabBtnFindings').onclick = () => switchTab('findings');
   $('tabBtnInfo').onclick = () => switchTab('info');
@@ -2594,6 +3103,7 @@ export async function initApp() {
       await applyAllSettingsFromModal();
       syncCalibrationReadout();
     }
+    await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, syncHelp: true, force: true });
   };
 
   // Topbar Product / Stroke Quick Selector
@@ -2689,6 +3199,7 @@ export async function initApp() {
     if (!session || !selectedCandidate) return;
     const item = selectedCandidate;
     const devMv = item.measuredDeviationMv ?? item.deltaMv ?? 0;
+    const fTag = appLang === 'en' ? 'F' : 'K';
     marks.push({
       a: item.startX,
       b: item.endX,
@@ -2698,18 +3209,18 @@ export async function initApp() {
       endFrame: item.frameNumber,
       endSample: item.endSampleNumber,
       axisType: 'nominal_time_s',
-      verdict: `İnceleme Adayı (${item.categoryLabel})`,
-      note: `${item.channelName} K${item.frameNumber} #${item.peakSampleNumber}: ${devMv.toFixed(0)} mV`
+      verdict: `${t().options.markVerdict['İnceleme Adayı']} (${item.categoryLabel})`,
+      note: `${item.channelName} ${fTag}${item.frameNumber} #${item.peakSampleNumber}: ${devMv.toFixed(0)} mV`
     });
     renderMarksTable();
-    Plotly.relayout('plot', { shapes: buildShapes() });
+    void runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
   };
   $('candCardAddReportBtn').onclick = () => {
     if (!session || !selectedCandidate) return;
     addTemporalFindingToReport(selectedCandidate);
-    $('candCardAddReportBtn').textContent = '✓ Raporda';
+    $('candCardAddReportBtn').textContent = t().candCardAddReportDone;
     setTimeout(() => {
-      $('candCardAddReportBtn').textContent = '📋 Rapora Ekle';
+      $('candCardAddReportBtn').textContent = t().candCardAddReportBtn;
     }, 1200);
   };
 
@@ -2773,17 +3284,11 @@ export async function initApp() {
     }
   };
 
-  $('applyDiv').onclick = async () => {
-    const div = Number($('viewDiv').value);
-    const center = Number($('viewCenter').value);
-    const divCount = Number($('viewDivCount').value) || 8;
-    if (!(div > 0) || !Number.isFinite(center)) return;
-    const halfSpan = (divCount / 2) * div;
-    await setY([center - halfSpan, center + halfSpan], {
-      tickmode: 'linear',
-      dtick: div,
-      tick0: center
-    });
+  $('applyDiv').onclick = applyDisplayScale;
+  $('viewDiv').onchange = applyDisplayScale;
+  $('viewDivCount').onchange = () => {
+    persistSettings();
+    return applyDisplayScale();
   };
 
   // Instant Setting Live Updates
@@ -2799,8 +3304,11 @@ export async function initApp() {
     persistSettings();
   };
   $('bounds').onchange = () => {
-    if (activeTab === 'review') Plotly.relayout('plot', { shapes: buildShapes() });
-    else plotDirty = true;
+    if (activeTab === 'review') {
+      void runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
+    } else {
+      plotDirty = true;
+    }
     persistSettings();
   };
   $('showCluePins').onchange = () => {
@@ -2848,7 +3356,9 @@ export async function initApp() {
     $('cursorABtn').classList.remove('active-mode');
     $('cursorBBtn').classList.remove('active-mode');
     updateCursorReadout();
-    await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
+    await runWithPlotLock(() =>
+      Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
+    );
   };
 
   // Manual Calibration Controls in Settings Modal
@@ -2889,7 +3399,8 @@ export async function initApp() {
       renderFindingsTab();
       await refreshPlotPreservingViewport();
     } catch (err) {
-      $('err').textContent = `CSV doğrulama hatası: ${err.message}`;
+      $('err').textContent =
+        appLang === 'en' ? `CSV validation error: ${err.message}` : `CSV doğrulama hatası: ${err.message}`;
     }
   };
 
@@ -2912,8 +3423,9 @@ export async function initApp() {
   };
   $('markSaveBtn').onclick = async () => {
     if (!session) return;
-    const note = $('markNoteInput').value.trim() || 'İncelenecek bölge';
-    const verdict = $('markVerdict').value;
+    const note = $('markNoteInput').value.trim() || t().markNoteDefault;
+    const verdictRaw = $('markVerdict').value;
+    const verdict = (t().options.markVerdict && t().options.markVerdict[verdictRaw]) || verdictRaw;
     const locStart = locateByNominalX(session.windows, view[0]);
     const locEnd = locateByNominalX(session.windows, view[1]);
     marks.push({
@@ -2931,7 +3443,7 @@ export async function initApp() {
     $('markForm').classList.remove('open');
     renderMarksTable();
     if (activeTab === 'review') {
-      await Plotly.relayout('plot', { shapes: buildShapes() });
+      await runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
     } else {
       plotDirty = true;
     }
@@ -2998,7 +3510,10 @@ export async function initApp() {
     if (!session) return;
     closeExportPopover();
     if (scope === 'selected' && !selectedCandidate) {
-      $('err').textContent = 'Seçili bölge dışa aktarma için önce "◀ Bulgu / Bulgu ▶" veya grafikteki kırmızı/turuncu bir inceleme bandını seçin.';
+      $('err').textContent =
+        appLang === 'en'
+          ? 'To export a selected region, first click "◀ Finding / Finding ▶" or select a highlighted inspection band on the plot.'
+          : 'Seçili bölge dışa aktarma için önce "◀ Bulgu / Bulgu ▶" veya grafikteki kırmızı/turuncu bir inceleme bandını seçin.';
       return;
     }
     try {
@@ -3014,19 +3529,22 @@ export async function initApp() {
         cursorA,
         cursorB,
         userNote: selMark ? `${selMark.verdict}: ${selMark.note}` : '',
-        lang: 'tr'
+        lang: appLang
       });
 
       const opts = { cursorA, cursorB };
       if (format === 'png') {
         const blob = await generateEvidencePngBlob(Plotly, session, model, opts);
-        triggerBlobDownload(blob, `${baseName}_${scope}_kanit.png`);
+        const pngName = appLang === 'en' ? `${baseName}_${scope}_evidence.png` : `${baseName}_${scope}_kanit.png`;
+        triggerBlobDownload(blob, pngName);
       } else {
         const blob = await generateEvidencePdfBlob(Plotly, session, model, opts);
-        triggerBlobDownload(blob, `${baseName}_inceleme_kaniti.pdf`);
+        const pdfName = appLang === 'en' ? `${baseName}_inspection_evidence.pdf` : `${baseName}_inceleme_kaniti.pdf`;
+        triggerBlobDownload(blob, pdfName);
       }
     } catch (err) {
-      $('err').textContent = `Dışa aktarma hatası: ${err.message || err}`;
+      $('err').textContent =
+        appLang === 'en' ? `Export error: ${err.message || err}` : `Dışa aktarma hatası: ${err.message || err}`;
     }
   }
 
@@ -3057,8 +3575,9 @@ export async function initApp() {
         ? '📑 Technical Waveform Inspection Report Builder'
         : '📑 Teknik İnceleme Raporu Hazırlama';
     $('reportProductSummaryBar').textContent =
-      `${model.fileName} · Model: ${model.product.modelPart} · Seri: ${model.product.serialPart} · ` +
-      `Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
+      reportModalLang === 'en'
+        ? `${model.fileName} · Model: ${model.product.modelPart} · Serial: ${model.product.serialPart} · Stroke: ${model.product.strokePart} · Output: ${model.product.rangeText}`
+        : `${model.fileName} · Model: ${model.product.modelPart} · Seri: ${model.product.serialPart} · Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
 
     const listEl = $('reportItemsList');
     listEl.replaceChildren();
@@ -3083,7 +3602,7 @@ export async function initApp() {
         title.textContent = `${idx + 1}. ${it.headline}`;
         const rm = document.createElement('button');
         rm.className = 'sm';
-        rm.textContent = 'Kaldır';
+        rm.textContent = reportModalLang === 'en' ? 'Remove' : 'Kaldır';
         rm.onclick = () => {
           reportItems.splice(idx, 1);
           updateReportQueueButtons();
@@ -3093,13 +3612,18 @@ export async function initApp() {
 
         const sub = document.createElement('div');
         sub.className = 'hint';
-        const passPart = it.passCountLabel || (it.passCount ? `${it.passCount} geçiş` : 'Geçiş sayısı belirlenemedi');
+        const passPart =
+          it.passCountLabel || formatPassCountLabelText(it.passStatus || 'undetermined', it.passCount, reportModalLang);
+        const evUnit = reportModalLang === 'en' ? 'events' : 'olay';
         sub.textContent =
-          `${it.positionLabel} · ${it.maxDeviationMv.toFixed(0)} mV · ${it.occurrenceCount} olay / ${passPart} (${it.reliabilityLabel})`;
+          `${it.positionLabel} · ${it.maxDeviationMv.toFixed(0)} mV · ${it.occurrenceCount} ${evUnit} / ${passPart} (${it.reliabilityLabel})`;
 
         const noteInp = document.createElement('input');
         noteInp.type = 'text';
-        noteInp.placeholder = 'Bu bulgu için isteğe bağlı açıklama notu...';
+        noteInp.placeholder =
+          reportModalLang === 'en'
+            ? 'Optional descriptive note for this finding...'
+            : 'Bu bulgu için isteğe bağlı açıklama notu...';
         noteInp.value = rawRef.note || '';
         noteInp.onchange = () => {
           rawRef.note = noteInp.value;
@@ -3168,7 +3692,10 @@ export async function initApp() {
       const langSuffix = reportModalLang === 'en' ? 'inspection_report_en' : 'teknik_rapor_tr';
       triggerBlobDownload(blob, `${base}_${langSuffix}.pdf`);
     } catch (err) {
-      $('err').textContent = `Rapor oluşturma hatası: ${err.message || err}`;
+      $('err').textContent =
+        appLang === 'en'
+          ? `Report generation error: ${err.message || err}`
+          : `Rapor oluşturma hatası: ${err.message || err}`;
     }
   };
 
@@ -3185,7 +3712,9 @@ export async function initApp() {
   // Expose verification helper cleanly without unsafe eval
   window.__WF_TEST_HOOKS__ = {
     getSession: () => session,
-    generateEvidencePng: async (scope = 'visible') => {
+    getLanguage: () => appLang,
+    setLanguage: lang => setAppLanguage(lang),
+    generateEvidencePng: async (scope = 'visible', lang = appLang) => {
       if (!session) return null;
       const model = buildEvidenceModel(session, {
         scope,
@@ -3194,11 +3723,11 @@ export async function initApp() {
         lowerMode: $('lowerMode').value,
         cursorA,
         cursorB,
-        lang: 'tr'
+        lang
       });
       return await generateEvidencePngBlob(Plotly, session, model, { cursorA, cursorB });
     },
-    generateEvidencePdf: async () => {
+    generateEvidencePdf: async (lang = appLang) => {
       if (!session || !selectedCandidate) return null;
       const model = buildEvidenceModel(session, {
         scope: 'selected',
@@ -3207,7 +3736,7 @@ export async function initApp() {
         lowerMode: $('lowerMode').value,
         cursorA,
         cursorB,
-        lang: 'tr'
+        lang
       });
       return await generateEvidencePdfBlob(Plotly, session, model, { cursorA, cursorB });
     },
@@ -3215,7 +3744,7 @@ export async function initApp() {
       addVisibleRangeToReport();
       return reportItems.length;
     },
-    getEvidenceModel: (scope = 'visible') => {
+    getEvidenceModel: (scope = 'visible', lang = appLang) => {
       if (!session) return null;
       return buildEvidenceModel(session, {
         scope,
@@ -3224,10 +3753,10 @@ export async function initApp() {
         lowerMode: $('lowerMode').value,
         cursorA,
         cursorB,
-        lang: 'tr'
+        lang
       });
     },
-    getReportModel: (lang = 'tr', assessment = 'not_evaluated') => {
+    getReportModel: (lang = appLang, assessment = 'not_evaluated') => {
       if (!session) return null;
       return buildInspectionReportModel(session, reportItems, {
         lang,
@@ -3236,7 +3765,7 @@ export async function initApp() {
         technicianNote: $('reportTechNoteInput').value || ''
       });
     },
-    generateInspectionReportPdf: async (lang = 'tr', assessment = 'not_evaluated') => {
+    generateInspectionReportPdf: async (lang = appLang, assessment = 'not_evaluated') => {
       if (!session) return null;
       const model = buildInspectionReportModel(session, reportItems, {
         lang,
@@ -3315,23 +3844,19 @@ export async function initApp() {
       const targetH = scopeExpanded()
         ? Math.max(360, p.parentElement.clientHeight)
         : Math.max(520, window.innerHeight - 165);
-      changingPlot = true;
-      Plotly.relayout(p, {
-        height: targetH,
-        autosize: true,
-        'xaxis.range': view,
-        'yaxis.range': yrange
-      })
-        .then(() => Plotly.Plots.resize(p))
-        .catch(console.warn)
-        .finally(() => {
-          changingPlot = false;
-        });
+      void runWithPlotLock(() =>
+        Plotly.relayout(p, {
+          height: targetH,
+          autosize: true,
+          'xaxis.range': view,
+          'yaxis.range': yrange
+        }).then(() => Plotly.Plots.resize(p))
+      ).catch(console.warn);
     });
   }
   function updateScopeFullscreenState() {
     const on = scopeExpanded();
-    fullscreenButton.textContent = on ? '⛶ Tam ekrandan çık' : '⛶ Tam ekran';
+    fullscreenButton.textContent = on ? t().fullscreenOn : t().fullscreenOff;
     fullscreenButton.setAttribute('aria-pressed', String(on));
     resizeScope();
   }
@@ -3387,7 +3912,8 @@ export async function initApp() {
         window.chrome.webview.postMessage({ type: 'file-opened', name: parsed.name });
       }
     } catch (err) {
-      $('err').textContent = `Dosya açılamadı: ${err.message || err}`;
+      $('err').textContent =
+        appLang === 'en' ? `Could not open file: ${err.message || err}` : `Dosya açılamadı: ${err.message || err}`;
     }
   }
 
@@ -3399,7 +3925,10 @@ export async function initApp() {
           await handleWebMessageFile(msg);
         }
       } catch (err) {
-        $('err').textContent = `İleti işlenemedi: ${err.message || err}`;
+        $('err').textContent =
+          appLang === 'en'
+            ? `Message handling error: ${err.message || err}`
+            : `İleti işlenemedi: ${err.message || err}`;
       }
     });
   }
@@ -3412,46 +3941,11 @@ export async function initApp() {
     const initialRec = await loadEmbeddedFixture('SAMPLE_NOISY');
     await loadRecording(initialRec);
   } else {
-    const demoSel = $('demo');
-    demoSel.replaceChildren();
-    const emptyOpt = document.createElement('option');
-    emptyOpt.value = '';
-    emptyOpt.textContent = '— Çalışma Dosyası —';
-    demoSel.append(emptyOpt);
-    if ($('demoWrap')) {
-      $('demoWrap').style.display = 'none';
-    }
-    $('sourceBadge').className = 'badge badge-status';
-    $('sourceBadge').textContent = 'Dosya Bekleniyor';
-    $('compactChannelStrip').textContent =
-      "Kayıt açılmadı — '📂 Dosya Aç' ile .REC / .CSV seçin veya pencereye sürükleyip bırakın.";
-    await Plotly.react(
-      'plot',
-      [],
-      {
-        paper_bgcolor: '#ffffff',
-        plot_bgcolor: '#ffffff',
-        margin: { l: 62, r: 16, t: 26, b: 40 },
-        xaxis: { title: 'Nominal kayıt süresi (s)', range: [0, 1], gridcolor: '#e2e8f0' },
-        yaxis: { domain: [0.32, 1], title: 'Gerilim (V)', range: [0, 10], gridcolor: '#e2e8f0' },
-        yaxis2: { domain: [0, 0.24], title: 'Yerel dalgalanma (mV)', range: [0, 200], gridcolor: '#e2e8f0' },
-        annotations: [
-          {
-            xref: 'paper',
-            yref: 'paper',
-            x: 0.5,
-            y: 0.65,
-            showarrow: false,
-            text: "İncelemek için '📂 Dosya Aç' butonunu kullanın veya .REC / .CSV dosyasını sürükleyip bırakın.",
-            font: { size: 15, color: '#475569' }
-          }
-        ]
-      },
-      PLOTLY_CONFIG
-    );
+    await renderEmptyNoFileState();
     ensurePlotListeners();
   }
 
+  notifyHostLanguage(appLang);
   if (window.chrome && window.chrome.webview) {
     window.chrome.webview.postMessage({ type: 'app-ready' });
   }

@@ -178,11 +178,46 @@ namespace WaveformAnalyzer
             return ext == ".rec" || ext == ".csv";
         }
 
+        internal static string GetCrashLogPath()
+        {
+            string baseDataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WaveformAnalyzer"
+            );
+            return Path.Combine(baseDataDir, "crash.log");
+        }
+
+        internal static void AppendCrashLog(string context, string details)
+        {
+            try
+            {
+                string logPath = GetCrashLogPath();
+                string dir = Path.GetDirectoryName(logPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                string entry = "[" + DateTime.UtcNow.ToString("o") + "] [" + context + "] " + (details ?? string.Empty) + Environment.NewLine;
+                File.AppendAllText(logPath, entry, Encoding.UTF8);
+            }
+            catch
+            {
+                // Ignore logging errors cleanly
+            }
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs ev)
+            {
+                AppendCrashLog("Application.ThreadException", ev.Exception != null ? ev.Exception.ToString() : "unknown");
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs ev)
+            {
+                AppendCrashLog("AppDomain.UnhandledException", Convert.ToString(ev.ExceptionObject));
+            };
 
             try
             {
@@ -204,6 +239,7 @@ namespace WaveformAnalyzer
             }
             catch (DllNotFoundException dllEx)
             {
+                AppendCrashLog("Main.DllNotFoundException", dllEx.ToString());
                 MessageBox.Show(
                     "Gerekli yerel WebView2 bileşeni (WebView2Loader.dll) yüklenemedi.\n" +
                     "Detay: " + dllEx.Message,
@@ -215,6 +251,7 @@ namespace WaveformAnalyzer
             }
             catch (Exception ex)
             {
+                AppendCrashLog("Main.Exception", ex.ToString());
                 MessageBox.Show(
                     "Uygulama başlatılırken bir hata oluştu:\n\n" + ex.Message,
                     "Waveform Analyzer",
@@ -490,6 +527,7 @@ namespace WaveformAnalyzer
 
         private WebView2 _webView;
         private string _ephemeralUserDataDir;
+        private string _lang = "tr";
         private bool _appReady;
         private bool _initialFileDispatched;
         private bool _isFullscreen;
@@ -629,6 +667,7 @@ namespace WaveformAnalyzer
 
                 core.DownloadStarting += OnDownloadStarting;
                 core.WebMessageReceived += OnWebMessageReceived;
+                core.ProcessFailed += OnCoreProcessFailed;
 
                 core.Navigate(Program.VirtualIndexUrl);
             }
@@ -653,11 +692,41 @@ namespace WaveformAnalyzer
             }
         }
 
+        private void OnCoreProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs args)
+        {
+            string kind = Convert.ToString(args.ProcessFailedKind);
+            Program.AppendCrashLog("CoreWebView2.ProcessFailed", "Kind=" + kind);
+            if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                bool isEn = _lang == "en";
+                BeginInvoke(new Action(delegate
+                {
+                    MessageBox.Show(
+                        this,
+                        isEn
+                            ? "The WebView2 browser process exited unexpectedly (" + kind + ").\nDetails have been recorded in crash.log."
+                            : "WebView2 tarayıcı süreci beklenmedik şekilde sonlandı (" + kind + ").\nDetaylar crash.log dosyasına kaydedildi.",
+                        "Waveform Analyzer",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
+                }));
+            }
+            else if (_webView != null && _webView.CoreWebView2 != null)
+            {
+                BeginInvoke(new Action(delegate
+                {
+                    try { _webView.CoreWebView2.Reload(); } catch { }
+                }));
+            }
+        }
+
         private void OnDownloadStarting(object sender, CoreWebView2DownloadStartingEventArgs args)
         {
             CoreWebView2Deferral deferral = args.GetDeferral();
             string suggestedName = Path.GetFileName(args.ResultFilePath);
             string ext = string.IsNullOrEmpty(suggestedName) ? ".csv" : Path.GetExtension(suggestedName).ToLowerInvariant();
+            bool isEn = _lang == "en";
             BeginInvoke(new Action(delegate
             {
                 try
@@ -666,20 +735,26 @@ namespace WaveformAnalyzer
                     {
                         if (ext == ".png")
                         {
-                            sfd.Title = "PNG Görselini Kaydet";
-                            sfd.Filter = "PNG Görseli (*.png)|*.png|Tüm Dosyalar (*.*)|*.*";
+                            sfd.Title = isEn ? "Save PNG Evidence Image" : "PNG Görselini Kaydet";
+                            sfd.Filter = isEn
+                                ? "PNG Image (*.png)|*.png|All Files (*.*)|*.*"
+                                : "PNG Görseli (*.png)|*.png|Tüm Dosyalar (*.*)|*.*";
                             sfd.FileName = suggestedName;
                         }
                         else if (ext == ".pdf")
                         {
-                            sfd.Title = "PDF Teknik Raporu Kaydet";
-                            sfd.Filter = "PDF Belgesi (*.pdf)|*.pdf|Tüm Dosyalar (*.*)|*.*";
+                            sfd.Title = isEn ? "Save Technical PDF Report" : "PDF Teknik Raporu Kaydet";
+                            sfd.Filter = isEn
+                                ? "PDF Document (*.pdf)|*.pdf|All Files (*.*)|*.*"
+                                : "PDF Belgesi (*.pdf)|*.pdf|Tüm Dosyalar (*.*)|*.*";
                             sfd.FileName = suggestedName;
                         }
                         else
                         {
-                            sfd.Title = "CSV Dosyasını Kaydet";
-                            sfd.Filter = "CSV Dosyası (*.csv)|*.csv|Tüm Dosyalar (*.*)|*.*";
+                            sfd.Title = isEn ? "Save CSV File" : "CSV Dosyasını Kaydet";
+                            sfd.Filter = isEn
+                                ? "CSV File (*.csv)|*.csv|All Files (*.*)|*.*"
+                                : "CSV Dosyası (*.csv)|*.csv|Tüm Dosyalar (*.*)|*.*";
                             sfd.FileName = string.IsNullOrEmpty(suggestedName) ? "waveform_export.csv" : suggestedName;
                         }
                         if (sfd.ShowDialog(this) == DialogResult.OK)
@@ -723,6 +798,11 @@ namespace WaveformAnalyzer
                         await RunAutomatedUiVerificationAsync();
                     }
                 }
+                else if (msgType == "lang-changed")
+                {
+                    string nextLang = msg.ContainsKey("lang") ? Convert.ToString(msg["lang"]) : "tr";
+                    _lang = string.Equals(nextLang, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "tr";
+                }
                 else if (msgType == "file-opened")
                 {
                     if (!string.IsNullOrEmpty(_verifyUiOutPath))
@@ -748,7 +828,10 @@ namespace WaveformAnalyzer
                     Close();
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Program.AppendCrashLog("OnWebMessageReceived", ex.ToString());
+            }
         }
 
         private void SendFileToWebView(string filePath)
@@ -758,8 +841,11 @@ namespace WaveformAnalyzer
 
             if (!Program.IsSupportedWaveformFile(filePath))
             {
+                bool isEn = _lang == "en";
                 MessageBox.Show(
-                    "Desteklenmeyen dosya: " + Path.GetFileName(filePath) + "\nYalnızca .REC ve .CSV dosyaları açılabilir.",
+                    isEn
+                        ? "Unsupported file: " + Path.GetFileName(filePath) + "\nOnly .REC and .CSV files can be opened."
+                        : "Desteklenmeyen dosya: " + Path.GetFileName(filePath) + "\nYalnızca .REC ve .CSV dosyaları açılabilir.",
                     "Waveform Analyzer",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning
@@ -886,10 +972,76 @@ namespace WaveformAnalyzer
                             const hantekTr = document.getElementById('helpContent').textContent.toLowerCase();
                             const helpHasHantekPending = Boolean(hantekBtn) && hantekTr.includes('bekleniyor') && hantekTr.includes('örnek');
                             document.getElementById('helpLangEnBtn').click();
-                            await wait(100);
+                            await wait(120);
                             const helpEnOk = document.getElementById('helpModalTitle').textContent.includes('User Manual');
                             document.getElementById('closeHelpBottomBtn').click();
                             await wait(100);
+
+                            // Switch back to TR then verify global topbar TR <-> EN bidirectional sync
+                            const hasSessionData = Boolean(p && p.data && p.data.length > 0);
+                            document.getElementById('appLangTrBtn').click();
+                            await wait(240);
+                            document.getElementById('appLangEnBtn').click();
+                            await wait(260);
+                            const globalEnTabOk = document.getElementById('tabBtnReview').textContent.includes('Review');
+                            const globalEnEvM = hasSessionData ? window.__WF_TEST_HOOKS__.getEvidenceModel('full').channels[0] : null;
+                            const globalEnEvOk = !hasSessionData || Boolean(globalEnEvM && globalEnEvM.roleLabel === 'Noise Monitor');
+                            document.getElementById('openHelpBtn').click();
+                            await wait(160);
+                            const globalEnHelpSyncedOk = document.getElementById('helpModalTitle').textContent.includes('User Manual');
+                            document.getElementById('closeHelpBottomBtn').click();
+                            await wait(100);
+                            document.getElementById('appLangTrBtn').click();
+                            await wait(240);
+                            const globalLangRestoredOk = document.getElementById('tabBtnReview').textContent.includes('İnceleme');
+
+                            // Interaction 3: Middle-mouse pan ONLY on .nsewdrag (must NOT draw Plotly zoombox)
+                            let middlePanOnlyOk = false;
+                            if (p && p.data && p.data.length > 0 && p._fullLayout && p._fullLayout.xaxis) {
+                                document.getElementById('reset').click();
+                                await wait(120);
+                                const fl = p._fullLayout;
+                                const dragLayer = p.querySelector('.nsewdrag') || p;
+                                const r = dragLayer.getBoundingClientRect();
+                                const x0 = r.left + r.width * 0.6;
+                                const y0 = r.top + r.height * 0.5;
+                                p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: x0, clientY: y0, bubbles: true, cancelable: true }));
+                                await wait(80);
+                                p.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: x0, clientY: y0, bubbles: true, cancelable: true }));
+                                await wait(80);
+                                const beforePanX = p.layout.xaxis.range.slice();
+                                const spanBefore = beforePanX[1] - beforePanX[0];
+                                dragLayer.dispatchEvent(new MouseEvent('mousedown', { button: 1, buttons: 4, clientX: x0, clientY: y0, bubbles: true, cancelable: true }));
+                                window.dispatchEvent(new MouseEvent('mousemove', { button: 1, buttons: 4, clientX: x0 - 90, clientY: y0, bubbles: true, cancelable: true }));
+                                await wait(60);
+                                const zoomBoxDuringMiddle = document.querySelectorAll('#plot .zoomlayer path').length;
+                                window.dispatchEvent(new MouseEvent('mouseup', { button: 1, buttons: 0, clientX: x0 - 90, clientY: y0, bubbles: true, cancelable: true }));
+                                await wait(120);
+                                const afterPanX = p.layout.xaxis.range.slice();
+                                const spanAfter = afterPanX[1] - afterPanX[0];
+                                middlePanOnlyOk = zoomBoxDuringMiddle === 0 && afterPanX[0] > beforePanX[0] + 0.05 && Math.abs(spanAfter - spanBefore) < 0.05;
+                            }
+
+                            // Interaction 4: Rapid consecutive V/div switches ending at 2 V/div
+                            let rapidVdivFinalOk = false;
+                            let rapidVdivRange = null;
+                            if (p && p.data && p.data.length > 0) {
+                                document.getElementById('viewCenter').value = '5';
+                                const seq = ['1', '0.5', '0.2', '0.1', '0.08', '0.04', '0.02', '0.01', '0.005', '1', '0.5', '2'];
+                                const vd = document.getElementById('viewDiv');
+                                for (const v of seq) {
+                                    vd.value = v;
+                                    vd.dispatchEvent(new Event('change', { bubbles: true }));
+                                    document.getElementById('applyDiv').click();
+                                    await wait(10);
+                                }
+                                await wait(240);
+                                rapidVdivRange = p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null;
+                                rapidVdivFinalOk = Array.isArray(rapidVdivRange) &&
+                                    Math.abs(rapidVdivRange[0] - (-3)) < 0.05 &&
+                                    Math.abs(rapidVdivRange[1] - 13) < 0.05 &&
+                                    Number(p.layout.yaxis.dtick) === 2;
+                            }
 
                             window.chrome.webview.postMessage({
                                 type: 'verify-ui-result',
@@ -914,6 +1066,11 @@ namespace WaveformAnalyzer
                                     helpOpened: helpOpened,
                                     helpEnOk: helpEnOk,
                                     helpHasHantekPending: helpHasHantekPending,
+                                    globalLangSyncOk: globalEnTabOk && globalEnEvOk && globalEnHelpSyncedOk,
+                                    globalLangRestoredOk: globalLangRestoredOk,
+                                    middlePanOnlyOk: middlePanOnlyOk,
+                                    rapidVdivFinalOk: rapidVdivFinalOk,
+                                    rapidVdivRange: rapidVdivRange,
                                     wheelInverseOk: wheelInverseOk,
                                     yRangeAfterDiv: yRangeAfterDiv,
                                     cardOpen: cardOpen,

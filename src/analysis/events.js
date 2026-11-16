@@ -35,6 +35,25 @@ import {
   estimateFindingPosition,
   buildSpatialFindingGroups
 } from './position.js';
+import {
+  normalizeLang,
+  getSensitivityPresetLabelText,
+  getPriorityLabelText,
+  getCategoryLabelText,
+  getConfidenceLabelText,
+  getMotionStateLabelText,
+  formatBoundaryNotes,
+  formatRoleSuggestionReasons,
+  formatCompanionSummary,
+  formatFindingReasonText,
+  formatLayerEvalTexts,
+  formatDirectionLabelText,
+  formatReliabilityLabelText,
+  formatPositionDisplayText,
+  formatProvisionalRangeNote,
+  formatResolvedRangeLabel,
+  formatSpatialGroupTexts
+} from '../i18n/translations.js';
 
 export const CHANNEL_ROLES = Object.freeze({
   UNKNOWN: 'unknown',
@@ -152,7 +171,8 @@ function medianOfArray(arr) {
  * Detect frame boundary flags: V/div scale changes, offset changes, and timestamp gap candidates (FR-13).
  * Strictly separated from intra-frame measurement discontinuities.
  */
-export function detectBoundaryFlags(recording, windows, channelValues = null) {
+export function detectBoundaryFlags(recording, windows, channelValues = null, lang = 'tr') {
+  const l = normalizeLang(lang);
   const flags = [];
   if (!recording || recording.frames.length < 2) return flags;
 
@@ -160,35 +180,40 @@ export function detectBoundaryFlags(recording, windows, channelValues = null) {
     const prev = recording.frames[i - 1];
     const curr = recording.frames[i];
     const dt = curr.t - prev.t;
-    const notes = [];
     const types = [];
+    const scaleChanges = [];
+    let hasTimestampGap = false;
 
     for (let c = 0; c < 2; c++) {
       const a = prev.ch[c];
       const b = curr.ch[c];
       if (a.scale !== b.scale || a.offset !== b.offset) {
-        let medInfo = '';
+        let medPrev = null;
+        let medCurr = null;
         if (channelValues && channelValues[c] && channelValues[c][i - 1] && channelValues[c][i]) {
-          const medPrev = medianOfArray(channelValues[c][i - 1]);
-          const medCurr = medianOfArray(channelValues[c][i]);
-          medInfo = ` (medyan ${medPrev.toFixed(2)} V → ${medCurr.toFixed(2)} V)`;
+          medPrev = medianOfArray(channelValues[c][i - 1]);
+          medCurr = medianOfArray(channelValues[c][i]);
         }
-        notes.push(
-          `CH${c + 1} ayar değişimi: ${a.scale} → ${b.scale} V/div, ofset ${a.offset} → ${b.offset}${medInfo}`
-        );
+        scaleChanges.push({
+          c,
+          oldScale: a.scale,
+          newScale: b.scale,
+          oldOffset: a.offset,
+          newOffset: b.offset,
+          medPrev,
+          medCurr
+        });
         types.push('scale_or_offset_change');
       }
     }
 
     if (dt > prev.span * 1.1) {
-      notes.push(
-        `Zaman damgası aralığı ${dt.toFixed(3)} s (nominal pencere ${prev.span.toFixed(3)} s; edinim boşluğu olduğu doğrulanmadı)`
-      );
+      hasTimestampGap = true;
       types.push('timestamp_gap_candidate');
     }
 
-    if (notes.length > 0) {
-      flags.push({
+    if (scaleChanges.length > 0 || hasTimestampGap) {
+      const flag = {
         i,
         fromFrameNumber: i,
         toFrameNumber: i + 1,
@@ -196,10 +221,14 @@ export function detectBoundaryFlags(recording, windows, channelValues = null) {
         t: curr.t,
         prevT: prev.t,
         dt,
+        prevSpan: prev.span,
         x: windows[i].start,
         types,
-        notes
-      });
+        scaleChanges,
+        hasTimestampGap
+      };
+      flag.notes = formatBoundaryNotes(flag, l);
+      flags.push(flag);
     }
   }
 
@@ -210,7 +239,8 @@ export function detectBoundaryFlags(recording, windows, channelValues = null) {
  * Automatically suggest channel roles (Noise Kanalı vs Cetvel Çıkışı vs Bilinmiyor) from signal behavior.
  * Channel index and color NEVER dictate role.
  */
-export function suggestChannelRoles(recording, channelValues, blockMetrics) {
+export function suggestChannelRoles(recording, channelValues, blockMetrics, lang = 'tr') {
+  const l = normalizeLang(lang);
   const stats = [0, 1].map(c => {
     const frames = channelValues[c] || [];
     let totalPoints = 0;
@@ -252,68 +282,64 @@ export function suggestChannelRoles(recording, channelValues, blockMetrics) {
   });
 
   if (recording.frames.length < 2 || stats[0].totalPoints < 3200) {
-    return {
+    const out = {
       roles: [CHANNEL_ROLES.UNKNOWN, CHANNEL_ROLES.UNKNOWN],
-      reasons: [
-        'Tek kare / kısa kayıt — otomatik rol önerisi için uzun dönem veri yetersiz.',
-        'Tek kare / kısa kayıt — otomatik rol önerisi için uzun dönem veri yetersiz.'
-      ],
+      reasonKind: 'insufficient',
       stats
     };
+    out.reasons = formatRoleSuggestionReasons(out, l);
+    return out;
   }
 
   const isMoving0 = stats[0].spanV >= 2.0 && stats[0].p90SpanV >= 1.0;
   const isMoving1 = stats[1].spanV >= 2.0 && stats[1].p90SpanV >= 1.0;
 
   if ((isMoving0 && isMoving1) || (!isMoving0 && !isMoving1)) {
-    const msg =
-      isMoving0 && isMoving1
-        ? 'Her iki kanalda da geniş gerilim değişimi var; fiziksel bağlantı bilinmeden rol ayrımı yapılamaz.'
-        : 'Her iki kanal da dar gerilim aralığında sabit; değişken cetvel çıkışı ayırt edilemedi.';
-    return {
+    const out = {
       roles: [CHANNEL_ROLES.UNKNOWN, CHANNEL_ROLES.UNKNOWN],
-      reasons: [msg, msg],
+      reasonKind: isMoving0 && isMoving1 ? 'both_moving' : 'both_static',
       stats
     };
+    out.reasons = formatRoleSuggestionReasons(out, l);
+    return out;
   }
 
   if (!isMoving0 && isMoving1) {
-    return {
+    const out = {
       roles: [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER],
-      reasons: [
-        `Dar gerilim bandı (${stats[0].minV.toFixed(2)}–${stats[0].maxV.toFixed(2)} V, medyan ${stats[0].medianV.toFixed(2)} V) · Noise kanalı adayı.`,
-        `Geniş gerilim değişimi (${stats[1].minV.toFixed(2)}–${stats[1].maxV.toFixed(2)} V, Δ=${stats[1].spanV.toFixed(2)} V) · Cetvel çıkış kanalı adayı.`
-      ],
+      reasonKind: 'ch0_noise_ch1_wiper',
       stats
     };
+    out.reasons = formatRoleSuggestionReasons(out, l);
+    return out;
   }
 
-  return {
+  const out = {
     roles: [CHANNEL_ROLES.WIPER, CHANNEL_ROLES.NOISE],
-    reasons: [
-      `Geniş gerilim değişimi (${stats[0].minV.toFixed(2)}–${stats[0].maxV.toFixed(2)} V, Δ=${stats[0].spanV.toFixed(2)} V) · Cetvel çıkış kanalı adayı.`,
-      `Dar gerilim bandı (${stats[1].minV.toFixed(2)}–${stats[1].maxV.toFixed(2)} V, medyan ${stats[1].medianV.toFixed(2)} V) · Noise kanalı adayı.`
-    ],
+    reasonKind: 'ch1_noise_ch0_wiper',
     stats
   };
+  out.reasons = formatRoleSuggestionReasons(out, l);
+  return out;
 }
 
 /**
  * Describe nominal voltage slope state without claiming physical mechanical velocity or Hz.
  */
-export function classifyBlockMotion(block) {
+export function classifyBlockMotion(block, lang = 'tr') {
+  const l = normalizeLang(lang);
   const slope = block.slopeVPerSec || 0;
   const curvatureDiff = (block.p90Mv || 0) - (block.quadP90Mv || 0);
   if (curvatureDiff > 80 && curvatureDiff > (block.quadP90Mv || 0) * 0.6) {
-    return { code: 'turnaround', label: 'Yön değişimi / eğrilik bölgesi' };
+    return { code: 'turnaround', slope, label: getMotionStateLabelText('turnaround', slope, l) };
   }
   if (slope > 1.2) {
-    return { code: 'forward_ramp', label: `Artan gerilim eğimi (+${slope.toFixed(1)} V/nom.s)` };
+    return { code: 'forward_ramp', slope, label: getMotionStateLabelText('forward_ramp', slope, l) };
   }
   if (slope < -1.2) {
-    return { code: 'reverse_ramp', label: `Azalan gerilim eğimi (${slope.toFixed(1)} V/nom.s)` };
+    return { code: 'reverse_ramp', slope, label: getMotionStateLabelText('reverse_ramp', slope, l) };
   }
-  return { code: 'static', label: 'Sabit / düşük eğimli bölge' };
+  return { code: 'static', slope, label: getMotionStateLabelText('static', slope, l) };
 }
 
 function getMotionRegimeKey(win, role) {
@@ -376,8 +402,8 @@ function buildContiguousCalSegments(recording, frameConversionParams, channelInd
 /**
  * Describe companion channel's synchronous state (noting uncertainty cleanly).
  */
-function describeCompanionInRange(valuesArr, nominalStart, nominalEnd, sampleStartIdx, sampleEndIdx, chanIndex, role) {
-  if (!valuesArr || !valuesArr.length) return 'Diğer kanal verisi yok';
+function extractCompanionMeta(valuesArr, nominalStart, nominalEnd, sampleStartIdx, sampleEndIdx, chanIndex, role) {
+  if (!valuesArr || !valuesArr.length) return { empty: true, chanIndex, role };
   const i0 = Math.max(0, Math.min(valuesArr.length - 1, sampleStartIdx));
   const i1 = Math.max(i0, Math.min(valuesArr.length - 1, sampleEndIdx));
   let minV = Infinity;
@@ -394,14 +420,8 @@ function describeCompanionInRange(valuesArr, nominalStart, nominalEnd, sampleSta
   const ppMv = (maxV - minV) * 1000;
   const dtNom = Math.max(1e-6, nominalEnd - nominalStart);
   const approxSlope = count >= 2 ? (valuesArr[i1] - valuesArr[i0]) / dtNom : 0;
-  const roleTag = role === CHANNEL_ROLES.WIPER ? 'Cetvel' : role === CHANNEL_ROLES.NOISE ? 'Noise' : '';
-  const chPrefix = roleTag ? `CH${chanIndex + 1} (${roleTag})` : `CH${chanIndex + 1}`;
-
-  if (Math.abs(approxSlope) >= 1.2 || ppMv >= 400) {
-    const dir = approxSlope > 1.2 ? 'artan eğim' : approxSlope < -1.2 ? 'azalan eğim' : 'değişken';
-    return `${chPrefix}: ${minV.toFixed(2)}–${maxV.toFixed(2)} V (ort. ${meanV.toFixed(2)} V, ${dir})`;
-  }
-  return `${chPrefix}: sabit ~${meanV.toFixed(2)} V (yerel aralık ${ppMv.toFixed(0)} mV)`;
+  const isMoving = Math.abs(approxSlope) >= 1.2 || ppMv >= 400;
+  return { empty: false, chanIndex, role, minV, maxV, meanV, ppMv, approxSlope, isMoving };
 }
 
 /**
@@ -456,27 +476,23 @@ function scoreAndPrioritize({
   if (hasDropoutStep && effMeasuredMv >= 280) score = Math.min(99, score + 6);
 
   let priorityTier = 'low';
-  let priorityLabel = 'Düşük Öncelikli';
 
   if (exceedsTol || hasSaturation) {
     priorityTier = 'high';
-    priorityLabel = exceedsTol ? 'Yüksek Öncelik · Tolerans Üstü' : 'Yüksek Öncelik';
   } else if (nearQuantBorder && effMeasuredMv < 220 && category !== 'sudden_dropout') {
     priorityTier = 'low';
-    priorityLabel = 'Düşük Öncelikli (Ölçüm Adımı Sınırı)';
   } else if (
     score >= 66 ||
     effMeasuredMv >= 460 ||
     (hasDropoutStep && effMeasuredMv >= 380)
   ) {
     priorityTier = 'high';
-    priorityLabel = 'Yüksek Öncelik';
   } else if (score >= 46 && effMeasuredMv >= 165) {
     priorityTier = 'medium';
-    priorityLabel = 'Orta Öncelik';
   }
 
   void sampleSpanCount;
+  const priorityLabel = getPriorityLabelText(priorityTier, exceedsTol, nearQuantBorder, 'tr');
   return { score, priorityTier, priorityLabel, exceedsTol, lsb, nearQuantBorder };
 }
 
@@ -495,6 +511,7 @@ export function scanInspectionCandidates(
   frameConversionParams = null,
   referenceProfile = null
 ) {
+  const lang = normalizeLang(userOptions && userOptions.lang);
   const modeKey =
     userOptions.mode && SENSITIVITY_PRESETS[userOptions.mode] ? userOptions.mode : 'balanced';
   const preset = SENSITIVITY_PRESETS[modeKey];
@@ -514,8 +531,8 @@ export function scanInspectionCandidates(
       : normalizedRoles[1] === CHANNEL_ROLES.WIPER
         ? 1
         : null;
-  const provisionalRange = inferProvisionalWiperRange(recording, channelValues, wiperChannelIdx);
-  const resolvedVoltageSpan = resolveVoltageSpanConfig(productConfig, provisionalRange);
+  const provisionalRange = inferProvisionalWiperRange(recording, channelValues, wiperChannelIdx, lang);
+  const resolvedVoltageSpan = resolveVoltageSpanConfig(productConfig, provisionalRange, lang);
   const strokeCoverage = computeStrokeCoverage(
     recording,
     channelValues,
@@ -726,10 +743,12 @@ export function scanInspectionCandidates(
       if (clipCount > 0) {
         const frameExcursionMv = (maxV - minV) * 1000;
         const peakX = w.start + (w.span * firstClip) / vals.length;
+        const clipPct = (clipCount / ch.raw.length) * 100;
+        const _reasonMeta = { kind: 'adc_saturation', clipCount, clipPct, minV, maxV };
         rawTriggers.push({
           triggerType: 'adc_saturation',
           category: 'adc_saturation',
-          categoryLabel: 'Ölçüm Sınırına Ulaşma (ADC Doyum)',
+          categoryLabel: getCategoryLabelText('adc_saturation', null, lang),
           scaleTag: 'frame',
           channelIndex: c,
           frameIndex: fi,
@@ -747,7 +766,8 @@ export function scanInspectionCandidates(
           baselineRatio: 1,
           madZScore: 5,
           saturatedSampleCount: clipCount,
-          reasonText: `${clipCount} örnek (%${((clipCount / ch.raw.length) * 100).toFixed(1)}) ham ADC ölçüm sınırında (kod ≤1 veya ≥254); kare gerilim aralığı ${minV.toFixed(2)}–${maxV.toFixed(2)} V.`,
+          _reasonMeta,
+          reasonText: formatFindingReasonText(_reasonMeta, lang),
           nearSettingChange: flagFrameSet.has(fi)
         });
       }
@@ -795,10 +815,16 @@ export function scanInspectionCandidates(
 
           if (peakOutlier >= minMvFloor && clearImpulseHit) {
             const wObj = windows[fi];
+            const _reasonMeta = {
+              kind: 'isolated_spike',
+              spikeDevMv,
+              winLen: scaleTag === 'micro' ? 16 : 64,
+              devMv
+            };
             rawTriggers.push({
               triggerType: 'isolated_spike',
               category: 'isolated_spike',
-              categoryLabel: 'Ani Gerilim Sıçraması / Darbe',
+              categoryLabel: getCategoryLabelText('isolated_spike', null, lang),
               scaleTag,
               channelIndex: c,
               frameIndex: fi,
@@ -816,8 +842,8 @@ export function scanInspectionCandidates(
               baselineValueMv: Math.max(quantFloor, ref.pp.median),
               baselineRatio: devMv / Math.max(quantFloor, ref.pp.median),
               madZScore: madZ,
-              reasonText:
-                `Yerel taban medyanından ${spikeDevMv.toFixed(0)} mV (${scaleTag === 'micro' ? '16' : '64'} örnek penceresi) keskin sapma; toplam pencere aralığı ${devMv.toFixed(0)} mV.`,
+              _reasonMeta,
+              reasonText: formatFindingReasonText(_reasonMeta, lang),
               nearSettingChange: flagFrameSet.has(fi)
             });
           }
@@ -837,10 +863,11 @@ export function scanInspectionCandidates(
             const wObj = windows[fi];
             const peakIdx = win.stepShiftSampleIndex;
             const madZ = (win.stepShiftMv - ref.localSigma.median) / Math.max(20, ref.localSigma.mad);
+            const _reasonMeta = { kind: 'sudden_dropout', stepShiftMv: win.stepShiftMv };
             rawTriggers.push({
               triggerType: 'sudden_dropout',
               category: 'sudden_dropout',
-              categoryLabel: 'Seviye Kopması / Kontak Basamağı Adayı',
+              categoryLabel: getCategoryLabelText('sudden_dropout', null, lang),
               scaleTag,
               channelIndex: c,
               frameIndex: fi,
@@ -857,8 +884,8 @@ export function scanInspectionCandidates(
               baselineValueMv: Math.max(quantFloor, ref.spread.median),
               baselineRatio: win.stepShiftMv / Math.max(quantFloor, ref.spread.median),
               madZScore: Math.max(opts.stepMadZ, madZ),
-              reasonText:
-                `Aynı kare içinde 4 örnekli komşu platolar arasında ${win.stepShiftMv.toFixed(0)} mV kalıcı seviye kırılması/basamağı saptandı (eğim katkısı arındırıldı).`,
+              _reasonMeta,
+              reasonText: formatFindingReasonText(_reasonMeta, lang),
               nearSettingChange: flagFrameSet.has(fi)
             });
           }
@@ -884,10 +911,11 @@ export function scanInspectionCandidates(
             const wObj = windows[fi];
             const peakIdx =
               role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
+            const _reasonMeta = { kind: 'local_thickness_increase', spreadMv, baseMedSpread, ratio, madZ };
             rawTriggers.push({
               triggerType: 'local_thickness_increase',
               category: 'local_thickness_increase',
-              categoryLabel: 'Yerel Sinyal Kalınlığında Artış',
+              categoryLabel: getCategoryLabelText('local_thickness_increase', null, lang),
               scaleTag,
               channelIndex: c,
               frameIndex: fi,
@@ -904,8 +932,8 @@ export function scanInspectionCandidates(
               baselineValueMv: baseMedSpread,
               baselineRatio: ratio,
               madZScore: madZ,
-              reasonText:
-                `P5–P95 yerel sinyal kalınlığı ${spreadMv.toFixed(0)} mV seviyesine çıktı (benzer rejim medyanı ${baseMedSpread.toFixed(0)} mV'nin ${ratio.toFixed(2)}× katı, +${madZ.toFixed(1)} MAD).`,
+              _reasonMeta,
+              reasonText: formatFindingReasonText(_reasonMeta, lang),
               nearSettingChange: flagFrameSet.has(fi)
             });
           }
@@ -923,10 +951,16 @@ export function scanInspectionCandidates(
           if (levelShiftMv >= minShiftFloor && levelZ >= opts.levelShiftZ) {
             const wObj = windows[fi];
             const peakIdx = win.maxRawDevFromMedianSampleIndex;
+            const _reasonMeta = {
+              kind: 'noise_level_shift',
+              winMedianV: win.medianV,
+              segMedianV: segBase.medianV,
+              levelShiftMv
+            };
             rawTriggers.push({
               triggerType: 'noise_level_shift',
               category: 'noise_level_shift',
-              categoryLabel: 'Noise Seviye Kayması / Düşük Frekanslı Kararsızlık',
+              categoryLabel: getCategoryLabelText('noise_level_shift', null, lang),
               scaleTag,
               channelIndex: c,
               frameIndex: fi,
@@ -943,8 +977,8 @@ export function scanInspectionCandidates(
               baselineValueMv: segBase.madMv,
               baselineRatio: levelShiftMv / Math.max(20, segBase.madMv),
               madZScore: levelZ,
-              reasonText:
-                `Aynı ayar segmentinde pencere medyan gerilimi ${win.medianV.toFixed(3)} V değerine kaydı (segment medyanı ${segBase.medianV.toFixed(3)} V'den ${levelShiftMv.toFixed(0)} mV sapma).`,
+              _reasonMeta,
+              reasonText: formatFindingReasonText(_reasonMeta, lang),
               nearSettingChange: flagFrameSet.has(fi)
             });
           }
@@ -961,10 +995,16 @@ export function scanInspectionCandidates(
           ) {
             const wObj = windows[fi];
             const peakIdx = win.maxRawDevFromMedianSampleIndex;
+            const _reasonMeta = {
+              kind: 'prolonged_instability',
+              macroSpread,
+              macroRatio,
+              rawPpMv: win.rawPpMv
+            };
             rawTriggers.push({
               triggerType: 'prolonged_instability',
               category: 'prolonged_instability',
-              categoryLabel: 'Sürekli / Uzamış Noise Yükselmesi',
+              categoryLabel: getCategoryLabelText('prolonged_instability', null, lang),
               scaleTag,
               channelIndex: c,
               frameIndex: fi,
@@ -981,8 +1021,8 @@ export function scanInspectionCandidates(
               baselineValueMv: baseMacro,
               baselineRatio: macroRatio,
               madZScore: macroZ,
-              reasonText:
-                `256 örnekli makropencerede P5–P95 dalgalanma ${macroSpread.toFixed(0)} mV (${macroRatio.toFixed(2)}× taban, min–max ${win.rawPpMv.toFixed(0)} mV) seviyesinde kaldı.`,
+              _reasonMeta,
+              reasonText: formatFindingReasonText(_reasonMeta, lang),
               nearSettingChange: flagFrameSet.has(fi)
             });
           }
@@ -1013,12 +1053,33 @@ export function scanInspectionCandidates(
         const wObj = windows[repBlock.frameIndex];
         const peakIdx = repBlock.maxAbsQuadResSampleIndex;
 
-        const strokeNote =
-          longStroke && role === CHANNEL_ROLES.WIPER
-            ? `Uzun stroklu ürün (${productConfig.strokeMm} mm): sürekli yüksek dalgalanma özellikle incelenmelidir; ancak doğrulanmış sağlam referans olmadan kesin arıza kararı değildir.`
-            : quantBorder && stepMv
-              ? `1–2 LSB (${stepMv}–${stepMv * 2} mV) osiloskop dikey ölçeği (${f.ch[c].scale || '?'} V/div) kuantalama sınırı içindedir; tek başına sağlıklı veya arızalı sayılmaz.`
-              : `Kayıt genelinde sürekli yüksek dalgalanma gözlendi; ürün toleransı ve sağlam referansla birlikte değerlendirilmelidir.`;
+        const _sustMeta = {
+          kind: 'sustained_high_ripple',
+          longStrokeWiper: Boolean(longStroke && role === CHANNEL_ROLES.WIPER),
+          strokeMm: productConfig && productConfig.strokeMm,
+          quantBorder,
+          stepMv,
+          scale: f.ch[c].scale || '?',
+          medianPpMv: base.medianPpMv,
+          refSpreadMed,
+          p95PpMv: base.p95PpMv
+        };
+        const sustTexts = formatFindingReasonText(_sustMeta, lang);
+        const sustSubVariant = quantBorder ? 'sustained_quant' : null;
+        const sustConfKind = quantBorder ? 'sustained_quant' : 'sustained_consistent';
+        const sustCompMeta = extractCompanionMeta(
+          channelValues[otherC][repBlock.frameIndex],
+          repBlock.startX,
+          repBlock.endX,
+          repBlock.startSampleIndex,
+          repBlock.endSampleIndex,
+          otherC,
+          normalizedRoles[otherC]
+        );
+        const sustCompStr = formatCompanionSummary(sustCompMeta, lang);
+        const sustTier = prodTolMv && base.medianPpMv >= prodTolMv ? 'high' : quantBorder ? 'low' : 'medium';
+        const sustExceeds = Boolean(prodTolMv && base.medianPpMv >= prodTolMv);
+        const sustConf = getConfidenceLabelText(sustConfKind, false, lang);
 
         channelFindingsSummaryOnly.push({
           id: `sustained-ch${c + 1}`,
@@ -1038,39 +1099,29 @@ export function scanInspectionCandidates(
           peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
           peakY: vals[peakIdx],
           category: 'sustained_high_ripple',
-          categoryLabel: quantBorder
-            ? 'Sürekli Kuantalama / Taban Kalınlığı (1–2 LSB)'
-            : 'Sürekli Yüksek Gerilim Dalgalanması',
+          subVariant: sustSubVariant,
+          categoryLabel: getCategoryLabelText('sustained_high_ripple', sustSubVariant, lang),
           measuredDeviationMv: base.medianPpMv,
           lsbEquivalent: lsb,
           stepMv,
           baselineValueMv: refSpreadMed,
           baselineRatio: refSpreadMed > 0 ? base.medianPpMv / refSpreadMed : 1,
           madZScore: 2.0,
-          triggerReasons: ['Kayıt Geneli Taban Dalgalanması'],
-          suspicionReason:
-            `Kayıt genelinde medyan blok min–max dalgalanması ${base.medianPpMv.toFixed(0)} mV ` +
-            `(P5–P95 medyanı ${refSpreadMed.toFixed(0)} mV · P95 tepe: ${base.p95PpMv.toFixed(0)} mV). ${strokeNote}`,
-          otherChannelBehavior: describeCompanionInRange(
-            channelValues[otherC][repBlock.frameIndex],
-            repBlock.startX,
-            repBlock.endX,
-            repBlock.startSampleIndex,
-            repBlock.endSampleIndex,
-            otherC,
-            normalizedRoles[otherC]
-          ),
+          triggerReasons: [getCategoryLabelText('sustained_high_ripple', sustSubVariant, lang)],
+          _sustMeta,
+          _compMeta: sustCompMeta,
+          _confKind: sustConfKind,
+          _nearQuantBorder: quantBorder,
+          suspicionReason: sustTexts.suspicionReason,
+          otherChannelBehavior: sustCompStr,
+          crossChannelNote: sustCompStr,
           nearSettingChange: false,
           score: prodTolMv && base.medianPpMv >= prodTolMv ? 86 : quantBorder ? 28 : 54,
-          priorityTier: prodTolMv && base.medianPpMv >= prodTolMv ? 'high' : quantBorder ? 'low' : 'medium',
-          priorityLabel:
-            prodTolMv && base.medianPpMv >= prodTolMv
-              ? 'Yüksek Öncelik · Tolerans Üstü'
-              : quantBorder
-                ? 'Düşük Öncelikli (Ölçüm Adımı Sınırı)'
-                : 'Orta Öncelik',
-          confidence: quantBorder ? 'Orta (Ölçek Çözünürlüğü Sınırı)' : 'Yüksek (Tüm Kayıt Tutarlı)',
-          confidenceNote: strokeNote,
+          priorityTier: sustTier,
+          exceedsTolerance: sustExceeds,
+          priorityLabel: getPriorityLabelText(sustTier, sustExceeds, quantBorder, lang),
+          confidence: sustConf.confidence,
+          confidenceNote: sustTexts.strokeNote,
           positionEst: estimateFindingPosition({
             values: channelValues,
             wiperChannelIdx,
@@ -1082,7 +1133,8 @@ export function scanInspectionCandidates(
             productConfig,
             provisionalRange,
             coverage: strokeCoverage,
-            dtFrameSpanSec: f.span
+            dtFrameSpanSec: f.span,
+            lang
           }),
           strokeRegionSummary: '',
           groupedTriggerCount: 1,
@@ -1223,25 +1275,25 @@ export function scanInspectionCandidates(
       (z.categories.has('isolated_spike') || z.categories.has('noise_level_shift') || z.categories.has('local_thickness_increase'));
 
     let finalCategory = z.dominantTrigger.category;
-    let finalCategoryLabel = z.dominantTrigger.categoryLabel;
+    let finalSubVariant = null;
     if (role === CHANNEL_ROLES.WIPER && z.categories.has('sudden_dropout')) {
       finalCategory = 'sudden_dropout';
-      finalCategoryLabel = 'Kontak Kesintisi / Seviye Basamağı Adayı';
+      finalSubVariant = 'wiper_dropout';
     } else if (z.categories.size > 1 && z.categories.has('isolated_spike') && z.triggers.filter(t => t.category === 'isolated_spike').length >= 2) {
       if (role === CHANNEL_ROLES.WIPER) {
         finalCategory = 'isolated_spike';
-        finalCategoryLabel = 'Tekrarlayan Cetvel Sıçraması';
+        finalSubVariant = 'wiper_spike';
       } else {
         finalCategory = 'repeated_noise_burst';
-        finalCategoryLabel = 'Tekrarlayan Ani Değişim / Noise Kümesi';
+        finalSubVariant = 'noise_repeat_shift';
       }
     } else if (isBurstCluster && z.triggers.filter(t => t.category === 'isolated_spike').length >= 2) {
       finalCategory = 'repeated_noise_burst';
-      finalCategoryLabel = 'Tekrarlayan Noise Kümesi';
     }
+    const finalCategoryLabel = getCategoryLabelText(finalCategory, finalSubVariant, lang);
 
     const otherVals = channelValues[otherC][fi];
-    const otherBehavior = describeCompanionInRange(
+    const _compMeta = extractCompanionMeta(
       otherVals,
       startX,
       endX,
@@ -1250,6 +1302,7 @@ export function scanInspectionCandidates(
       otherC,
       otherRole
     );
+    const otherBehavior = formatCompanionSummary(_compMeta, lang);
 
     // Robust Position Output estimate (strictly intra-frame around center / multi-anchor for prolonged events)
     const wiperStepMv =
@@ -1268,7 +1321,8 @@ export function scanInspectionCandidates(
       productConfig,
       provisionalRange,
       coverage: strokeCoverage,
-      dtFrameSpanSec: f.span
+      dtFrameSpanSec: f.span,
+      lang
     });
 
     let wiperSpanInfo = null;
@@ -1286,7 +1340,8 @@ export function scanInspectionCandidates(
       }
       const wMean = positionEst.voltageCenterV ?? (wSum / cnt);
       const wSlope = positionEst.slopeVPerNomSec ?? 0;
-      const dirLabel = positionEst.directionLabel || (wSlope > 1.2 ? 'İleri hareket (+%)' : wSlope < -1.2 ? 'Geri hareket (−%)' : 'Sabit / yavaş dönüş');
+      const dirCode = positionEst.directionCode || (wSlope > 1.2 ? 'forward' : wSlope < -1.2 ? 'reverse' : 'stationary');
+      const dirLabel = positionEst.directionLabel || formatDirectionLabelText(dirCode, lang);
       wiperSpanInfo = {
         meanV: wMean,
         minV: positionEst.voltageMinV ?? wMin,
@@ -1294,6 +1349,7 @@ export function scanInspectionCandidates(
         rawMinV: wMin,
         rawMaxV: wMax,
         slopeVPerNomSec: wSlope,
+        directionCode: dirCode,
         directionLabel: dirLabel,
         strokeLabel: positionEst.displayText || `${wMean.toFixed(2)} V`,
         pctStroke: positionEst.pctCenter,
@@ -1319,17 +1375,18 @@ export function scanInspectionCandidates(
       hasSaturation: z.categories.has('adc_saturation')
     });
 
-    const reasonsArr = Array.from(z.categoryLabels);
+    const triggerCategoryCodes = Array.from(z.categories);
+    const reasonsArr = triggerCategoryCodes.map(cat => getCategoryLabelText(cat, null, lang));
     const scaleTagsArr = Array.from(z.scales);
     const lsb = stepMv && stepMv > 0 ? z.maxDeviationMv / stepMv : null;
-    const confidence =
-      z.nearSettingChange
-        ? 'Düşük / Dikkat (Ayar geçişine yakın kare)'
-        : z.scales.size >= 2 || z.triggers.length >= 2
-          ? 'Yüksek (Çok ölçekli / tekrarlı teyit)'
-          : scoring.nearQuantBorder
-            ? 'Orta (Ölçek adımı sınırı)'
-            : 'Orta (Tek ölçek adayı)';
+    const _confKind = z.nearSettingChange
+      ? 'near_setting'
+      : z.scales.size >= 2 || z.triggers.length >= 2
+        ? 'multi_scale'
+        : scoring.nearQuantBorder
+          ? 'quant_border'
+          : 'single_scale';
+    const confTexts = getConfidenceLabelText(_confKind, z.nearSettingChange, lang);
 
     return {
       id: `zone-ch${c + 1}-f${fi + 1}-s${z.startSampleIndex + 1}-${z.endSampleIndex + 1}`,
@@ -1350,7 +1407,9 @@ export function scanInspectionCandidates(
       peakY: z.peakY,
       recTimeSec: recording.kind === 'REC' ? f.t : null,
       category: finalCategory,
+      subVariant: finalSubVariant,
       categoryLabel: finalCategoryLabel,
+      triggerCategoryCodes,
       triggerReasons: reasonsArr,
       scalesMatched: scaleTagsArr,
       groupedTriggerCount: z.triggers.length,
@@ -1362,6 +1421,10 @@ export function scanInspectionCandidates(
       baselineValueMv: z.dominantTrigger.baselineValueMv,
       baselineRatio: z.maxRatio,
       madZScore: z.maxMadZ,
+      _reasonMeta: z.dominantTrigger._reasonMeta,
+      _compMeta,
+      _confKind,
+      _nearQuantBorder: scoring.nearQuantBorder,
       suspicionReason: z.dominantTrigger.reasonText,
       otherChannelBehavior: otherBehavior,
       crossChannelNote: otherBehavior,
@@ -1373,10 +1436,10 @@ export function scanInspectionCandidates(
       nearSettingChange: z.nearSettingChange,
       score: scoring.score,
       priorityTier: scoring.priorityTier,
-      priorityLabel: scoring.priorityLabel,
+      priorityLabel: getPriorityLabelText(scoring.priorityTier, scoring.exceedsTol, scoring.nearQuantBorder, lang),
       exceedsTolerance: scoring.exceedsTol,
-      confidence,
-      confidenceNote: `${confidence}${z.nearSettingChange ? ' · Yakın karede V/div/ofset değişimi gözlendi.' : ''}`,
+      confidence: confTexts.confidence,
+      confidenceNote: confTexts.confidenceNote,
       isFaultVerdict: false
     };
   });
@@ -1408,7 +1471,8 @@ export function scanInspectionCandidates(
     wiperChannelIdx,
     productConfig,
     provisionalRange,
-    Number.isFinite(Number(opts.spatialTolerancePct)) ? Number(opts.spatialTolerancePct) : 5
+    Number.isFinite(Number(opts.spatialTolerancePct)) ? Number(opts.spatialTolerancePct) : 5,
+    lang
   );
   const spatialGroups = spatialResult.spatialGroups;
   const unlocatedFindings = spatialResult.unlocatedFindings;
@@ -1456,9 +1520,18 @@ export function scanInspectionCandidates(
       const b = blocks[bi];
       const f = recording.frames[b.frameIndex];
       const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, b.frameIndex);
-      const motion = classifyBlockMotion(b);
+      const motion = classifyBlockMotion(b, lang);
       const metricMv = role === CHANNEL_ROLES.NOISE ? b.rawPpMv : b.quadPpMv;
       const p90ShowMv = role === CHANNEL_ROLES.NOISE ? b.rawP90Mv : b.quadP90Mv;
+      const _compMeta = extractCompanionMeta(
+        channelValues[otherC][b.frameIndex],
+        b.startX,
+        b.endX,
+        b.startSampleIndex,
+        b.endSampleIndex,
+        otherC,
+        otherRole
+      );
       allBlocksWithContext.push({
         ...b,
         channelName: `CH${c + 1}`,
@@ -1472,15 +1545,9 @@ export function scanInspectionCandidates(
         outlierLsb: stepMv ? b.outlierDiffMv / stepMv : null,
         motionLabel: motion.label,
         motionCode: motion.code,
-        crossChannelNote: describeCompanionInRange(
-          channelValues[otherC][b.frameIndex],
-          b.startX,
-          b.endX,
-          b.startSampleIndex,
-          b.endSampleIndex,
-          otherC,
-          otherRole
-        ),
+        motionSlope: motion.slope,
+        _compMeta,
+        crossChannelNote: formatCompanionSummary(_compMeta, lang),
         nearSettingChange: flagFrameSet.has(b.frameIndex)
       });
     }
@@ -1492,29 +1559,27 @@ export function scanInspectionCandidates(
     .slice(0, opts.topBlocksCount);
 
   // Layer A / B / C Independent Evaluation Summary (Section 6)
-  const layerA = {
-    label: `Katman A (Kayıt İçi Adaptif): ${priorityCounts.high} yüksek, ${priorityCounts.medium} orta, ${priorityCounts.low} düşük öncelikli bölge (${rawTriggers.length} ham tetik → ${groupedFindings.length} birleşik bölge)`,
-    highCount: priorityCounts.high,
-    mediumCount: priorityCounts.medium,
-    lowCount: priorityCounts.low
-  };
-  const layerB = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig);
+  const layerBMeta = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig, lang);
   const tolExceedCount = prodTolMv ? allFindings.filter(f => f.exceedsTolerance).length : 0;
-  const layerC = {
-    hasTolerance: Boolean(prodTolMv),
-    toleranceMv: prodTolMv,
-    exceededCount: tolExceedCount,
-    status: prodTolMv ? (tolExceedCount > 0 ? 'exceeds_tolerance' : 'within_tolerance') : 'tolerance_unknown',
-    label: prodTolMv
-      ? tolExceedCount > 0
-        ? `Katman C (Mutlak Tolerans ${prodTolMv} mV): ${tolExceedCount} bulgu/özet tolerans üzerinde`
-        : `Katman C (Mutlak Tolerans ${prodTolMv} mV): Tüm bölgeler sınır içinde`
-      : 'Katman C (Mutlak Tolerans): Ürün toleransı tanımlı değil — otomatik sağlam/arıza kararı üretilmedi'
+  const _layerEvalMeta = {
+    priorityCounts,
+    rawTriggersCount: rawTriggers.length,
+    groupedCount: groupedFindings.length,
+    layerA: {
+      highCount: priorityCounts.high,
+      mediumCount: priorityCounts.medium,
+      lowCount: priorityCounts.low
+    },
+    layerBMeta,
+    tolExceedCount,
+    prodTolMv
   };
+  const layerEval = formatLayerEvalTexts(_layerEvalMeta, referenceProfile, productConfig, lang);
 
   return {
+    lang,
     mode: modeKey,
-    modeLabel: preset.label,
+    modeLabel: getSensitivityPresetLabelText(modeKey, lang),
     optionsUsed: opts,
     findings: allFindings,
     candidates: allFindings, // preserved alias for API continuity
@@ -1529,6 +1594,134 @@ export function scanInspectionCandidates(
     strokeClusters,
     topBlocks,
     channelBaselines,
-    layerEval: { layerA, layerB, layerC }
+    _layerEvalMeta,
+    layerEval
   };
+}
+
+/**
+ * Re-localize all user-facing labels/messages on an existing RecordingSession's
+ * boundary flags, role suggestion, and candidate scan results in O(findings) (< 1 ms)
+ * without re-running heavy multi-scale sliding-window computation.
+ */
+export function localizeEventsAndScan(scan, flags, roleSuggestion, referenceProfile, productConfig, lang = 'tr') {
+  const l = normalizeLang(lang);
+
+  for (const fl of flags || []) {
+    fl.notes = formatBoundaryNotes(fl, l);
+  }
+
+  if (roleSuggestion) {
+    roleSuggestion.reasons = formatRoleSuggestionReasons(roleSuggestion, l);
+  }
+
+  if (!scan) return scan;
+  scan.lang = l;
+  scan.modeLabel = getSensitivityPresetLabelText(scan.mode, l);
+
+  if (scan.provisionalRange) {
+    scan.provisionalRange.note = formatProvisionalRangeNote(scan.provisionalRange, l);
+  }
+  if (scan.resolvedVoltageSpan) {
+    scan.resolvedVoltageSpan.rangeLabel = formatResolvedRangeLabel(scan.resolvedVoltageSpan, l);
+  }
+
+  for (const f of scan.findings || []) {
+    f.categoryLabel = getCategoryLabelText(f.category, f.subVariant || null, l);
+    f.priorityLabel = getPriorityLabelText(f.priorityTier, f.exceedsTolerance, f._nearQuantBorder, l);
+
+    if (f._sustMeta) {
+      const sTxt = formatFindingReasonText(f._sustMeta, l);
+      f.suspicionReason = sTxt.suspicionReason;
+      f.confidenceNote = sTxt.strokeNote;
+      f.triggerReasons = [f.categoryLabel];
+      f.confidence = getConfidenceLabelText(f._confKind, false, l).confidence;
+    } else {
+      if (f.triggerCategoryCodes) {
+        f.triggerReasons = f.triggerCategoryCodes.map(c => getCategoryLabelText(c, null, l));
+      }
+      if (f._reasonMeta) {
+        f.suspicionReason = formatFindingReasonText(f._reasonMeta, l);
+      }
+      if (f._confKind) {
+        const cTxt = getConfidenceLabelText(f._confKind, f.nearSettingChange, l);
+        f.confidence = cTxt.confidence;
+        f.confidenceNote = cTxt.confidenceNote;
+      }
+    }
+
+    if (f._compMeta) {
+      const cs = formatCompanionSummary(f._compMeta, l);
+      f.otherChannelBehavior = cs;
+      f.crossChannelNote = cs;
+    }
+
+    if (f.positionEst) {
+      f.positionEst.reliabilityLabel = formatReliabilityLabelText(f.positionEst.reliability, l);
+      if (f.positionEst.directionCode) {
+        f.positionEst.directionLabel = formatDirectionLabelText(f.positionEst.directionCode, l);
+      }
+      f.positionEst.displayText = formatPositionDisplayText(f.positionEst, l);
+    }
+
+    if (f.wiperSpanInfo) {
+      if (f.wiperSpanInfo.directionCode) {
+        f.wiperSpanInfo.directionLabel = formatDirectionLabelText(f.wiperSpanInfo.directionCode, l);
+      }
+      f.wiperSpanInfo.reliabilityLabel = formatReliabilityLabelText(f.wiperSpanInfo.reliability, l);
+      f.wiperSpanInfo.strokeLabel = (f.positionEst && f.positionEst.displayText) || `${f.wiperSpanInfo.meanV.toFixed(2)} V`;
+    }
+  }
+
+  const sgById = new Map();
+  for (const sg of scan.spatialGroups || []) {
+    const loc = formatSpatialGroupTexts(sg, l);
+    sg.positionLabel = loc.positionLabel;
+    sg.headline = loc.headline;
+    sg.passCountLabel = loc.passCountLabel;
+    sg.priorityLabel = loc.priorityLabel;
+    sg.directions = loc.directions;
+    sg.triggerReasons = loc.triggerReasons;
+    sg.disclaimer = loc.disclaimer;
+    for (const r of sg.originalRanges || []) {
+      if (r.directionCode) r.directionLabel = formatDirectionLabelText(r.directionCode, l);
+      if (r.reliability) r.reliabilityLabel = formatReliabilityLabelText(r.reliability, l);
+    }
+    for (const fid of sg.findingIds || []) {
+      sgById.set(fid, sg);
+    }
+  }
+
+  const evWord = l === 'en' ? 'events' : 'olay';
+  for (const f of scan.findings || []) {
+    if (f.isSustainedSummary) {
+      if (f.positionEst) f.strokeRegionSummary = f.positionEst.displayText;
+      continue;
+    }
+    const sg = sgById.get(f.id);
+    if (sg) {
+      f.spatialPassCountLabel = sg.passCountLabel;
+      f.strokeRegionSummary = `${sg.positionLabel} (${sg.occurrenceCount} ${evWord} · ${sg.passCountLabel})`;
+    } else if (f.positionEst) {
+      f.strokeRegionSummary = `${f.positionEst.displayText} [${f.positionEst.reliabilityLabel}]`;
+    }
+  }
+
+  for (const sc of scan.strokeClusters || []) {
+    const sg = (scan.spatialGroups || []).find(g => g.id === sc.id);
+    if (sg) {
+      sc.estimatedStrokeLabel = sg.positionLabel;
+      sc.summary = sg.headline;
+    }
+  }
+
+  for (const tb of scan.topBlocks || []) {
+    if (tb.motionCode) tb.motionLabel = getMotionStateLabelText(tb.motionCode, tb.motionSlope || 0, l);
+    if (tb._compMeta) tb.crossChannelNote = formatCompanionSummary(tb._compMeta, l);
+  }
+
+  if (scan._layerEvalMeta) {
+    scan.layerEval = formatLayerEvalTexts(scan._layerEvalMeta, referenceProfile, productConfig, l);
+  }
+  return scan;
 }

@@ -18,6 +18,12 @@ import { CHANNEL_ROLES, normalizeChannelRole } from '../analysis/events.js';
 import { computeEquivalentPosition, resolveVoltageSpanConfig } from '../model/profiles.js';
 import { POSITION_RELIABILITY_LABELS } from '../analysis/position.js';
 import { dataUrlToUint8Array, encodeImagesToPdfBytes } from './pdf-writer.js';
+import {
+  getCategoryLabelText,
+  formatPositionDisplayText,
+  formatDirectionLabelText,
+  formatSpatialGroupTexts
+} from '../i18n/translations.js';
 
 export const TECHNICIAN_ASSESSMENTS = Object.freeze({
   not_evaluated: { tr: 'Değerlendirme yapılmadı', en: 'Not evaluated' },
@@ -39,7 +45,7 @@ function getRoleDisplay(role, lang = 'tr') {
   return norm === 'noise' ? 'Noise Kanalı' : norm === 'wiper' ? 'Cetvel Çıkışı' : 'Bilinmiyor';
 }
 
-function computeRangeStatsForChannel(session, channelIndex, rangeX) {
+function computeRangeStatsForChannel(session, channelIndex, rangeX, lang = 'tr') {
   const { recording, windows, values, frameConversionParams } = session;
   let minV = Infinity;
   let maxV = -Infinity;
@@ -50,6 +56,7 @@ function computeRangeStatsForChannel(session, channelIndex, rangeX) {
   let lastSampleNum = null;
   const scales = new Set();
   const steps = new Set();
+  const fPrefix = lang === 'en' ? 'F' : 'K';
 
   for (let fi = 0; fi < recording.frames.length; fi++) {
     const w = windows[fi];
@@ -70,8 +77,8 @@ function computeRangeStatsForChannel(session, channelIndex, rangeX) {
       sampleCount++;
       if (fi + 1 < minFrame) minFrame = fi + 1;
       if (fi + 1 > maxFrame) maxFrame = fi + 1;
-      if (firstSampleNum === null) firstSampleNum = `K${fi + 1} #${j + 1}`;
-      lastSampleNum = `K${fi + 1} #${j + 1}`;
+      if (firstSampleNum === null) firstSampleNum = `${fPrefix}${fi + 1} #${j + 1}`;
+      lastSampleNum = `${fPrefix}${fi + 1} #${j + 1}`;
     }
   }
 
@@ -84,19 +91,22 @@ function computeRangeStatsForChannel(session, channelIndex, rangeX) {
       frameSpanText: '—',
       sampleSpanText: '—',
       scaleText: '—',
-      resolutionText: 'Bilinmiyor'
+      resolutionText: lang === 'en' ? 'Unknown' : 'Bilinmiyor'
     };
   }
 
+  const locale = lang === 'en' ? 'en-US' : 'tr-TR';
+  const fWord = lang === 'en' ? 'Frame' : 'Kare';
+  const sampWord = lang === 'en' ? 'samples' : 'örnek';
   return {
     minV,
     maxV,
     ppMv: (maxV - minV) * 1000,
     sampleCount,
-    frameSpanText: minFrame === maxFrame ? `Kare ${minFrame}` : `Kare ${minFrame}–${maxFrame}`,
-    sampleSpanText: `${firstSampleNum} → ${lastSampleNum} (${sampleCount.toLocaleString('tr-TR')} örnek)`,
-    scaleText: Array.from(scales).join(', ') || 'CSV / Bilinmiyor',
-    resolutionText: Array.from(steps).join(', ') || 'Bilinmiyor (CSV)'
+    frameSpanText: minFrame === maxFrame ? `${fWord} ${minFrame}` : `${fWord} ${minFrame}–${maxFrame}`,
+    sampleSpanText: `${firstSampleNum} → ${lastSampleNum} (${sampleCount.toLocaleString(locale)} ${sampWord})`,
+    scaleText: Array.from(scales).join(', ') || (lang === 'en' ? 'CSV / Unknown' : 'CSV / Bilinmiyor'),
+    resolutionText: Array.from(steps).join(', ') || (lang === 'en' ? 'Unknown (CSV)' : 'Bilinmiyor (CSV)')
   };
 }
 
@@ -165,7 +175,7 @@ export function buildEvidenceModel(session, opts = {}) {
   const roles = session.effectiveRoles.map(normalizeChannelRole);
   const prodSummary = buildProductSummaryStrings(session, lang);
   const channels = [0, 1].map(c => {
-    const stats = computeRangeStatsForChannel(session, c, rangeX);
+    const stats = computeRangeStatsForChannel(session, c, rangeX, lang);
     const visStats =
       typeof session.computeVisibleStats === 'function'
         ? session.computeVisibleStats(c, rangeX, false)
@@ -182,7 +192,7 @@ export function buildEvidenceModel(session, opts = {}) {
     // NEVER convert Noise Monitor voltage into mm position error!
     const eqPos =
       isWiper && stats.ppMv !== null
-        ? computeEquivalentPosition(stats.ppMv, session.productConfig, 'wiper')
+        ? computeEquivalentPosition(stats.ppMv, session.productConfig, 'wiper', lang)
         : { equivMm: null, formattedText: '' };
 
     return {
@@ -221,12 +231,13 @@ export function buildEvidenceModel(session, opts = {}) {
     const lsbText = stepMv ? ` · ${(Math.abs(dMv) / stepMv).toFixed(2)} LSB` : '';
     let eqText = '';
     if (a.channelIndex === b.channelIndex && roles[a.channelIndex] === CHANNEL_ROLES.WIPER) {
-      const eq = computeEquivalentPosition(Math.abs(dMv), session.productConfig, 'wiper');
+      const eq = computeEquivalentPosition(Math.abs(dMv), session.productConfig, 'wiper', lang);
       if (eq.equivMm !== null) eqText = ` · ${eq.equivMm.toFixed(2)} mm`;
     }
+    const fPref = lang === 'en' ? 'F' : 'K';
     cursorInfo = {
-      aLabel: `A: ${a.channelName} ${a.voltageV.toFixed(4)} V (K${a.frameNumber} #${a.sampleNumber})`,
-      bLabel: `B: ${b.channelName} ${b.voltageV.toFixed(4)} V (K${b.frameNumber} #${b.sampleNumber})`,
+      aLabel: `A: ${a.channelName} ${a.voltageV.toFixed(4)} V (${fPref}${a.frameNumber} #${a.sampleNumber})`,
+      bLabel: `B: ${b.channelName} ${b.voltageV.toFixed(4)} V (${fPref}${b.frameNumber} #${b.sampleNumber})`,
       deltaLabel: `ΔV: ${dV >= 0 ? '+' : ''}${dV.toFixed(4)} V (${dMv >= 0 ? '+' : ''}${dMv.toFixed(1)} mV${lsbText}${eqText}) · Nominal Δt: ${(dT * 1000).toFixed(2)} ms`
     };
   }
@@ -239,8 +250,10 @@ export function buildEvidenceModel(session, opts = {}) {
     const role = sel.channelRole || roles[sel.channelIndex] || 'unknown';
     const eqSel =
       role === CHANNEL_ROLES.WIPER && sel.measuredDeviationMv
-        ? computeEquivalentPosition(sel.measuredDeviationMv, session.productConfig, 'wiper')
+        ? computeEquivalentPosition(sel.measuredDeviationMv, session.productConfig, 'wiper', lang)
         : { equivMm: null };
+    const fWord = lang === 'en' ? 'Frame' : 'Kare';
+    const peakWord = lang === 'en' ? 'Peak' : 'Tepe';
 
     highlightSection = {
       startX: sel.startX,
@@ -250,8 +263,8 @@ export function buildEvidenceModel(session, opts = {}) {
       strokePositionText: (posEst && posEst.displayText) || sel.strokeRegionSummary || (lang === 'en' ? 'Undetermined' : 'Belirlenemedi'),
       reliabilityText,
       traceabilityText:
-        `Kare ${sel.frameNumber} · #${sel.startSampleNumber}–${sel.endSampleNumber}` +
-        (sel.peakSampleNumber ? ` (Tepe #${sel.peakSampleNumber})` : '') +
+        `${fWord} ${sel.frameNumber} · #${sel.startSampleNumber}–${sel.endSampleNumber}` +
+        (sel.peakSampleNumber ? ` (${peakWord} #${sel.peakSampleNumber})` : '') +
         ` · Nominal: ${sel.startX.toFixed(3)}–${sel.endX.toFixed(3)} s` +
         (sel.recTimeSec !== null && sel.recTimeSec !== undefined ? ` · REC t=${sel.recTimeSec.toFixed(3)} s` : ''),
       deviationText:
@@ -289,7 +302,10 @@ export function buildEvidenceModel(session, opts = {}) {
     recordingKind: rec.kind,
     totalFrames: rec.frames.length,
     rangeX,
-    nominalRangeText: `${rangeX[0].toFixed(3)} – ${rangeX[1].toFixed(3)} s (Nominal ${rec.kind === 'REC' ? 'kare penceresi' : 'ekseni'})`,
+    nominalRangeText:
+      lang === 'en'
+        ? `${rangeX[0].toFixed(3)} – ${rangeX[1].toFixed(3)} s (Nominal ${rec.kind === 'REC' ? 'frame window' : 'axis'})`
+        : `${rangeX[0].toFixed(3)} – ${rangeX[1].toFixed(3)} s (Nominal ${rec.kind === 'REC' ? 'kare penceresi' : 'ekseni'})`,
     frameRangeText: channels[0].sampleCount >= channels[1].sampleCount ? channels[0].frameSpanText : channels[1].frameSpanText,
     sampleRangeText: channels[0].sampleCount >= channels[1].sampleCount ? channels[0].sampleSpanText : channels[1].sampleSpanText,
     lowerMode,
@@ -316,31 +332,25 @@ function rehydrateReportItem(session, item, lang = 'tr') {
     if (sg) {
       const members = sg.findingIds.map(fid => scan.findings.find(f => f.id === fid)).filter(Boolean);
       const rep = scan.findings.find(f => f.id === sg.representativeFindingId) || members[0];
+      const sgLoc = formatSpatialGroupTexts(sg, lang);
       return {
         ...item,
         staleNotice: false,
-        headline: sg.headline,
-        positionLabel: sg.positionLabel,
+        headline: sgLoc.headline,
+        positionLabel: sgLoc.positionLabel,
         reliabilityLabel: relMap[sg.reliability] || sg.reliability,
         occurrenceCount: sg.occurrenceCount,
         passCount: sg.passCount,
         passCountStatus: sg.passCountStatus || 'undetermined',
-        passCountLabel:
-          sg.passCountStatus === 'verified' && sg.passCount !== null
-            ? lang === 'en'
-              ? `${sg.passCount} pass(es)`
-              : `${sg.passCount} geçiş`
-            : lang === 'en'
-              ? 'Pass count undetermined'
-              : 'Geçiş sayısı belirlenemedi',
+        passCountLabel: sgLoc.passCountLabel,
         rangeSource: sg.rangeSource || 'undetermined',
-        directionsText: sg.directions.join(', ') || '—',
+        directionsText: sgLoc.directions.join(', ') || '—',
         maxDeviationMv: sg.maxDeviationMv,
         typicalDeviationMv: sg.typicalDeviationMv,
         representativeFinding: rep || null,
         traceabilityRows: sg.originalRanges.slice(0, 6),
         totalTracesCount: sg.originalRanges.length,
-        disclaimer: sg.disclaimer,
+        disclaimer: sgLoc.disclaimer,
         rangeX: rep
           ? [
               Math.max(getExtentBounds(session)[0], rep.startX - Math.max(0.06, rep.endX - rep.startX)),
@@ -356,13 +366,14 @@ function rehydrateReportItem(session, item, lang = 'tr') {
     if (liveFinding) {
       const role = roles[liveFinding.channelIndex];
       const posEst = liveFinding.positionEst;
-      const rolePrefix = role === CHANNEL_ROLES.NOISE ? 'Noise Monitor' : role === CHANNEL_ROLES.WIPER ? 'Cetvel Çıkışı' : `CH${liveFinding.channelIndex + 1}`;
-      const posTxt = posEst && posEst.displayText ? posEst.displayText : 'Konum belirlenemedi';
+      const rolePrefix = getRoleDisplay(role, lang);
+      const posTxt = posEst ? formatPositionDisplayText(posEst, lang) : (lang === 'en' ? 'Position undetermined' : 'Konum belirlenemedi');
+      const catLabel = getCategoryLabelText(liveFinding.category, liveFinding.subVariant || null, lang);
       const pad = Math.max(0.06, (liveFinding.endX - liveFinding.startX) * 1.4);
       return {
         ...item,
         staleNotice: false,
-        headline: `${rolePrefix} — ${posTxt} (${liveFinding.categoryLabel})`,
+        headline: `${rolePrefix} — ${posTxt} (${catLabel})`,
         positionLabel: posTxt,
         reliabilityLabel: posEst ? relMap[posEst.reliability] || posEst.reliabilityLabel : relMap.undetermined,
         occurrenceCount: liveFinding.spatialRepeatCount || 1,
@@ -377,7 +388,7 @@ function rehydrateReportItem(session, item, lang = 'tr') {
               ? 'Pass count undetermined'
               : 'Geçiş sayısı belirlenemedi',
         rangeSource: posEst ? posEst.rangeSource : 'undetermined',
-        directionsText: posEst?.directionLabel || '—',
+        directionsText: posEst?.directionCode ? formatDirectionLabelText(posEst.directionCode, lang) : (posEst?.directionLabel || '—'),
         maxDeviationMv: liveFinding.measuredDeviationMv,
         typicalDeviationMv: liveFinding.measuredDeviationMv,
         representativeFinding: liveFinding,
@@ -406,23 +417,23 @@ function rehydrateReportItem(session, item, lang = 'tr') {
   // Manual graph selection or raw-range fallback: re-compute live min/max/pp/position from session range
   const rx = [item.startX, item.endX];
   const primaryCh = item.channelIndex === 0 || item.channelIndex === 1 ? item.channelIndex : roles[0] === 'noise' ? 0 : 1;
-  const st = computeRangeStatsForChannel(session, primaryCh, rx);
+  const st = computeRangeStatsForChannel(session, primaryCh, rx, lang);
   const wiperIdx = roles[0] === 'wiper' ? 0 : roles[1] === 'wiper' ? 1 : null;
   let posTxt = lang === 'en' ? 'Manual range' : 'Manuel inceleme bölgesi';
   let relTxt = relMap.undetermined;
   if (wiperIdx !== null) {
-    const wSt = computeRangeStatsForChannel(session, wiperIdx, rx);
+    const wSt = computeRangeStatsForChannel(session, wiperIdx, rx, lang);
     if (wSt.minV !== null && wSt.maxV !== null) {
       const meanV = 0.5 * (wSt.minV + wSt.maxV);
       const prov = scan ? scan.provisionalRange : null;
-      const span = resolveVoltageSpanConfig(session.productConfig, prov);
+      const span = resolveVoltageSpanConfig(session.productConfig, prov, lang);
       if (span.usable) {
         const pct = span.strokeReversed ? ((span.vMaxV - meanV) / span.vSpanV) * 100 : ((meanV - span.vMinV) / span.vSpanV) * 100;
         const mm = span.strokeMm !== null ? ` / ${(span.strokeMm * pct / 100).toFixed(1)} mm` : '';
-        posTxt = `%${pct.toFixed(1)} strok${mm}`;
+        posTxt = lang === 'en' ? `${pct.toFixed(1)}% stroke${mm}` : `%${pct.toFixed(1)} strok${mm}`;
         relTxt = span.rangeSource === 'user_verified' ? relMap.estimated_good : relMap.low_confidence_corruption;
       } else {
-        posTxt = `~${meanV.toFixed(2)} V (aralık girilmedi)`;
+        posTxt = lang === 'en' ? `~${meanV.toFixed(2)} V (span unspecified)` : `~${meanV.toFixed(2)} V (aralık girilmedi)`;
       }
     }
   }
@@ -432,8 +443,8 @@ function rehydrateReportItem(session, item, lang = 'tr') {
     staleNotice: item.kind !== 'manual',
     headline:
       item.kind === 'manual'
-        ? `${getRoleDisplay(roles[primaryCh], lang)} — ${posTxt} (Manuel Seçim)`
-        : `${item.title || 'Seçili Bölge'} (${lang === 'en' ? 'Recomputed from raw range' : 'Ham aralıktan güncellendi'})`,
+        ? `${getRoleDisplay(roles[primaryCh], lang)} — ${posTxt} (${lang === 'en' ? 'Manual Range' : 'Manuel Seçim'})`
+        : `${item.title || (lang === 'en' ? 'Selected Region' : 'Seçili Bölge')} (${lang === 'en' ? 'Recomputed from raw range' : 'Ham aralıktan güncellendi'})`,
     positionLabel: posTxt,
     reliabilityLabel: relTxt,
     occurrenceCount: 1,
@@ -584,8 +595,9 @@ async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
 
     for (let c = 0; c < 2; c++) {
       const upper = session.buildUpperRenderTrace(c, rangeX);
-      const lower = session.buildLowerVariationTraces(c, lowerMode, rangeX);
+      const lower = session.buildLowerVariationTraces(c, lowerMode, rangeX, opts.lang || 'tr');
       const rLabel = `CH${c + 1} (${getRoleDisplay(roles[c], opts.lang || 'tr')})`;
+      const envTag = opts.lang === 'en' ? 'Envelope' : 'Zarf';
 
       traces.push({
         type: 'scatter',
@@ -593,7 +605,7 @@ async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
         x: upper.x,
         y: upper.y,
         yaxis: 'y',
-        name: upper.isDownsampled ? `${rLabel} (Zarf)` : rLabel,
+        name: upper.isDownsampled ? `${rLabel} (${envTag})` : rLabel,
         connectgaps: false,
         line: { color: colors[c], width: 1.4, simplify: false }
       });
@@ -842,10 +854,25 @@ function drawStrokeMapCanvas(ctx, x, y, w, h, coverage, spatialGroups, lang = 't
     ctx.stroke();
     let lbl;
     if (isProvisional) {
-      const mmTag = strokeMm ? ` (geçici ~${Math.round((strokeMm * p) / 100)}mm)` : '';
-      lbl = p === 0 ? `~%0 alt${mmTag}` : p === 100 ? `~%100 üst${mmTag}` : `~%${p}`;
+      const mmTag = strokeMm
+        ? ` (${lang === 'en' ? 'prov. ~' : 'geçici ~'}${Math.round((strokeMm * p) / 100)}mm)`
+        : '';
+      lbl =
+        p === 0
+          ? lang === 'en'
+            ? `~0% (low)${mmTag}`
+            : `~%0 alt${mmTag}`
+          : p === 100
+            ? lang === 'en'
+              ? `~100% (high)${mmTag}`
+              : `~%100 üst${mmTag}`
+            : lang === 'en'
+              ? `~${p}%`
+              : `~%${p}`;
     } else {
-      lbl = strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)}mm)` : `%${p}`;
+      lbl = lang === 'en'
+        ? strokeMm ? `${p}% (${Math.round((strokeMm * p) / 100)}mm)` : `${p}%`
+        : strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)}mm)` : `%${p}`;
     }
     const offset = p === 100 ? (isProvisional ? -105 : -65) : p === 0 ? 0 : -28;
     ctx.fillText(lbl, tx + offset, barY + barH + 28);
@@ -1183,7 +1210,9 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
       M + 18,
       y + 62
     );
-    const passTxt = it.passCountLabel || (it.passCount ? `${it.passCount} geçiş` : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
+    const fWord = lang === 'en' ? 'Frame' : 'Kare';
+    const fPref = lang === 'en' ? 'F' : 'K';
+    const passTxt = it.passCountLabel || (it.passCount ? (lang === 'en' ? `${it.passCount} pass(es)` : `${it.passCount} geçiş`) : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
     ctx.fillText(
       `${lang === 'en' ? 'Repeatability:' : 'Tekrarlanma:'} ${it.occurrenceCount} ${lang === 'en' ? 'event(s)' : 'olay'} / ${passTxt}   |   ${lang === 'en' ? 'Reliability:' : 'Konum Güvenilirliği:'} ${it.reliabilityLabel}`,
       M + 18,
@@ -1194,7 +1223,7 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
       ctx.fillStyle = '#475569';
       ctx.font = '16px "Segoe UI", Arial, sans-serif';
       ctx.fillText(
-        `${lang === 'en' ? 'Traceability:' : 'İzlenebilirlik:'} Kare ${t0.frameNumber} · #${t0.startSampleNumber}–${t0.endSampleNumber} · Nominal ${t0.startX.toFixed(3)}–${t0.endX.toFixed(3)} s` +
+        `${lang === 'en' ? 'Traceability:' : 'İzlenebilirlik:'} ${fWord} ${t0.frameNumber} · #${t0.startSampleNumber}–${t0.endSampleNumber} · Nominal ${t0.startX.toFixed(3)}–${t0.endX.toFixed(3)} s` +
           (it.note ? ` · ${lang === 'en' ? 'Note:' : 'Not:'} ${it.note}` : ''),
         M + 18,
         y + 124
@@ -1312,8 +1341,10 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
         pg.ctx.fillStyle = '#1e293b';
         pg.ctx.font = '18px "Segoe UI", Arial, sans-serif';
         pg.ctx.fillText(`${lang === 'en' ? 'Position:' : 'Konum:'} ${it.positionLabel}   |   ${lang === 'en' ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`, M + 18, py + 34);
-        const passTxt = it.passCountLabel || (it.passCount ? `${it.passCount} geçiş` : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
-        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} olay / ${passTxt} (${it.directionsText})`, M + 18, py + 66);
+        const fPref = lang === 'en' ? 'F' : 'K';
+        const evWord = lang === 'en' ? 'event(s)' : 'olay';
+        const passTxt = it.passCountLabel || (it.passCount ? (lang === 'en' ? `${it.passCount} pass(es)` : `${it.passCount} geçiş`) : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
+        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} ${evWord} / ${passTxt} (${it.directionsText})`, M + 18, py + 66);
         if (it.note) {
           pg.ctx.fillStyle = '#92400e';
           pg.ctx.fillText(`${lang === 'en' ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`, M + 18, py + 98);
@@ -1322,7 +1353,7 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
         pg.ctx.font = '16px "Segoe UI", Arial, sans-serif';
         const traceSummary = it.traceabilityRows
           .slice(0, 4)
-          .map(r => `K${r.frameNumber}#${r.startSampleNumber}-${r.endSampleNumber}(${Math.round(r.measuredDeviationMv || 0)}mV)`)
+          .map(r => `${fPref}${r.frameNumber}#${r.startSampleNumber}-${r.endSampleNumber}(${Math.round(r.measuredDeviationMv || 0)}mV)`)
           .join(' · ');
         pg.ctx.fillText(`${lang === 'en' ? 'Original Ranges:' : 'Orijinal Kayıt Aralıkları:'} ${traceSummary}${it.totalTracesCount > 4 ? ` (+${it.totalTracesCount - 4})` : ''}`, M + 18, py + 134);
         if (it.disclaimer) {

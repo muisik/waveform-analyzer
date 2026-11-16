@@ -33,6 +33,7 @@ import {
 import { encodeImagesToPdfBytes } from '../src/export/pdf-writer.js';
 import { buildEvidenceModel, buildInspectionReportModel } from '../src/export/evidence-export.js';
 import { exportMeasurementsCSV } from '../src/export/measurements.js';
+import { getChannelRoleLabelText } from '../src/i18n/translations.js';
 import { exportAnnotationsCSV } from '../src/export/annotations.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -818,6 +819,42 @@ test('Provisional range (no user Vmin/Vmax) explicitly marks provisional_inferre
   assert.equal(sNoProd.candidateScan.strokeCoverage.rangeSource, 'provisional_inferred');
   const sg = sNoProd.candidateScan.spatialGroups[0];
   assert.ok(sg && sg.positionLabel.includes('Geçici ~') && sg.positionLabel.includes('geçici gözlenen aralık'));
+});
+
+test('Session language switching (TR <-> EN) relocalizes roles, findings, groups, flags, evidence & report without altering metrics', () => {
+  const sLang = createRecordingSession(rec1, {
+    productConfig: { vMinV: 0, vMaxV: 10, strokeMm: 100 },
+    lang: 'tr'
+  });
+  const trFindingCount = sLang.candidateScan.findings.length;
+  const trFirstDev = sLang.candidateScan.findings[0].measuredDeviationMv;
+  assert.equal(getChannelRoleLabelText(sLang.effectiveRoles[0], 'tr'), 'Noise Kanalı');
+  assert.equal(getChannelRoleLabelText(sLang.effectiveRoles[1], 'tr'), 'Cetvel Çıkışı');
+  assert.ok(sLang.roleSuggestion.reasons[0].toLowerCase().includes('noise') || sLang.roleSuggestion.reasons[0].toLowerCase().includes('cetvel'));
+
+  sLang.setLanguage('en');
+  assert.equal(sLang.language, 'en');
+  assert.equal(sLang.candidateScan.findings.length, trFindingCount);
+  assert.equal(sLang.candidateScan.findings[0].measuredDeviationMv, trFirstDev);
+  assert.equal(getChannelRoleLabelText(sLang.effectiveRoles[0], 'en'), 'Noise Monitor');
+  assert.equal(getChannelRoleLabelText(sLang.effectiveRoles[1], 'en'), 'Position Output');
+  assert.ok(sLang.candidateScan.layerEval.layerC.label.includes('Layer C'));
+  assert.ok(['High Priority', 'Medium Priority', 'Low Priority', 'Low Priority (LSB Resolution Floor)'].includes(sLang.candidateScan.findings[0].priorityLabel));
+
+  const enLower = sLang.buildLowerVariationTraces(0, 'variation');
+  assert.equal(enLower.yAxisTitle, 'Local variation (mV)');
+
+  const enEv = buildEvidenceModel(sLang, { scope: 'full', lang: 'en' });
+  assert.equal(enEv.channels[0].roleLabel, 'Noise Monitor');
+  assert.equal(enEv.channels[1].roleLabel, 'Position Output');
+
+  const enRpt = buildInspectionReportModel(sLang, [{ kind: 'spatial', spatialGroupId: sLang.candidateScan.spatialGroups[0].id }], { lang: 'en' });
+  assert.ok(enRpt.items[0].passCountLabel.includes('pass') || enRpt.items[0].passCountLabel.includes('undetermined'));
+
+  sLang.setLanguage('tr');
+  assert.equal(getChannelRoleLabelText(sLang.effectiveRoles[1], 'tr'), 'Cetvel Çıkışı');
+  assert.ok(sLang.candidateScan.layerEval.layerC.label.includes('Katman C'));
+  assert.equal(sLang.candidateScan.findings[0].measuredDeviationMv, trFirstDev);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

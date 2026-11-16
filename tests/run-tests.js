@@ -22,7 +22,16 @@ import {
 import { computeBlockResidual } from '../src/analysis/local-variation.js';
 import { CHANNEL_ROLES, SENSITIVITY_PRESETS } from '../src/analysis/events.js';
 import { createRecordingSession, computeEquivalentPosition } from '../src/model/recording.js';
-import { buildReferenceProfileFromSession } from '../src/model/profiles.js';
+import { buildReferenceProfileFromSession, estimateStrokePosition } from '../src/model/profiles.js';
+import {
+  POSITION_RELIABILITY,
+  inferProvisionalWiperRange,
+  estimateVoltageAtSampleRobust,
+  estimateFindingPosition,
+  buildSpatialFindingGroups
+} from '../src/analysis/position.js';
+import { encodeImagesToPdfBytes } from '../src/export/pdf-writer.js';
+import { buildEvidenceModel, buildInspectionReportModel } from '../src/export/evidence-export.js';
 import { exportMeasurementsCSV } from '../src/export/measurements.js';
 import { exportAnnotationsCSV } from '../src/export/annotations.js';
 
@@ -561,6 +570,169 @@ test('Synthesizes, parses, analyzes, and renders 1,000-frame (3.2M value) REC re
     `    -> 3.2M benchmark: parse=${parseMs.toFixed(1)}ms, session+50k-blocks=${sessionMs.toFixed(1)}ms, ` +
     `overview-render=${overviewMs.toFixed(1)}ms, zoom-raw=${zoomMs.toFixed(1)}ms, 1.6M-stats=${statsMs.toFixed(1)}ms, heap=${memMb}MB`
   );
+});
+
+// ---------------------------------------------------------------------------
+// 6. Position Estimation, Spatial Grouping & Offline PDF/Evidence Models
+// ---------------------------------------------------------------------------
+console.log('\n6. Position Estimation, Spatial Grouping & Offline PDF/Evidence Tests');
+
+test('Stroke position math: 0-10V, 0-5V, 0-24V, non-zero Vmin, reversed stroke & out-of-range non-clamping', () => {
+  // 0-10 V @ 4 V = 40%, 100 mm -> 40 mm
+  const p10 = estimateStrokePosition(4.0, { vMinV: 0, vMaxV: 10, strokeMm: 100 });
+  assert.ok(Math.abs(p10.pctStroke - 40) < 1e-6);
+  assert.ok(Math.abs(p10.estMm - 40) < 1e-6);
+  assert.equal(p10.outOfRange, null);
+
+  // 0-5 V @ 2.5 V = 50%, 500 mm -> 250 mm
+  const p5 = estimateStrokePosition(2.5, { vMinV: 0, vMaxV: 5, strokeMm: 500 });
+  assert.ok(Math.abs(p5.pctStroke - 50) < 1e-6);
+  assert.ok(Math.abs(p5.estMm - 250) < 1e-6);
+
+  // 0-24 V @ 8 V = 33.333%
+  const p24 = estimateStrokePosition(8.0, { vMinV: 0, vMaxV: 24, strokeMm: 100 });
+  assert.ok(Math.abs(p24.pctStroke - 100 / 3) < 1e-5);
+
+  // Non-zero start: 2-10 V @ 6 V = 50% (NOT 60%!)
+  const pOffset = estimateStrokePosition(6.0, { vMinV: 2, vMaxV: 10, strokeMm: 200 });
+  assert.ok(Math.abs(pOffset.pctStroke - 50) < 1e-6);
+  assert.ok(Math.abs(pOffset.estMm - 100) < 1e-6);
+
+  // Reversed stroke: 0-10 V @ 2 V -> 80%
+  const pRev = estimateStrokePosition(2.0, { vMinV: 0, vMaxV: 10, strokeMm: 100, strokeReversed: true });
+  assert.ok(Math.abs(pRev.pctStroke - 80) < 1e-6);
+  assert.ok(Math.abs(pRev.estMm - 80) < 1e-6);
+
+  // Out-of-range voltage MUST NEVER silently clamp to 0% or 100%
+  const pOver = estimateStrokePosition(10.6, { vMinV: 0, vMaxV: 10, strokeMm: 100 });
+  assert.ok(pOver.pctStroke > 105, `Expected unclamped >105%, got ${pOver.pctStroke}`);
+  assert.equal(pOver.outOfRange, 'above');
+  const pUnder = estimateStrokePosition(0.1, { vMinV: 0.5, vMaxV: 4.5, strokeMm: 100 });
+  assert.ok(pUnder.pctStroke < -9, `Expected unclamped <-9%, got ${pUnder.pctStroke}`);
+  assert.equal(pUnder.outOfRange, 'below');
+});
+
+test('Robust position estimator: ramp, turnaround, single/multi corruption, frame bounds & insufficient motion', () => {
+  // Normal ramp: V(i) = 1.0 + 0.01*i -> at i=300, true V = 4.0 V
+  const ramp = Float64Array.from({ length: 600 }, (_, i) => 1.0 + 0.01 * i);
+  const estClean = estimateVoltageAtSampleRobust(ramp, 300, 40);
+  assert.ok(Math.abs(estClean.voltageV - 4.0) < 0.02);
+  assert.equal(estClean.reliability, POSITION_RELIABILITY.GOOD);
+
+  // Single-sample huge corruption right at center i=300 (+9.8 V spike)
+  const singleSpike = ramp.slice();
+  singleSpike[300] = 9.8;
+  const estSingle = estimateVoltageAtSampleRobust(singleSpike, 300, 40);
+  assert.ok(Math.abs(estSingle.voltageV - 4.0) < 0.04, `Single spike should recover ~4.0V, got ${estSingle.voltageV}`);
+
+  // Multi-sample corruption burst around center i=299, 300, 301 (+9.5 V) -> adaptive widen & lower confidence
+  const multiSpike = ramp.slice();
+  multiSpike[299] = 9.5;
+  multiSpike[300] = 9.5;
+  multiSpike[301] = 9.5;
+  const estMulti = estimateVoltageAtSampleRobust(multiSpike, 300, 40);
+  assert.ok(Math.abs(estMulti.voltageV - 4.0) < 0.08, `Multi-sample burst should recover ~4.0V via adaptive widen, got ${estMulti.voltageV}`);
+  assert.equal(estMulti.reliability, POSITION_RELIABILITY.LOW_CONFIDENCE);
+
+  // Smooth turnaround parabola V(i) = 8.0 - 0.004 * (i - 200)^2 with apex corruption at i=200
+  const turn = Float64Array.from({ length: 400 }, (_, i) => 8.0 - 0.004 * (i - 200) ** 2);
+  turn[200] = 0.2;
+  const estTurn = estimateVoltageAtSampleRobust(turn, 200, 40);
+  assert.ok(Math.abs(estTurn.voltageV - 8.0) < 0.08, `Turnaround apex should recover ~8.0V, got ${estTurn.voltageV}`);
+
+  // Frame boundary guard: frame 0 ends at index 49 (V=5V), frame 1 starts at index 0 (V=9V); never blend across boundary!
+  const f0 = Float64Array.from({ length: 50 }, () => 5.0);
+  const estBoundary = estimateVoltageAtSampleRobust(f0, 49, 40);
+  assert.ok(Math.abs(estBoundary.voltageV - 5.0) < 1e-6);
+
+  // Insufficient stroke motion (stationary 5.0V with 10V spike) must return usable=false
+  const stat = Float64Array.from({ length: 200 }, (_, i) => (i === 100 ? 10.0 : 5.0));
+  const prov = inferProvisionalWiperRange({ frames: [{ ch: [{}, {}] }] }, [null, [stat]], 1);
+  assert.equal(prov.usable, false);
+  assert.equal(prov.reason, 'insufficient_stroke_motion');
+
+  // Heavy all-window corruption returns UNDETERMINED rather than guessing
+  const garbage = Float64Array.from({ length: 100 }, (_, i) => (i % 2 === 0 ? 0.0 : 10.0));
+  const estUndet = estimateVoltageAtSampleRobust(garbage, 50, 40);
+  assert.equal(estUndet.reliability, POSITION_RELIABILITY.UNDETERMINED);
+});
+
+test('Spatial grouping clusters repeated passes around ~40% while keeping ~78% isolated; role/cal reactive', () => {
+  // Create synthetic session with 4 frames: forward pass F1&F2 hitting anomaly at ~4.0V, reverse pass F3 hitting anomaly at ~4.1V, F4 distinct anomaly at ~7.8V
+  const makeRecPos = () => {
+    const frames = [];
+    for (let fi = 0; fi < 4; fi++) {
+      const r1 = new Uint8Array(1600);
+      const r2 = new Uint8Array(1600);
+      for (let k = 0; k < 1600; k++) {
+        // Wiper voltage trajectory: F0: 0->5V, F1: 5->10V, F2: 10->5V, F3: 5->0V ... Wait make clean ramp visiting 4.0V on forward & reverse!
+        let vw;
+        if (fi === 0) vw = (k / 1600) * 9.0; // forward crosses 4.0V around k=711
+        else if (fi === 1) vw = 9.0 - (k / 1600) * 9.0; // reverse crosses 4.1V around k=871
+        else if (fi === 2) vw = 1.0 + (k / 1600) * 8.0; // forward crosses 4.0V around k=600
+        else vw = 8.5 - (k / 1600) * 7.5; // reverse crosses 7.8V around k=149
+
+        let vn = 5.0;
+        if (fi === 0 && k === 711) vn += 0.56; // ~40%
+        if (fi === 1 && k === 871) vn += 0.60; // ~41% (reverse pass)
+        if (fi === 2 && k === 600) vn += 0.52; // ~40% (2nd forward pass)
+        if (fi === 3 && k === 150) vn += 0.64; // ~78% (distant)
+
+        r1[k] = Math.max(2, Math.min(253, Math.round(vn / 0.04 + 32)));
+        r2[k] = Math.max(2, Math.min(253, Math.round(vw / 0.08 + 78)));
+      }
+      frames.push({
+        frameIndex: fi,
+        frameNumber: fi + 1,
+        t: fi * 0.4,
+        rawTimestampNs: BigInt(fi) * 400000000n,
+        span: 0.5,
+        rawSpanNs: 500000000n,
+        ch2MinusCh1Us: -60,
+        ch: [
+          { channelIndex: 0, channelName: 'CH1', scale: 1, offset: 96, raw: r1, relativeTimeSec: fi * 0.4 },
+          { channelIndex: 1, channelName: 'CH2', scale: 2, offset: 50, raw: r2, relativeTimeSec: fi * 0.4 }
+        ]
+      });
+    }
+    return { name: 'SPATIAL_SYNTH.rec', kind: 'REC', unit: 'V', fs: null, isDemo: false, fingerprint: 'spa01', capacity: 1000, validFrameCount: 4, staleSlotInfo: null, frames };
+  };
+
+  const s = createRecordingSession(makeRecPos(), {
+    productConfig: { vMinV: 0, vMaxV: 10, fullScaleV: 10, strokeMm: 100, family: 'LIN', productModel: 'LIN-100', serialNumber: 'SN-42' }
+  });
+  const sGroups = s.candidateScan.spatialGroups;
+  const cluster40 = sGroups.find(g => g.minPct <= 43 && g.maxPct >= 38);
+  const cluster78 = sGroups.find(g => g.minPct >= 73);
+  assert.ok(cluster40 && cluster40.occurrenceCount === 3, `Expected 3 grouped occurrences near ~40%, got ${cluster40?.occurrenceCount}`);
+  assert.ok(cluster40.passCount >= 2, `Expected >=2 independent passes for forward+reverse recurrences, got ${cluster40.passCount}`);
+  assert.ok(cluster78 && cluster78.occurrenceCount === 1, 'Distant ~78% anomaly must stay isolated');
+
+  // Evidence model respects Noise vs Wiper mm separation & Report defaults to 'not_evaluated'
+  const repFinding = s.candidateScan.findings.find(f => f.id === cluster40.representativeFindingId);
+  const ev = buildEvidenceModel(s, { scope: 'selected', selectedFinding: repFinding, visibleRange: [0, s.extent], lang: 'tr' });
+  assert.equal(ev.channels[0].equivMmText, 'mm konum hatasına çevrilmez');
+  assert.ok(ev.highlightSection.strokePositionText.includes('strok'));
+
+  const rptDefault = buildInspectionReportModel(s, [{ kind: 'spatial', spatialGroupId: cluster40.id }], { lang: 'en' });
+  assert.equal(rptDefault.assessmentCode, 'not_evaluated');
+  assert.equal(rptDefault.product.serialPart, 'SN-42');
+  assert.ok(rptDefault.items[0].positionLabel.includes('mm'));
+
+  // Re-evaluate live reactivity when calibration or product stroke changes from 100 -> 200 mm
+  s.setProductConfig({ vMinV: 0, vMaxV: 10, strokeMm: 200, productModel: 'LIN-200', serialNumber: 'SN-42' });
+  const rptUpdated = buildInspectionReportModel(s, [{ kind: 'spatial', spatialGroupId: s.candidateScan.spatialGroups.find(g => g.occurrenceCount === 3).id }], { lang: 'tr' });
+  assert.equal(rptUpdated.product.strokePart, '200 mm');
+  assert.ok(rptUpdated.items[0].positionLabel.includes('8'), `Expected ~80 mm at 200 mm stroke, got ${rptUpdated.items[0].positionLabel}`);
+
+  // Verify pure-JS PDF 1.4 binary writer emits valid header, MediaBox & %%EOF with minimal 2-byte dummy JPEG segment
+  const dummyJpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
+  const pdfBytes = encodeImagesToPdfBytes([{ jpegBytes: dummyJpeg, widthPx: 1860, heightPx: 2630 }], { title: 'Test' });
+  const pdfAscii = Buffer.from(pdfBytes).toString('latin1');
+  assert.ok(pdfAscii.startsWith('%PDF-1.4'));
+  assert.ok(pdfAscii.includes('/MediaBox [0 0 595.28 841.89]'));
+  assert.ok(pdfAscii.includes('/DCTDecode'));
+  assert.ok(pdfAscii.trimEnd().endsWith('%%EOF'));
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

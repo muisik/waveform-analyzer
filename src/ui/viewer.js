@@ -31,6 +31,12 @@ import { locateByNominalX } from '../time/nominal-axis.js';
 import { createRecordingSession } from '../model/recording.js';
 import { exportMeasurementsCSV } from '../export/measurements.js';
 import { exportAnnotationsCSV } from '../export/annotations.js';
+import {
+  buildEvidenceModel,
+  generateEvidencePngBlob,
+  generateEvidencePdfBlob,
+  triggerBlobDownload
+} from '../export/evidence-export.js';
 import { initHelpManualController } from './manual-viewer.js';
 
 const $ = id => document.getElementById(id);
@@ -56,8 +62,13 @@ const FACTORY_DEFAULTS = Object.freeze({
   scanSustainedMv: 140,
   prodPresetId: 'custom',
   prodFamily: 'Genel',
+  prodModel: '',
+  prodSerial: '',
   prodStrokeMm: null,
+  prodVminV: null,
+  prodVmaxV: null,
   prodFsV: null,
+  prodStrokeReversed: false,
   prodResKOhm: null,
   prodTolMv: null,
   selectedRefProfileId: '',
@@ -128,8 +139,13 @@ function persistSettings() {
       scanSustainedMv: Number($('scanSustainedMv').value) || 140,
       prodPresetId: $('prodPresetQuick').value || 'custom',
       prodFamily: $('prodFamily').value || 'Genel',
+      prodModel: $('prodModelInput').value || '',
+      prodSerial: $('prodSerialInput').value || '',
       prodStrokeMm: Number($('prodStrokeMm').value) || null,
+      prodVminV: $('prodVminV').value !== '' ? Number($('prodVminV').value) : null,
+      prodVmaxV: $('prodVmaxV').value !== '' ? Number($('prodVmaxV').value) : null,
       prodFsV: Number($('prodFsV').value) || null,
+      prodStrokeReversed: Boolean($('prodStrokeReversed').checked),
       prodResKOhm: Number($('prodResKOhm').value) || null,
       prodTolMv: Number($('prodTolMv').value) || null,
       selectedRefProfileId: $('refProfileSelect').value || '',
@@ -157,8 +173,13 @@ function applySettingsToDom(cfg) {
   $('scanSustainedMv').value = String(cfg.scanSustainedMv || 140);
   $('prodPresetQuick').value = cfg.prodPresetId || 'custom';
   $('prodFamily').value = cfg.prodFamily || 'Genel';
+  $('prodModelInput').value = cfg.prodModel || '';
+  $('prodSerialInput').value = cfg.prodSerial || '';
   $('prodStrokeMm').value = cfg.prodStrokeMm ? String(cfg.prodStrokeMm) : '';
+  $('prodVminV').value = cfg.prodVminV !== null && cfg.prodVminV !== undefined ? String(cfg.prodVminV) : '';
+  $('prodVmaxV').value = cfg.prodVmaxV !== null && cfg.prodVmaxV !== undefined ? String(cfg.prodVmaxV) : '';
   $('prodFsV').value = cfg.prodFsV ? String(cfg.prodFsV) : '';
+  $('prodStrokeReversed').checked = Boolean(cfg.prodStrokeReversed);
   $('prodResKOhm').value = cfg.prodResKOhm ? String(cfg.prodResKOhm) : '';
   $('prodTolMv').value = cfg.prodTolMv ? String(cfg.prodTolMv) : '';
   savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
@@ -334,16 +355,18 @@ function showCandidateCard(cand) {
     cand.baselineValueMv > 0
       ? `${cand.baselineRatio.toFixed(2)}× taban (${cand.baselineValueMv.toFixed(0)} mV)`
       : '—';
-  const strokeText = cand.strokeRegionSummary ? ` | Strok: ${cand.strokeRegionSummary}` : '';
+  const strokeText = cand.positionEst && cand.positionEst.displayText
+    ? `${cand.positionEst.displayText} (${cand.positionEst.reliabilityLabel})`
+    : cand.strokeRegionSummary || 'Belirlenemedi';
 
   content.innerHTML =
     `<span class="badge ${cand.priorityTier === 'high' ? 'badge-danger' : 'badge-warn'}">${cand.priorityLabel || 'İnceleme Bölgesi'}</span>` +
+    `<span class="candidate-card-item"><strong>Strok Konumu:</strong> ${strokeText}</span>` +
     `<span class="candidate-card-item"><strong>Kanal:</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${CHANNEL_ROLE_LABELS[cand.channelRole] || '—'})</span>` +
-    `<span class="candidate-card-item"><strong>Konum:</strong> Kare ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (Tepe #${cand.peakSampleNumber})</span>` +
     `<span class="candidate-card-item"><strong>Ölçülen Sapma:</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
     `<span class="candidate-card-item"><strong>Ayrışma:</strong> ${ratioText}</span>` +
-    `<span class="candidate-card-item"><strong>Tür:</strong> ${cand.categoryLabel}${strokeText}</span>` +
-    `<span class="candidate-card-item"><strong>Diğer Kanal:</strong> ${cand.otherChannelBehavior || '—'}</span>`;
+    `<span class="candidate-card-item"><strong>Tür:</strong> ${cand.categoryLabel}</span>` +
+    `<span class="candidate-card-item"><strong>Kayıt İzlenebilirliği:</strong> Kare ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (Tepe #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
 
   card.classList.add('open');
 }
@@ -851,8 +874,10 @@ function updateProductSummary() {
   if (!session) return;
   const el = $('prodSummaryText');
   const cfg = session.productConfig;
-  if (!cfg.fullScaleV && !cfg.strokeMm && !cfg.toleranceMv) {
-    el.textContent = 'Strok ve nominal aralık seçildiğinde eşdeğer mm dalgalanması yalnızca Cetvel Çıkışı kanalına uygulanır (Noise kanalına uygulanmaz).';
+  const prov = session.candidateScan ? session.candidateScan.provisionalRange : null;
+  if (!cfg.fullScaleV && !(cfg.vMaxV > cfg.vMinV) && !cfg.strokeMm && !cfg.toleranceMv) {
+    const provHint = prov && prov.usable ? ` ${prov.note}` : '';
+    el.textContent = `Strok ve Vmin/Vmax seçildiğinde eşdeğer mm dalgalanması yalnızca Cetvel Çıkışı kanalına uygulanır (Noise kanalına uygulanmaz).${provHint}`;
     return;
   }
 
@@ -867,7 +892,8 @@ function updateProductSummary() {
     return `CH${c + 1} (${CHANNEL_ROLE_LABELS[r]}): med ${b.medianPpMv.toFixed(0)} mV (${eq.formattedText || '—'})`;
   });
 
-  el.textContent = `${parts.join('  |  ')} — Eşdeğer konum dalgalanması ölçülmüş mekanik hata değildir.`;
+  const revNote = cfg.strokeReversed ? ' [Ters yön aktif]' : '';
+  el.textContent = `${parts.join('  |  ')}${revNote} — Eşdeğer konum dalgalanması ölçülmüş mekanik hata değildir.`;
 }
 
 async function setY(range, tickOpts = null) {
@@ -2108,11 +2134,25 @@ function ensurePlotListeners() {
 }
 
 function getCurrentProductConfigFromDom() {
+  const vminRaw = $('prodVminV').value.trim();
+  const vmaxRaw = $('prodVmaxV').value.trim();
+  const vMinV = vminRaw !== '' && Number.isFinite(Number(vminRaw)) ? Number(vminRaw) : null;
+  const vMaxV = vmaxRaw !== '' && Number.isFinite(Number(vmaxRaw)) ? Number(vmaxRaw) : null;
+  let fullScaleV = Number($('prodFsV').value) || null;
+  if (vMinV !== null && vMaxV !== null && vMaxV > vMinV) {
+    fullScaleV = vMaxV - vMinV;
+    $('prodFsV').value = String(fullScaleV);
+  }
   return {
     presetId: $('prodPresetQuick').value || 'custom',
     family: $('prodFamily').value.trim() || 'Genel',
+    productModel: $('prodModelInput').value.trim(),
+    serialNumber: $('prodSerialInput').value.trim(),
     strokeMm: Number($('prodStrokeMm').value) || null,
-    fullScaleV: Number($('prodFsV').value) || null,
+    vMinV,
+    vMaxV,
+    fullScaleV,
+    strokeReversed: Boolean($('prodStrokeReversed').checked),
     resistanceKOhm: Number($('prodResKOhm').value) || null,
     toleranceMv: Number($('prodTolMv').value) || null
   };
@@ -2310,12 +2350,18 @@ export async function initApp() {
     if (preset.id !== 'custom') {
       $('prodFamily').value = preset.family;
       $('prodStrokeMm').value = preset.strokeMm ? String(preset.strokeMm) : '';
+      $('prodVminV').value = preset.vMinV !== null && preset.vMinV !== undefined ? String(preset.vMinV) : '';
+      $('prodVmaxV').value = preset.vMaxV !== null && preset.vMaxV !== undefined ? String(preset.vMaxV) : '';
       $('prodFsV').value = preset.fullScaleV ? String(preset.fullScaleV) : '';
+      $('prodStrokeReversed').checked = Boolean(preset.strokeReversed);
       if (preset.resistanceKOhm) $('prodResKOhm').value = String(preset.resistanceKOhm);
     } else {
       $('prodFamily').value = 'Genel';
       $('prodStrokeMm').value = '';
+      $('prodVminV').value = '';
+      $('prodVmaxV').value = '';
       $('prodFsV').value = '';
+      $('prodStrokeReversed').checked = false;
       $('prodResKOhm').value = '';
     }
     if (session) {
@@ -2660,8 +2706,122 @@ export async function initApp() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  // Tab 1 Compact Evidence Export Dropdown (Visible PNG, Selected PNG, Full PNG, Selected 1-Page PDF)
+  const exportMenuBtn = $('exportMenuBtn');
+  const exportPopover = $('exportMenuPopover');
+  const closeExportPopover = () => {
+    exportPopover.classList.remove('open');
+    exportMenuBtn.setAttribute('aria-expanded', 'false');
+  };
+  exportMenuBtn.onclick = e => {
+    e.stopPropagation();
+    const nextOpen = !exportPopover.classList.contains('open');
+    if (nextOpen) {
+      const hasSel = Boolean(selectedCandidate);
+      $('exportSelectedPngBtn').disabled = !session || !hasSel;
+      $('exportSelectedPdfBtn').disabled = !session || !hasSel;
+      $('exportVisiblePngBtn').disabled = !session;
+      $('exportFullPngBtn').disabled = !session;
+      exportPopover.classList.add('open');
+      exportMenuBtn.setAttribute('aria-expanded', 'true');
+    } else {
+      closeExportPopover();
+    }
+  };
+  document.addEventListener('click', e => {
+    if (exportPopover.classList.contains('open') && !e.target.closest('.export-dropdown-wrap')) {
+      closeExportPopover();
+    }
+  });
+
+  async function runEvidenceExport(scope, format) {
+    if (!session) return;
+    closeExportPopover();
+    if (scope === 'selected' && !selectedCandidate) {
+      $('err').textContent = 'Seçili bölge dışa aktarma için önce "◀ Bulgu / Bulgu ▶" veya grafikteki kırmızı/turuncu bir inceleme bandını seçin.';
+      return;
+    }
+    try {
+      $('err').textContent = '';
+      const baseName = session.recording.name.replace(/\.[^.]+$/, '');
+      const selMark =
+        marks.find(m => selectedCandidate && m.a <= selectedCandidate.endX && m.b >= selectedCandidate.startX) || null;
+      const model = buildEvidenceModel(session, {
+        scope,
+        selectedFinding: scope === 'selected' ? selectedCandidate : null,
+        visibleRange: view.slice(),
+        lowerMode: $('lowerMode').value,
+        cursorA,
+        cursorB,
+        userNote: selMark ? `${selMark.verdict}: ${selMark.note}` : '',
+        lang: 'tr'
+      });
+
+      const opts = { cursorA, cursorB };
+      if (format === 'png') {
+        const blob = await generateEvidencePngBlob(Plotly, session, model, opts);
+        triggerBlobDownload(blob, `${baseName}_${scope}_kanit.png`);
+      } else {
+        const blob = await generateEvidencePdfBlob(Plotly, session, model, opts);
+        triggerBlobDownload(blob, `${baseName}_inceleme_kaniti.pdf`);
+      }
+    } catch (err) {
+      $('err').textContent = `Dışa aktarma hatası: ${err.message || err}`;
+    }
+  }
+
+  $('exportVisiblePngBtn').onclick = () => runEvidenceExport('visible', 'png');
+  $('exportSelectedPngBtn').onclick = () => runEvidenceExport('selected', 'png');
+  $('exportFullPngBtn').onclick = () => runEvidenceExport('full', 'png');
+  $('exportSelectedPdfBtn').onclick = () => runEvidenceExport('selected', 'pdf');
+
+  const syncSpanFromMinMax = () => {
+    const vmin = Number($('prodVminV').value);
+    const vmax = Number($('prodVmaxV').value);
+    if ($('prodVminV').value !== '' && $('prodVmaxV').value !== '' && Number.isFinite(vmin) && Number.isFinite(vmax) && vmax > vmin) {
+      $('prodFsV').value = String(Number((vmax - vmin).toFixed(4)));
+    }
+  };
+  $('prodVminV').addEventListener('input', syncSpanFromMinMax);
+  $('prodVmaxV').addEventListener('input', syncSpanFromMinMax);
+
+  // Expose verification helper cleanly without unsafe eval
+  window.__WF_TEST_HOOKS__ = {
+    getSession: () => session,
+    generateEvidencePng: async (scope = 'visible') => {
+      if (!session) return null;
+      const model = buildEvidenceModel(session, {
+        scope,
+        selectedFinding: scope === 'selected' ? selectedCandidate : null,
+        visibleRange: view.slice(),
+        lowerMode: $('lowerMode').value,
+        cursorA,
+        cursorB,
+        lang: 'tr'
+      });
+      return await generateEvidencePngBlob(Plotly, session, model, { cursorA, cursorB });
+    },
+    generateEvidencePdf: async () => {
+      if (!session || !selectedCandidate) return null;
+      const model = buildEvidenceModel(session, {
+        scope: 'selected',
+        selectedFinding: selectedCandidate,
+        visibleRange: view.slice(),
+        lowerMode: $('lowerMode').value,
+        cursorA,
+        cursorB,
+        lang: 'tr'
+      });
+      return await generateEvidencePdfBlob(Plotly, session, model, { cursorA, cursorB });
+    }
+  };
+
   // Keyboard Shortcuts & ESC handlers
   document.addEventListener('keydown', async e => {
+    if (e.key === 'Escape' && exportPopover.classList.contains('open')) {
+      closeExportPopover();
+      return;
+    }
     if (e.key === 'Escape' && helpController && helpController.isOpen()) {
       helpController.close();
       return;

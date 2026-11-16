@@ -25,9 +25,16 @@ import {
   MULTI_SCALE_SPECS
 } from './local-variation.js';
 import {
+  resolveVoltageSpanConfig,
   estimateStrokePosition,
   evaluateAgainstReferenceProfile
 } from '../model/profiles.js';
+import {
+  inferProvisionalWiperRange,
+  computeStrokeCoverage,
+  estimateFindingPosition,
+  buildSpatialFindingGroups
+} from './position.js';
 
 export const CHANNEL_ROLES = Object.freeze({
   UNKNOWN: 'unknown',
@@ -111,7 +118,8 @@ export const SENSITIVITY_PRESETS = Object.freeze({
 
 export const DEFAULT_SCANNER_OPTIONS = Object.freeze({
   ...SENSITIVITY_PRESETS.balanced,
-  topBlocksCount: 10
+  topBlocksCount: 10,
+  spatialTolerancePct: 5
 });
 
 function medianSorted(sortedArr) {
@@ -416,7 +424,8 @@ function scoreAndPrioritize({
   hasSaturation
 }) {
   const effMeasuredMv = Math.round(measuredMv * 100) / 100;
-  const fullScaleV = productConfig && Number(productConfig.fullScaleV);
+  const resolvedSpan = resolveVoltageSpanConfig(productConfig, null);
+  const fullScaleV = resolvedSpan.usable ? resolvedSpan.vSpanV : productConfig && Number(productConfig.fullScaleV);
   const tolMv = productConfig && Number(productConfig.toleranceMv);
   const pctFs = Number.isFinite(fullScaleV) && fullScaleV > 0 ? (effMeasuredMv / (fullScaleV * 1000)) * 100 : null;
   const exceedsTol = Number.isFinite(tolMv) && tolMv > 0 && effMeasuredMv > tolMv;
@@ -498,6 +507,22 @@ export function scanInspectionCandidates(
     normalizeChannelRole(effectiveRoles && effectiveRoles[0]),
     normalizeChannelRole(effectiveRoles && effectiveRoles[1])
   ];
+
+  const wiperChannelIdx =
+    normalizedRoles[0] === CHANNEL_ROLES.WIPER
+      ? 0
+      : normalizedRoles[1] === CHANNEL_ROLES.WIPER
+        ? 1
+        : null;
+  const provisionalRange = inferProvisionalWiperRange(recording, channelValues, wiperChannelIdx);
+  const resolvedVoltageSpan = resolveVoltageSpanConfig(productConfig, provisionalRange);
+  const strokeCoverage = computeStrokeCoverage(
+    recording,
+    channelValues,
+    wiperChannelIdx,
+    productConfig,
+    provisionalRange
+  );
 
   const prodTolMv =
     productConfig && Number.isFinite(Number(productConfig.toleranceMv)) && Number(productConfig.toleranceMv) > 0
@@ -1030,10 +1055,26 @@ export function scanInspectionCandidates(
                 : 'Orta Öncelik',
           confidence: quantBorder ? 'Orta (Ölçek Çözünürlüğü Sınırı)' : 'Yüksek (Tüm Kayıt Tutarlı)',
           confidenceNote: strokeNote,
+          positionEst: estimateFindingPosition({
+            values: channelValues,
+            wiperChannelIdx,
+            frameIndex: repBlock.frameIndex,
+            startSampleIndex: repBlock.startSampleIndex,
+            endSampleIndex: repBlock.endSampleIndex,
+            isWholeRecording: true,
+            stepMv: wiperChannelIdx !== null ? getActiveFrameStepMv(recording, frameConversionParams, wiperChannelIdx, repBlock.frameIndex) : null,
+            productConfig,
+            provisionalRange,
+            coverage: strokeCoverage,
+            dtFrameSpanSec: f.span
+          }),
+          strokeRegionSummary: '',
           groupedTriggerCount: 1,
           isSustainedSummary: true,
           isFaultVerdict: false
         });
+        const lastSust = channelFindingsSummaryOnly[channelFindingsSummaryOnly.length - 1];
+        if (lastSust.positionEst) lastSust.strokeRegionSummary = lastSust.positionEst.displayText;
       }
     }
     multiScaleByChannel[c] = null;
@@ -1194,11 +1235,29 @@ export function scanInspectionCandidates(
       otherRole
     );
 
-    // If this is Noise channel and the companion is Wiper (or vice versa), capture Wiper voltage range & stroke estimate
+    // Robust Position Output estimate (strictly intra-frame around center / multi-anchor for prolonged events)
+    const wiperStepMv =
+      wiperChannelIdx !== null
+        ? getActiveFrameStepMv(recording, frameConversionParams, wiperChannelIdx, fi)
+        : null;
+    const positionEst = estimateFindingPosition({
+      values: channelValues,
+      wiperChannelIdx,
+      frameIndex: fi,
+      startSampleIndex: z.startSampleIndex,
+      endSampleIndex: z.endSampleIndex,
+      peakSampleIndex: z.peakSampleIndex,
+      isWholeRecording: false,
+      stepMv: wiperStepMv,
+      productConfig,
+      provisionalRange,
+      coverage: strokeCoverage,
+      dtFrameSpanSec: f.span
+    });
+
     let wiperSpanInfo = null;
-    const wiperChan = role === CHANNEL_ROLES.WIPER ? c : otherRole === CHANNEL_ROLES.WIPER ? otherC : null;
-    if (wiperChan !== null && channelValues[wiperChan][fi]) {
-      const wArr = channelValues[wiperChan][fi];
+    if (wiperChannelIdx !== null && channelValues[wiperChannelIdx][fi]) {
+      const wArr = channelValues[wiperChannelIdx][fi];
       let wMin = Infinity;
       let wMax = -Infinity;
       let wSum = 0;
@@ -1209,20 +1268,23 @@ export function scanInspectionCandidates(
         if (v > wMax) wMax = v;
         wSum += v;
       }
-      const wMean = wSum / cnt;
-      const dt = Math.max(1e-6, endX - startX);
-      const wSlope = cnt >= 2 ? (wArr[z.endSampleIndex] - wArr[z.startSampleIndex]) / dt : 0;
-      const dirLabel = wSlope > 1.2 ? 'İleri yön adayı (+)' : wSlope < -1.2 ? 'Geri yön adayı (−)' : 'Sabit / yavaş dönüş';
-      const posEst = estimateStrokePosition(wMean, productConfig);
+      const wMean = positionEst.voltageCenterV ?? (wSum / cnt);
+      const wSlope = positionEst.slopeVPerNomSec ?? 0;
+      const dirLabel = positionEst.directionLabel || (wSlope > 1.2 ? 'İleri hareket (+%)' : wSlope < -1.2 ? 'Geri hareket (−%)' : 'Sabit / yavaş dönüş');
       wiperSpanInfo = {
         meanV: wMean,
-        minV: wMin,
-        maxV: wMax,
+        minV: positionEst.voltageMinV ?? wMin,
+        maxV: positionEst.voltageMaxV ?? wMax,
+        rawMinV: wMin,
+        rawMaxV: wMax,
         slopeVPerNomSec: wSlope,
         directionLabel: dirLabel,
-        strokeLabel: posEst.label || `${wMean.toFixed(2)} V`,
-        pctStroke: posEst.pctStroke,
-        estMm: posEst.estMm
+        strokeLabel: positionEst.displayText || `${wMean.toFixed(2)} V`,
+        pctStroke: positionEst.pctCenter,
+        estMm: positionEst.mmCenter,
+        reliability: positionEst.reliability,
+        reliabilityLabel: positionEst.reliabilityLabel,
+        outOfRange: positionEst.outOfRange
       };
     }
 
@@ -1288,6 +1350,7 @@ export function scanInspectionCandidates(
       otherChannelBehavior: otherBehavior,
       crossChannelNote: otherBehavior,
       wiperSpanInfo,
+      positionEst,
       strokeRegionSummary: '',
       strokeRepeatCount: 0,
       coincidentChannels: false,
@@ -1322,60 +1385,36 @@ export function scanInspectionCandidates(
     }
   }
 
-  // Correlate repeated Noise anomalies occurring at similar Wiper voltages across forward/reverse motion (Section 8)
-  const noiseFindingsWithWiper = groupedFindings.filter(
-    f => f.channelRole === CHANNEL_ROLES.NOISE && f.wiperSpanInfo && f.category !== 'adc_saturation'
+  // Layer 2 Grouping: Cluster repeated anomalies recurring at similar physical stroke locations across passes
+  const spatialResult = buildSpatialFindingGroups(
+    groupedFindings,
+    channelValues,
+    wiperChannelIdx,
+    productConfig,
+    provisionalRange,
+    Number.isFinite(Number(opts.spatialTolerancePct)) ? Number(opts.spatialTolerancePct) : 5
   );
-  const binSizeV = 0.45;
-  const voltageBins = new Map();
-  for (const nf of noiseFindingsWithWiper) {
-    const binIdx = Math.round(nf.wiperSpanInfo.meanV / binSizeV);
-    if (!voltageBins.has(binIdx)) voltageBins.set(binIdx, []);
-    voltageBins.get(binIdx).push(nf);
-  }
+  const spatialGroups = spatialResult.spatialGroups;
+  const unlocatedFindings = spatialResult.unlocatedFindings;
 
-  const strokeClusters = [];
-  for (const [binIdx, list] of voltageBins) {
-    const uniqueFrames = new Set(list.map(x => x.frameIndex));
-    if (list.length >= 2 && uniqueFrames.size >= 2) {
-      const minV = Math.min(...list.map(x => x.wiperSpanInfo.minV));
-      const maxV = Math.max(...list.map(x => x.wiperSpanInfo.maxV));
-      const meanV = list.reduce((s, x) => s + x.wiperSpanInfo.meanV, 0) / list.length;
-      const dirs = new Set(list.map(x => x.wiperSpanInfo.directionLabel));
-      const hasForward = list.some(x => x.wiperSpanInfo.slopeVPerNomSec > 1.2);
-      const hasReverse = list.some(x => x.wiperSpanInfo.slopeVPerNomSec < -1.2);
-      const dirText =
-        hasForward && hasReverse
-          ? 'ileri+geri hareketlerde tekrar'
-          : dirs.size === 1
-            ? Array.from(dirs)[0]
-            : `${list.length} tekrar`;
-      const posEst = estimateStrokePosition(meanV, productConfig);
-      const posPart = posEst.label ? `${posEst.label} · ` : '';
-      const summary = `~${minV.toFixed(1)}–${maxV.toFixed(1)} V (${posPart}${list.length} bulgu, ${dirText} · eşzamanlılık/yön doğrulanmadı)`;
-
-      for (const nf of list) {
-        nf.strokeRegionSummary = summary;
-        nf.strokeRepeatCount = list.length;
-      }
-      strokeClusters.push({
-        binIndex: binIdx,
-        meanWiperV: meanV,
-        minWiperV: minV,
-        maxWiperV: maxV,
-        occurrenceCount: list.length,
-        frameNumbers: Array.from(uniqueFrames).map(i => i + 1).sort((a, b) => a - b),
-        bidirectional: hasForward && hasReverse,
-        estimatedStrokeLabel: posEst.label || '',
-        summary,
-        findingIds: list.map(x => x.id)
-      });
-    } else {
-      for (const nf of list) {
-        nf.strokeRegionSummary = `~${nf.wiperSpanInfo.meanV.toFixed(2)} V (${nf.wiperSpanInfo.strokeLabel}, ${nf.wiperSpanInfo.directionLabel})`;
-      }
-    }
-  }
+  // Backwards-compatible repeated strokeClusters derived cleanly from verified spatial groups (>= 2 events & >= 2 frames/passes)
+  const strokeClusters = spatialGroups
+    .filter(sg => sg.occurrenceCount >= 2)
+    .map(sg => ({
+      id: sg.id,
+      meanWiperV: null,
+      minWiperV: null,
+      maxWiperV: null,
+      minPct: sg.minPct,
+      maxPct: sg.maxPct,
+      occurrenceCount: sg.occurrenceCount,
+      passCount: sg.passCount,
+      frameNumbers: Array.from(new Set(sg.originalRanges.map(r => r.frameNumber))).sort((a, b) => a - b),
+      bidirectional: sg.directions.length >= 2,
+      estimatedStrokeLabel: sg.positionLabel,
+      summary: sg.headline,
+      findingIds: sg.findingIds
+    }));
 
   // Merge grouped localized findings + optional recording-level sustained ripple summaries
   const allFindings = [...groupedFindings, ...channelFindingsSummaryOnly].sort(
@@ -1463,8 +1502,15 @@ export function scanInspectionCandidates(
     optionsUsed: opts,
     findings: allFindings,
     candidates: allFindings, // preserved alias for API continuity
+    groupedFindings,
+    spatialGroups,
+    unlocatedFindings,
+    provisionalRange,
+    resolvedVoltageSpan,
+    strokeCoverage,
+    wiperChannelIdx,
     priorityCounts,
-    strokeClusters: strokeClusters.sort((a, b) => b.occurrenceCount - a.occurrenceCount),
+    strokeClusters,
     topBlocks,
     channelBaselines,
     layerEval: { layerA, layerB, layerC }

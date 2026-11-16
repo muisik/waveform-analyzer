@@ -20,7 +20,10 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Genel',
     label: 'Özel / Belirtilmedi',
     strokeMm: null,
+    vMinV: null,
+    vMaxV: null,
     fullScaleV: null,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   },
@@ -29,7 +32,10 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Linear / Compact',
     label: '50 mm · 0–10 V (Kısa Strok)',
     strokeMm: 50,
+    vMinV: 0,
+    vMaxV: 10,
     fullScaleV: 10,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   },
@@ -38,7 +44,34 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Linear / Compact',
     label: '100 mm · 0–10 V (Standart)',
     strokeMm: 100,
+    vMinV: 0,
+    vMaxV: 10,
     fullScaleV: 10,
+    strokeReversed: false,
+    resistanceKOhm: null,
+    toleranceMv: null
+  },
+  {
+    id: 'std_100_5v',
+    family: 'Linear / Compact',
+    label: '100 mm · 0–5 V',
+    strokeMm: 100,
+    vMinV: 0,
+    vMaxV: 5,
+    fullScaleV: 5,
+    strokeReversed: false,
+    resistanceKOhm: null,
+    toleranceMv: null
+  },
+  {
+    id: 'std_100_24v',
+    family: 'Linear / Rodless',
+    label: '100 mm · 0–24 V',
+    strokeMm: 100,
+    vMinV: 0,
+    vMaxV: 24,
+    fullScaleV: 24,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   },
@@ -47,7 +80,10 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Linear / Compact',
     label: '200 mm · 0–10 V (Orta Strok)',
     strokeMm: 200,
+    vMinV: 0,
+    vMaxV: 10,
     fullScaleV: 10,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   },
@@ -56,7 +92,10 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Linear / Rodless',
     label: '300 mm · 0–10 V (Uzun Strok)',
     strokeMm: 300,
+    vMinV: 0,
+    vMaxV: 10,
     fullScaleV: 10,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   },
@@ -65,7 +104,10 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Linear / Heavy-Duty',
     label: '500 mm · 0–10 V (Uzun Strok)',
     strokeMm: 500,
+    vMinV: 0,
+    vMaxV: 10,
     fullScaleV: 10,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   },
@@ -74,7 +116,10 @@ export const PRODUCT_PRESETS = Object.freeze([
     family: 'Linear / Long-Stroke',
     label: '1000 mm · 0–10 V (Ekstra Uzun)',
     strokeMm: 1000,
+    vMinV: 0,
+    vMaxV: 10,
     fullScaleV: 10,
+    strokeReversed: false,
     resistanceKOhm: null,
     toleranceMv: null
   }
@@ -85,10 +130,74 @@ export function getProductPresetById(id) {
 }
 
 /**
+ * Resolve effective Wiper voltage span [vMinV, vMaxV] cleanly without guessing unverified limits.
+ * User-entered Vmin/Vmax (or legacy fullScaleV) takes priority; provisionalRange is marked explicitly.
+ */
+export function resolveVoltageSpanConfig(productConfig, provisionalRange = null) {
+  const cfg = productConfig || {};
+  const hasMin = cfg.vMinV !== null && cfg.vMinV !== undefined && Number.isFinite(Number(cfg.vMinV));
+  const hasMax = cfg.vMaxV !== null && cfg.vMaxV !== undefined && Number.isFinite(Number(cfg.vMaxV));
+  const strokeMm = Number.isFinite(Number(cfg.strokeMm)) && Number(cfg.strokeMm) > 0 ? Number(cfg.strokeMm) : null;
+  const strokeReversed = Boolean(cfg.strokeReversed);
+
+  if (hasMin && hasMax && Number(cfg.vMaxV) > Number(cfg.vMinV)) {
+    const vMinV = Number(cfg.vMinV);
+    const vMaxV = Number(cfg.vMaxV);
+    return {
+      usable: true,
+      vMinV,
+      vMaxV,
+      vSpanV: vMaxV - vMinV,
+      strokeMm,
+      strokeReversed,
+      rangeSource: 'user_verified',
+      rangeLabel: `${vMinV}–${vMaxV} V (Doğrulanmış aralık)`
+    };
+  }
+
+  const fsV = Number(cfg.fullScaleV);
+  if (Number.isFinite(fsV) && fsV > 0) {
+    const vMinV = hasMin ? Number(cfg.vMinV) : 0;
+    const vMaxV = vMinV + fsV;
+    return {
+      usable: true,
+      vMinV,
+      vMaxV,
+      vSpanV: fsV,
+      strokeMm,
+      strokeReversed,
+      rangeSource: 'user_verified',
+      rangeLabel: `${vMinV}–${vMaxV} V (Doğrulanmış aralık)`
+    };
+  }
+
+  if (provisionalRange && provisionalRange.usable && Number.isFinite(provisionalRange.vSpanV) && provisionalRange.vSpanV > 0) {
+    return {
+      usable: true,
+      vMinV: provisionalRange.vMinV,
+      vMaxV: provisionalRange.vMaxV,
+      vSpanV: provisionalRange.vSpanV,
+      strokeMm,
+      strokeReversed,
+      rangeSource: 'provisional_inferred',
+      rangeLabel: `~${provisionalRange.vMinV.toFixed(2)}–${provisionalRange.vMaxV.toFixed(2)} V (Geçici gözlenen aralık — tam strok varsayılmaz)`
+    };
+  }
+
+  return {
+    usable: false,
+    vMinV: null,
+    vMaxV: null,
+    vSpanV: null,
+    strokeMm,
+    strokeReversed,
+    rangeSource: 'undetermined',
+    rangeLabel: 'Çıkış aralığı belirlenemedi'
+  };
+}
+
+/**
  * Compute %FS and equivalent position fluctuation (mm) ONLY when applicable (Wiper role).
- * @param {number} deltaMv
- * @param {{ strokeMm?: number | null, fullScaleV?: number | null, toleranceMv?: number | null } | null} productConfig
- * @param {string} [channelRole='wiper']
  */
 export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 'wiper') {
   if (channelRole === 'noise' || channelRole === 'reference') {
@@ -104,7 +213,8 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
   if (!productConfig || !Number.isFinite(deltaMv)) {
     return { pctFs: null, equivMm: null, exceedsTolerance: false, suppressedForRole: false, formattedText: '' };
   }
-  const fsV = Number(productConfig.fullScaleV);
+  const resolved = resolveVoltageSpanConfig(productConfig, null);
+  const fsV = resolved.usable ? resolved.vSpanV : Number(productConfig.fullScaleV);
   const strokeMm = Number(productConfig.strokeMm);
   const tolMv = Number(productConfig.toleranceMv);
 
@@ -133,28 +243,56 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
 }
 
 /**
- * Estimate stroke position & percentage for a Wiper voltage value without claiming mechanical ground truth.
+ * Estimate stroke position & percentage for a Wiper voltage value without silently clamping out-of-range values.
+ * Formula: PositionPercent = 100 * (V - Vmin) / (Vmax - Vmin) (or reversed: 100 * (Vmax - V) / (Vmax - Vmin)).
  * @param {number} voltageV
- * @param {{ strokeMm?: number | null, fullScaleV?: number | null }} productConfig
- * @returns {{ pctStroke: number | null, estMm: number | null, label: string }}
+ * @param {Object} productConfig
+ * @param {Object | null} [provisionalRange=null]
  */
-export function estimateStrokePosition(voltageV, productConfig) {
-  if (!Number.isFinite(voltageV) || !productConfig) {
-    return { pctStroke: null, estMm: null, label: '' };
+export function estimateStrokePosition(voltageV, productConfig, provisionalRange = null) {
+  if (!Number.isFinite(voltageV)) {
+    return {
+      pctStroke: null,
+      estMm: null,
+      outOfRange: null,
+      rangeSource: 'undetermined',
+      label: ''
+    };
   }
-  const fsV = Number(productConfig.fullScaleV);
-  const strokeMm = Number(productConfig.strokeMm);
-  if (!Number.isFinite(fsV) || fsV <= 0) {
-    return { pctStroke: null, estMm: null, label: '' };
+
+  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange);
+  if (!resolved.usable) {
+    return {
+      pctStroke: null,
+      estMm: null,
+      outOfRange: null,
+      rangeSource: 'undetermined',
+      label: ''
+    };
   }
-  const clampedRatio = Math.max(0, Math.min(1.1, voltageV / fsV));
-  const pctStroke = clampedRatio * 100;
-  const estMm = Number.isFinite(strokeMm) && strokeMm > 0 ? clampedRatio * strokeMm : null;
-  const label =
-    estMm !== null
-      ? `~${estMm.toFixed(0)} mm (%${pctStroke.toFixed(0)} FS)`
-      : `~%${pctStroke.toFixed(0)} FS`;
-  return { pctStroke, estMm, label };
+
+  const rawRatio = resolved.strokeReversed
+    ? (resolved.vMaxV - voltageV) / resolved.vSpanV
+    : (voltageV - resolved.vMinV) / resolved.vSpanV;
+  const pctStroke = rawRatio * 100;
+  const outOfRange = pctStroke < -0.05 ? 'below' : pctStroke > 100.05 ? 'above' : null;
+  const estMm = resolved.strokeMm !== null ? (resolved.strokeMm * pctStroke) / 100 : null;
+
+  const provisionalPrefix = resolved.rangeSource === 'provisional_inferred' ? 'Geçici ~' : 'Yaklaşık ';
+  const oorTag = outOfRange ? ' [Aralık dışı]' : '';
+  const pctStr = `%${pctStroke.toFixed(1).replace(/\.0$/, '')}`;
+  const mmStr = estMm !== null ? ` / ${estMm.toFixed(1).replace(/\.0$/, '')} mm` : '';
+
+  return {
+    pctStroke,
+    estMm,
+    outOfRange,
+    rangeSource: resolved.rangeSource,
+    vMinV: resolved.vMinV,
+    vMaxV: resolved.vMaxV,
+    strokeReversed: resolved.strokeReversed,
+    label: `${provisionalPrefix}${pctStr} strok${mmStr}${oorTag}`
+  };
 }
 
 function channelSummaryFromBaselines(channelIndex, base, role) {

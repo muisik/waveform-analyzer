@@ -631,15 +631,31 @@ namespace WaveformAnalyzer
         {
             CoreWebView2Deferral deferral = args.GetDeferral();
             string suggestedName = Path.GetFileName(args.ResultFilePath);
+            string ext = string.IsNullOrEmpty(suggestedName) ? ".csv" : Path.GetExtension(suggestedName).ToLowerInvariant();
             BeginInvoke(new Action(delegate
             {
                 try
                 {
                     using (SaveFileDialog sfd = new SaveFileDialog())
                     {
-                        sfd.Title = "CSV Dosyasını Kaydet";
-                        sfd.Filter = "CSV Dosyası (*.csv)|*.csv|Tüm Dosyalar (*.*)|*.*";
-                        sfd.FileName = string.IsNullOrEmpty(suggestedName) ? "waveform_export.csv" : suggestedName;
+                        if (ext == ".png")
+                        {
+                            sfd.Title = "PNG Görselini Kaydet";
+                            sfd.Filter = "PNG Görseli (*.png)|*.png|Tüm Dosyalar (*.*)|*.*";
+                            sfd.FileName = suggestedName;
+                        }
+                        else if (ext == ".pdf")
+                        {
+                            sfd.Title = "PDF Teknik Raporu Kaydet";
+                            sfd.Filter = "PDF Belgesi (*.pdf)|*.pdf|Tüm Dosyalar (*.*)|*.*";
+                            sfd.FileName = suggestedName;
+                        }
+                        else
+                        {
+                            sfd.Title = "CSV Dosyasını Kaydet";
+                            sfd.Filter = "CSV Dosyası (*.csv)|*.csv|Tüm Dosyalar (*.*)|*.*";
+                            sfd.FileName = string.IsNullOrEmpty(suggestedName) ? "waveform_export.csv" : suggestedName;
+                        }
                         if (sfd.ShowDialog(this) == DialogResult.OK)
                         {
                             args.ResultFilePath = sfd.FileName;

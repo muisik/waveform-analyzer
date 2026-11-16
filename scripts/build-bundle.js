@@ -94,10 +94,13 @@ const moduleFiles = [
   'src/time/nominal-axis.js',
   'src/analysis/local-variation.js',
   'src/model/profiles.js',
+  'src/analysis/position.js',
   'src/analysis/events.js',
   'src/model/recording.js',
   'src/export/measurements.js',
   'src/export/annotations.js',
+  'src/export/pdf-writer.js',
+  'src/export/evidence-export.js',
   'src/ui/manual-viewer.js',
   'src/ui/viewer.js'
 ];

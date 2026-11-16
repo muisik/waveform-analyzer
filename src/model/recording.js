@@ -45,8 +45,13 @@ export function createRecordingSession(recording, options = {}) {
     : {
         presetId: 'custom',
         family: 'Genel',
+        productModel: '',
+        serialNumber: '',
         strokeMm: null,
+        vMinV: null,
+        vMaxV: null,
         fullScaleV: null,
+        strokeReversed: false,
         resistanceKOhm: null,
         toleranceMv: null
       };
@@ -182,17 +187,33 @@ export function createRecordingSession(recording, options = {}) {
      * Update optional product parameters (presetId, family, strokeMm, fullScaleV, resistanceKOhm, toleranceMv) and rescan candidates.
      */
     setProductConfig(newConfig) {
+      const rawMin = newConfig && newConfig.vMinV !== '' && newConfig.vMinV !== null && newConfig.vMinV !== undefined ? Number(newConfig.vMinV) : null;
+      const rawMax = newConfig && newConfig.vMaxV !== '' && newConfig.vMaxV !== null && newConfig.vMaxV !== undefined ? Number(newConfig.vMaxV) : null;
+      let vMinV = Number.isFinite(rawMin) ? rawMin : null;
+      let vMaxV = Number.isFinite(rawMax) ? rawMax : null;
+      let fullScaleV =
+        newConfig && Number.isFinite(Number(newConfig.fullScaleV)) && Number(newConfig.fullScaleV) > 0
+          ? Number(newConfig.fullScaleV)
+          : null;
+      if (vMinV !== null && vMaxV !== null && vMaxV > vMinV) {
+        fullScaleV = vMaxV - vMinV;
+      } else if (fullScaleV !== null && (vMinV === null || vMaxV === null)) {
+        vMinV = vMinV !== null ? vMinV : 0;
+        vMaxV = vMinV + fullScaleV;
+      }
       productConfig = {
         presetId: (newConfig && newConfig.presetId) || productConfig.presetId || 'custom',
         family: (newConfig && newConfig.family) || productConfig.family || 'Genel',
+        productModel: newConfig && typeof newConfig.productModel === 'string' ? newConfig.productModel.trim() : productConfig.productModel || '',
+        serialNumber: newConfig && typeof newConfig.serialNumber === 'string' ? newConfig.serialNumber.trim() : productConfig.serialNumber || '',
         strokeMm:
           newConfig && Number.isFinite(Number(newConfig.strokeMm)) && Number(newConfig.strokeMm) > 0
             ? Number(newConfig.strokeMm)
             : null,
-        fullScaleV:
-          newConfig && Number.isFinite(Number(newConfig.fullScaleV)) && Number(newConfig.fullScaleV) > 0
-            ? Number(newConfig.fullScaleV)
-            : null,
+        vMinV,
+        vMaxV,
+        fullScaleV,
+        strokeReversed: Boolean(newConfig && newConfig.strokeReversed),
         resistanceKOhm:
           newConfig && Number.isFinite(Number(newConfig.resistanceKOhm)) && Number(newConfig.resistanceKOhm) > 0
             ? Number(newConfig.resistanceKOhm)

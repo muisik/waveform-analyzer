@@ -42,6 +42,8 @@
             <option value="custom">Özel / Belirtilmedi</option>
             <option value="std_50_10v">50 mm (0–10 V)</option>
             <option value="std_100_10v">100 mm (0–10 V)</option>
+            <option value="std_100_5v">100 mm (0–5 V)</option>
+            <option value="std_100_24v">100 mm (0–24 V)</option>
             <option value="std_200_10v">200 mm (0–10 V)</option>
             <option value="std_300_10v">300 mm (0–10 V)</option>
             <option value="std_500_10v">500 mm (0–10 V)</option>
@@ -105,6 +107,16 @@
           <button id="prevClue" title="Önceki öncelikli inceleme bölgesine git">◀ Bulgu</button>
           <button id="nextClue" title="Sonraki öncelikli inceleme bölgesine git">Bulgu ▶</button>
           <button id="mark" class="sm" title="Görünür aralığı inceleme notu olarak işaretle">📌 İşaretle</button>
+
+          <div class="export-dropdown-wrap">
+            <button id="exportMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" title="Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar">📤 Dışa Aktar ▾</button>
+            <div id="exportMenuPopover" class="export-popover" role="menu">
+              <button id="exportVisiblePngBtn" type="button" role="menuitem">🖼 Görünür Aralığı PNG Kaydet</button>
+              <button id="exportSelectedPngBtn" type="button" role="menuitem">🖼 Seçili Bölgeyi PNG Kaydet</button>
+              <button id="exportFullPngBtn" type="button" role="menuitem">🖼 Tüm Kaydı PNG Kaydet</button>
+              <button id="exportSelectedPdfBtn" type="button" role="menuitem">📄 Seçili Bölgeyi PDF Kaydet</button>
+            </div>
+          </div>
         </div>
 
         <div class="mouse-hint" title="Fare kısayolları: Tekerlek=X+Y imleç merkezli zoom · Shift+Tekerlek=Sadece X · Ctrl+Tekerlek=Sadece Y · Orta tuş sürükle=Pan · Sol sürükle=Kutu Zoom · Çift tık=Otomatik Ölçek">
@@ -435,11 +447,23 @@
             <label>Ürün Ailesi
               <input id="prodFamily" type="text" placeholder="Örn: LIN / POS">
             </label>
+            <label>Ürün Modeli (Opsiyonel)
+              <input id="prodModelInput" type="text" placeholder="Örn: LIN-100-S">
+            </label>
+            <label>Seri Numarası (Opsiyonel)
+              <input id="prodSerialInput" type="text" placeholder="Örn: SN-2026-0412">
+            </label>
             <label>Etkin Ölçüm Stroku L (mm)
               <input id="prodStrokeMm" type="number" min="1" step="any" placeholder="Örn: 100">
             </label>
-            <label>Nominal Çıkış Aralığı Vspan (V)
-              <input id="prodFsV" type="number" min="0.1" step="any" placeholder="Örn: 10">
+            <label>Min. Çıkış Gerilimi Vmin (V)
+              <input id="prodVminV" type="number" step="any" placeholder="Örn: 0">
+            </label>
+            <label>Maks. Çıkış Gerilimi Vmax (V)
+              <input id="prodVmaxV" type="number" step="any" placeholder="Örn: 10">
+            </label>
+            <label>Nominal Aralık Vspan (V)
+              <input id="prodFsV" type="number" min="0.1" step="any" placeholder="Vmax - Vmin">
             </label>
             <label>Direnç Değeri (kΩ - Bilgi)
               <input id="prodResKOhm" type="number" min="0.1" step="any" placeholder="Örn: 5">
@@ -447,6 +471,9 @@
             <label>İsteğe Bağlı Teknik Tolerans (mV — Katman C)
               <input id="prodTolMv" type="number" min="1" step="any" placeholder="Bilinmiyorsa boş bırakın">
             </label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="inline-check"><input id="prodStrokeReversed" type="checkbox">Strok yönünü ters çevir (Vmax → %0 · Vmin → %100)</label>
           </div>
           <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-top:6px"></div>
 

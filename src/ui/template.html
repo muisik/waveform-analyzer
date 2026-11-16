@@ -52,6 +52,9 @@
         <button id="openSettingsBtn" class="settings-btn" title="Görünüm, kanal rolleri, ürün profili, adaptif tarama ve kalibrasyon ayarları">
           ⚙ Ayarlar
         </button>
+        <button id="openHelpBtn" class="help-btn" title="Uygulama Kullanım ve Osiloskop Ölçüm Kılavuzu (TR / EN)">
+          📖 Kılavuz / Help
+        </button>
         <button id="fullscreen" aria-pressed="false" title="Grafik ekranını tam ekrana al (ESC ile çık)">⛶ Tam ekran</button>
       </div>
     </header>
@@ -528,6 +531,34 @@
           <button id="settingsSaveBtn" class="primary">💾 Kaydet ve Uygula</button>
           <button id="settingsCancelBtn">Kapat</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <!-- BÜTÜNLEŞİK KULLANMA KILAVUZU VE ÖLÇÜM REHBERİ (Bölüm 1–12)       -->
+  <!-- ================================================================ -->
+  <div id="helpModalBackdrop" class="modal-backdrop" role="presentation" aria-hidden="true">
+    <div id="helpModal" class="modal-dialog help-dialog" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+      <div class="modal-header">
+        <strong id="helpModalTitle" style="font-size:15px">📖 Waveform Analyzer — Kullanma Kılavuzu</strong>
+        <div class="row">
+          <div class="lang-switch" role="group" aria-label="Dil seçimi">
+            <button id="helpLangTrBtn" class="sm active-mode" type="button">TR Türkçe</button>
+            <button id="helpLangEnBtn" class="sm" type="button">EN English</button>
+          </div>
+          <button id="closeHelpTopBtn" class="sm" type="button" title="Kılavuzu kapat (ESC)">✕</button>
+        </div>
+      </div>
+
+      <div class="help-layout">
+        <nav id="helpSidebar" class="help-sidebar" aria-label="Kılavuz bölümleri"></nav>
+        <article id="helpContent" class="help-content"></article>
+      </div>
+
+      <div class="modal-footer">
+        <span id="helpFooterNote" class="hint" style="margin:0">Yerleşik Çevrimdışı Kılavuz</span>
+        <button id="closeHelpBottomBtn" type="button">Kapat</button>
       </div>
     </div>
   </div>

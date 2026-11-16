@@ -22,7 +22,8 @@ Uygulama; **modüler kaynak kod (`src/*`)**, her tarayıcıda çalışan **bağ�
 | **Analiz Motoru (Katman A/B/C)** | Tek 64 noktalık blok taraması, bitişik blokları ayrı satır üretme ve `pairSpread` tetiklemeli `<1.0×` (`0,91×`, `0,94×`) yanlış kalınlaşma raporları. | **Örtüşen Çok Ölçekli Pencereler (`W = 16, 64, 256`, kare içi sınırlı):** `(kanal, rol, aktif mV/LSB adımı, hareket rejimi)` bazlı sağlam medyan/MAD referansları. Katman A (kayıt içi adaptif), Katman B (doğrulanmış sağlam referans profili karşılaştırması — `src/model/profiles.js`), Katman C (isteğe bağlı ürün toleransı). |
 | **Olay Gruplandırma ve Strok İlişkilendirme** | Bitişik bloklar ayrı ayrı 155 adaya kadar bölünüyordu. | Aynı kare içinde örtüşen/yakın olaylar (sinyal sessiz tabana dönmediyse) tek **İnceleme Bölgesi** altında birleştirilir; kare sınırları asla birleştirilmez. `Noise` anomalileri eşzamanlı `Cetvel Çıkışı` gerilim bölgesine göre gruplanarak tekrarlayan tahmini strok bölgesi olarak sunulur (eşzamanlılık/yön belirsizliği açıkça belirtilir). |
 | **Fare ve Grafik Etkileşimleri** | Standart Plotly scroll/drag kullanılıyordu. | Özel deterministik fare denetleyicisi: **Tekerlek** imleç merkezli oransal X+Y zoom (**`1/1.2` ↔ `1.2` tam matematiksel tersi**), **`Shift+Tekerlek`** sadece X, **`Ctrl+Tekerlek`** sadece Y (alt/üst bağımsız), **Orta Tuş sürükle** tarayıcı autoscroll'suz pan, **Sol sürükle** kutu zoom, **Çift Tık** otomatik ölçek, **Yarı saydam bölge bandı tıklaması** yakınlaştırma. |
-| **Masaüstü Dağıtım (`.exe`)** | `dist/desktop/` yanında 3 harici WebView2 DLL dosyası kopyalanıyordu. | **Tek Dosya EXE (`dist/desktop/Waveform_Analyzer.exe`, `1,84 MB`; `--no-fixtures` üretim `dist/desktop-prod/Waveform_Analyzer.exe`, `1,74 MB`):** Yönetilen DLL'ler RAM'den yüklenir (`AssemblyResolve`), doğal `WebView2Loader.dll` SHA-256 doğrulamasıyla yerel önbellekten pinlenir. Varsayılan son kullanıcı modunda `DevTools`, sağ-tık ve view-source kısayolları kapalıdır. |
+| **Masaüstü Dağıtım (`.exe`)** | `dist/desktop/` yanında 3 harici WebView2 DLL dosyası kopyalanıyordu. | **Tek Dosya EXE (`dist/desktop/Waveform_Analyzer.exe`, `1,86 MB`; `--no-fixtures` üretim `dist/desktop-prod/Waveform_Analyzer.exe`, `1,76 MB`):** Yönetilen DLL'ler RAM'den yüklenir (`AssemblyResolve`), doğal `WebView2Loader.dll` SHA-256 doğrulamasıyla yerel önbellekten pinlenir. Varsayılan son kullanıcı modunda `DevTools`, sağ-tık ve view-source kısayolları kapalıdır. |
+| **Bütünleşik Kılavuz ve Ölçüm Rehberi** | Ayrı dış doküman olarak tutuluyordu. | **Bütünleşik Çevrimdışı Modal Kılavuz (`📖 Kılavuz / Help`):** `docs/manual/*` (`oscilloscopes.js`, `sections.js`, `compiler.js`) tek kaynağından derlenip hem EXE'ye hem HTML'e gömülür. Sol bölüm menüsü, kaydırılabilir sağ içerik, TR/EN dil değiştirme, zoom/kayıt durumunu koruyan `ESC`/kapatma ve genişletilebilir cihaz profilleri (`UNI-T UTD2152S-E` doğrulandı, `Hantek DSO4072C` örnek dosya beklemede işaretli) içerir; `docs/OSCILLOSCOPE_TEST_GUIDE_TR.md` ve `EN.md` build sırasında otomatik senkronize edilir. |
 
 ---
 
@@ -79,9 +80,9 @@ python verify_fixtures.py
 node scripts/build-bundle.js
 node scripts/build-bundle.js --no-fixtures
 
-# 4. Headless tarayıcı UI, 3 sekme, modal ayarlar & ters fare etkileşim testleri
+# 4. Headless tarayıcı UI, 3 sekme, modal ayarlar, bütünleşik kılavuz & ters fare etkileşim testleri
 python tests/smoke-test.py
 
-# 5. İzole klasörde tek-EXE, DevTools=False, 0 TCP portu, XSS savunması ve temiz WM_CLOSE testi
+# 5. İzole klasörde tek-EXE, DevTools=False, kılavuz modal, 0 TCP portu, XSS savunması ve temiz WM_CLOSE testi
 python tests/verify-desktop.py
 ```

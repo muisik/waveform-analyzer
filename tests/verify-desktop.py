@@ -136,6 +136,9 @@ def main():
         assert res_full["tabReviewActive"] is True
         assert res_full["findingsTabActive"] is True and res_full["findingRows"] >= 1
         assert res_full["modalClosedInitially"] is True and res_full["modalOpened"] is True
+        assert res_full["helpOpened"] is True, "Integrated Help modal did not open in WebView2"
+        assert res_full["helpEnOk"] is True, "Help modal TR/EN language switch failed in WebView2"
+        assert res_full["helpHasHantekPending"] is True, "Hantek DSO4072C pending verification state missing in WebView2 Help modal"
         assert res_full["wheelInverseOk"] is True, "Exact inverse wheel zoom failed inside real WebView2"
         assert res_full["yRangeAfterDiv"] == [3, 7]
         assert res_full["cardOpen"] is True and res_full["cardHasDeviation"] is True
@@ -143,7 +146,7 @@ def main():
         assert res_full["defaultContextMenusEnabled"] is False, "Default context menus must be disabled by default"
         assert res_full["browserAcceleratorKeysEnabled"] is False, "Browser accelerator keys (view-source) must be disabled by default"
         assert res_full["errText"] == ""
-        print(f"  [PASS] Isolated single-file EXE (no DLLs beside EXE) verified: WebView2 UI, Wheel 1/1.2<->1.2, 3 tabs, DevTools=False")
+        print(f"  [PASS] Isolated single-file EXE (no DLLs beside EXE) verified: WebView2 UI, Wheel 1/1.2<->1.2, 3 tabs, Help modal TR/EN, DevTools=False")
     finally:
         shutil.rmtree(iso_dir, ignore_errors=True)
 

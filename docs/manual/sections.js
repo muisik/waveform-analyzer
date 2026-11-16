@@ -1,0 +1,348 @@
+/**
+ * Canonical Bilingual Manual Content (docs/manual/sections.js)
+ *
+ * Kept strictly separated from UI logic and bundled cleanly into HTML & single-file EXE at build time.
+ * Every control, shortcut, and feature documented here corresponds directly to implemented behavior.
+ */
+
+export const MANUAL_SECTIONS = [
+  {
+    id: 'quickstart',
+    title: { tr: '1. Hızlı Başlangıç', en: '1. Quick Start' },
+    badge: { tr: '2–5 dk Akış', en: '2–5 min Flow' },
+    blocks: {
+      tr: [
+        { type: 'callout', tone: 'info', text: 'Normal bir ürün incelemesi için hedeflenen değerlendirme süresi 2–5 dakikadır. Uygulama varsayılan adaptif ayarlarla ek parametre düzenlemesi olmadan çalışır.' },
+        { type: 'heading', text: 'Temel İnceleme İş Akışı' },
+        {
+          type: 'steps',
+          items: [
+            'Osiloskop üzerinden orijinal waveform kaydını (tercihen .REC) alın.',
+            'Üst çubuktaki "📂 Dosya Aç" butonunu kullanın veya dosyayı doğrudan pencereye sürükleyip bırakın (.REC / desteklenen .CSV).',
+            'Otomatik belirlenen kanal rollerini (Noise Kanalı vs Cetvel Çıkışı) üst özet şeridinde veya grafik legend\'ında kontrol edin.',
+            'Biliniyorsa üst çubuktan veya Ayarlar modalından ürün ailesini, etkin stroku (L mm) ve nominal çıkış gerilim aralığını (Vspan) seçin.',
+            'İnceleme sekmesinde üst grafikten orijinal fiziksel gerilimi (V), alt grafikten yerel dalgalanmayı (mV) inceleyin.',
+            '"◀ Bulgu / Bulgu ▶" butonlarıyla veya yarı saydam bölge bantlarına / "🔎 Bulgular" sekmesine tıklayarak öncelikli inceleme bölgeleri arasında gezinin.',
+            'Gerektiğinde fare tekerleği / kutu zoom ile detaylara yaklaşın; A/B ölçüm imleçleriyle genlik (mV, LSB, Cetvel için %FS/mm) ve nominal süre farkını ölçün.',
+            'Gerekli gördüğünüz bölgelere not ekleyin ("📌 İşaretle") ve teknik değerlendirmenizi tamamlayın.'
+          ]
+        }
+      ],
+      en: [
+        { type: 'callout', tone: 'info', text: 'Target review duration per product is 2–5 minutes. Default adaptive settings work cleanly without manual tuning.' },
+        { type: 'heading', text: 'Core Inspection Workflow' },
+        {
+          type: 'steps',
+          items: [
+            'Capture the original waveform recording (preferably .REC) from the oscilloscope.',
+            'Open the .REC or supported .CSV file via "📂 Dosya Aç" or drag-and-drop directly onto the application window.',
+            'Verify automatically detected channel roles (Noise Kanalı vs Cetvel Çıkışı / Position Output) in the legend and summary strip.',
+            'If known, select product family, effective stroke (mm), and output voltage span (Vspan) via the top selector or Settings modal.',
+            'Examine physical voltage traces (V) in the upper plot and local signal variation (mV) in the lower plot.',
+            'Step through prioritized investigation regions using "◀ Bulgu / Bulgu ▶", clicking translucent plot bands, or using the Findings ("🔎 Bulgular") tab.',
+            'Zoom in cleanly as needed and measure amplitude (mV, LSB, plus %FS/mm on Position Output) and nominal time deltas with A/B cursors.',
+            'Add inspection annotations ("📌 İşaretle") where needed and finalize your technical assessment.'
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 'usage',
+    title: { tr: '2. Program Kullanım Talimatları', en: '2. Program Usage Guide' },
+    blocks: {
+      tr: [
+        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v2.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir.' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Dosya Açma', desc: '"📂 Dosya Aç" butonu, pencere üzerine sürükle-bırak veya Windows masaüstünde .EXE simgesinin / komut satırının dosya argümanı (.rec / .csv, büyük/küçük harf duyarsız). Tam pakette üstteki "Örnek" listesinden gömülü örnekler açılabilir (--no-fixtures üretim paketinde gizlidir).' },
+            { label: 'Kanal Görünürlüğü ve Rolleri', desc: 'Üst grafik legend isimlerine veya özet şeritteki kanal kutucuklarına tek tıklama kanalı açar/kapatır; legend üzerinde çift tıklama kanalı izole eder. "⚙ Ayarlar → 2. Kanal Rolleri" bölümünden Otomatik, Noise Kanalı, Cetvel Çıkışı veya Bilinmiyor seçilebilir.' },
+            { label: 'Otomatik ve Manuel Dikey Ölçek', desc: '"↕ Oto Y" (veya F tuşu) görünür veriye otomatik dikey sığdırır; "CH1 Y / CH2 Y" seçilen kanala odaklar. "Ortak Y / Çift Y" ortak veya bağımsız sol/sağ eksen seçer. "V/div" + "Merkez" + "Uygula" yalnızca ekran ızgarasını ayarlar (ölçüm verisini değiştirmez); "⚙ Ayarlar" içinde manuel "Y Alt / Üst" sınırları girilebilir. "⟲ Tüm Kayıt" (R) tüm kayda döner.' },
+            { label: 'Fare Tekerleği ile Oransal Zoom', desc: 'İmlecin bulunduğu noktayı sabit tutarak 1/1.2 (yaklaş) ve 1.2 (uzaklaş) oranında tam matematiksel ters zoom uygular. Normal tekerlek hem X hem imleç altındaki panelin Y eksenini ölçekler; Shift+Tekerlek yalnızca X eksenini (iki grafikte senkron); Ctrl+Tekerlek yalnızca imleç altındaki panelin Y eksenini ölçekler (üst ve alt Y birbirinden bağımsız kalır).' },
+            { label: 'Orta Fare Tuşu ile Gezinme (Pan)', desc: 'Orta fare tuşunu basılı tutup sürükleyerek X ve aktif panelin Y ekseninde doğrudan kaydırma yapın (tarayıcı autoscroll ve metin seçimi devre dışıdır).' },
+            { label: 'Kutu Zoom ve Çift Tıklama', desc: 'Sol fare tuşuyla sürükleyerek dikdörtgen kutu zoom yapın; grafik üzerinde çift tıklayarak otomatik tüm kayıt görünümüne ve Oto-Y ölçeğe dönün.' },
+            { label: 'A/B Ölçüm İmleçleri', desc: '"İmleç A" / "İmleç B" butonlarıyla veya doğrudan üst grafikte Shift+Tık (A) ve Alt+Tık (ya da Ctrl+Tık) (B) ile iki örnek işaretleyin (Kayıt Bilgileri mikro-denetçisinde de A/B butonları mevcuttur). ΔV (V ve mV), aktif LSB karşılığı, Δt (nominal ms) ve Cetvel kanalında %FS / eşdeğer mm hesaplanır. "✕" imleçleri temizler.' },
+            { label: 'Önceki / Sonraki İnceleme Bölgesi', desc: '"◀ Bulgu / Bulgu ▶" butonlarıyla öncelikli bölgeler arasında gezinin veya grafik üzerindeki yarı saydam kırmızı/turuncu bantlara ve işaretçilere tıklayarak ilgili bölgeye doğrudan yakınlaşıp özet kartını açın.' },
+            { label: 'Bulguların Değerlendirilmesi', desc: '"🔎 Bulgular" sekmesi tüm gruplandırılmış inceleme bölgelerini ve tekrarlanan strok kümelerini listeler. Varsayılan "Öncelikli Bulgular" görünümü yanında "Tüm Bulgular (Düşük Öncelikliler Dahil)" seçeneğiyle hiçbir kayıt gizlice elenmeden incelenebilir; "İncele" butonu İnceleme sekmesine dönüp bölgeye odaklanır.' },
+            { label: 'Manuel İşaretleme ve Not Alma', desc: '"📌 İşaretle" butonu (veya özet karttaki "📌 Notlara Ekle" / Bulgular satırındaki "Not" butonu) değerlendirme etiketi ve serbest metin notu kaydeder. Notlar Bulgular sekmesinin alt tablosundan düzenlenebilir, konuma atlanabilir veya silinebilir.' },
+            { label: 'Tam Ekran', desc: '"⛶ Tam ekran" butonu mevcut zoom/kanal durumunu koruyarak grafiği tam pencereye/ekrana genişletir; ESC veya aynı buton ile çıkılır.' },
+            { label: 'Veri Dışa Aktarma', desc: '"🔎 Bulgular" ve "📋 Kayıt Bilgileri" sekmelerinden inceleme notlarını CSV olarak ("⬇ İnceleme Notları CSV İndir"), ham kodlar ve kalibrasyon izlenebilirliğiyle tüm veya görünür verileri "⬇ Ham Kod + Gerilim CSV İndir" ile dışa aktarın (CSV kaynaklarında ham kod uydurulmaz).' },
+            { label: 'Ayarları Varsayılanlara Döndürme', desc: '"⚙ Ayarlar" penceresi altındaki "↺ Fabrika Varsayılanlarına Dön" butonu görünüm, adaptif tarama, ürün profili ve manuel kalibrasyon ayarlarını sıfırlar.' }
+          ]
+        },
+        {
+          type: 'table',
+          headers: ['Kısayol / Eylem', 'Gerçek Davranış'],
+          rows: [
+            ['Tekerlek Yukarı / Aşağı', 'İmleç merkezli oransal X + aktif panel Y zoom (1/1.2 ↔ 1.2)'],
+            ['Shift + Tekerlek', 'Yalnızca yatay X zoom (iki grafikte senkron)'],
+            ['Ctrl + Tekerlek', 'Yalnızca imleç altındaki panelde dikey Y zoom'],
+            ['Orta Tuş Basılı Sürükle', 'X ve aktif panel Y üzerinde kaydırma (Pan)'],
+            ['Sol Tuş Sürükle', 'Kutu zoom'],
+            ['Çift Tıklama', 'Tüm kayıt X + otomatik Y ölçek'],
+            ['Shift+Tık / Alt+Tık (Üst Grafik)', 'A imleci / B imleci koyma'],
+            ['← / →  |  Shift + ← / →', 'Önceki/Sonraki blok  |  Önceki/Sonraki kare'],
+            ['↑ / ↓  |  F  |  R  |  ESC', 'Yatay yaklaş/uzaklaş | Oto Y | Tüm Kayıt | Modal/Tam ekrandan çık']
+          ]
+        }
+      ],
+      en: [
+        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v2.0.' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Opening Files', desc: 'Use "📂 Dosya Aç", drag-and-drop onto the window, or pass a .REC / .CSV path via CLI/EXE icon drop (case-insensitive extensions). Sample fixture dropdown is shown only in full demo builds and omitted in --no-fixtures production builds.' },
+            { label: 'Channel Visibility & Roles', desc: 'Single-click upper legend items or summary pills to toggle channels; double-click legend items to isolate a single channel. Override auto-detected roles under "⚙ Ayarlar → 2. Kanal Rolleri" (Auto, Noise Kanalı, Cetvel Çıkışı, Unknown).' },
+            { label: 'Auto & Manual Vertical Scale', desc: '"↕ Oto Y" (F key) auto-fits visible upper traces; "CH1 Y / CH2 Y" fits a single channel; "Ortak Y / Çift Y" toggles shared vs dual Y axes. Compact V/div + Center apply display grid scaling only (never modifies data). Manual Y min/max bounds live in "⚙ Ayarlar". "⟲ Tüm Kayıt" (R) resets full span.' },
+            { label: 'Proportional Mouse Wheel Zoom', desc: 'Cursor-centered proportional X + active-panel Y zoom using exact inverse factors (1/1.2 zoom-in, 1.2 zoom-out). Shift+Wheel zooms X only (synced across both plots); Ctrl+Wheel zooms ONLY the hovered panel Y axis independently.' },
+            { label: 'Middle-Mouse Pan', desc: 'Hold and drag the middle mouse button to pan X and the hovered panel Y smoothly (browser autoscroll and drag selection are disabled).' },
+            { label: 'Box Zoom & Double-Click', desc: 'Drag left mouse button for rectangular box zoom; double-click canvas for automatic full X + Y fit.' },
+            { label: 'A/B Measurement Cursors', desc: 'Click "İmleç A / B" or Shift+Click (A) / Alt+Click (B) on the upper plot (also A/B buttons in Tab 3 micro-inspector). Displays ΔV (V, mV), active LSB, nominal Δt (ms), and %FS / equivalent mm for Position Output. "✕" clears.' },
+            { label: 'Prev / Next Finding & Bands', desc: '"◀ Bulgu / Bulgu ▶" steps through prioritized zones, or click any translucent shaded band/marker on either plot to zoom directly and open its summary card.' },
+            { label: 'Evaluating Findings (Tab 2)', desc: '"🔎 Bulgular" merges grouped inspection zones and repeated stroke clusters. Switch Priority View between Priority, High Only, All (including low priority — nothing is silently discarded), or Top Local Blocks. Clicking "İncele" jumps straight into Tab 1 zoomed onto the region.' },
+            { label: 'Manual Marking & Notes', desc: '"📌 İşaretle", the region summary card, or Findings row "Not" saves verdicts and free-text notes managed in the bottom table of Tab 2 (jump, edit, delete).' },
+            { label: 'Fullscreen', desc: '"⛶ Tam ekran" expands the workspace preserving X/Y zoom and channel visibility; press ESC or toggle button to exit.' },
+            { label: 'Data Export', desc: 'Export inspection notes CSV from Tab 2/Tab 3 ("⬇ İnceleme Notları CSV İndir") and full or visible raw-code + voltage CSV from Tab 3 ("⬇ Ham Kod + Gerilim CSV İndir") with full calibration provenance (no fabricated raw codes for CSV files).' },
+            { label: 'Factory Reset Settings', desc: 'Use "↺ Fabrika Varsayılanlarına Dön" inside the Settings modal footer to restore all default view, adaptive sensitivity, profile, and calibration settings.' }
+          ]
+        },
+        {
+          type: 'table',
+          headers: ['Input / Shortcut', 'Implemented Behavior'],
+          rows: [
+            ['Wheel Up / Down', 'Cursor-centered proportional X + hovered-panel Y zoom (1/1.2 <-> 1.2)'],
+            ['Shift + Wheel', 'Horizontal X-only zoom (synced across both plots)'],
+            ['Ctrl + Wheel', 'Vertical Y-only zoom on hovered panel independently'],
+            ['Middle-Button Drag', 'Pan X and hovered-panel Y without browser autoscroll'],
+            ['Left-Button Drag', 'Box zoom'],
+            ['Double-Click', 'Auto-scale full extent X and fit Y'],
+            ['Shift+Click / Alt+Click (Upper)', 'Set Measurement Cursor A / B'],
+            ['ArrowLeft/Right | Shift+Arrows', 'Prev/Next block | Prev/Next frame'],
+            ['ArrowUp/Down | F | R | ESC', 'Zoom X in/out | Fit Y | Reset full span | Close modal/fullscreen']
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 'test_rig',
+    title: { tr: '3. Standart Test Düzeneği', en: '3. Standard Test Rig' },
+    blocks: {
+      tr: [
+        { type: 'callout', tone: 'warn', text: 'Mevcut çalışma varsayımımız test istasyonlarındaki standart test düzeneğinin geçerli ve karşılaştırılabilir ölçümler ürettiğidir. Ancak düzeneğin iç elektronik devresi ve transfer fonksiyonu henüz doğrulanmamıştır. Bu kılavuz mevcut test makinesi bağlantılarını değiştirmeyi gerektirmez.' },
+        { type: 'heading', text: 'Noise Monitor Kanalı' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Karakteristik', desc: 'Genellikle sabit bir DC çalışma noktası etrafında seyreden, test düzeneği tarafından üretilen gürültü sinyali.' },
+            { label: 'Saha Kullanımı', desc: 'Teknik servis ve üretim personeli bu sinyaldeki düzensizlikleri hoparlör üzerinden de dinlemektedir.' },
+            { label: 'İncelenen Durumlar', desc: 'Sinyal kalınlığı, ani sıçramalar, seviye kayması, bölgesel kararsızlıklar ve tekrarlayan olay kümeleri.' },
+            { label: 'Önemli Kısıt', desc: 'Ölçülen gerilim doğrudan cetvelin mekanik konum hatası değildir ve milimetre cinsinden konum hatasına çevrilmez.' }
+          ]
+        },
+        { type: 'heading', text: 'Position Output (Cetvel Çıkışı) Kanalı' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Karakteristik', desc: 'Cetvelin mekanik hareketine bağlı olarak tam çıkış aralığında (ör. 0–10 V) değişen gerilim sinyali.' },
+            { label: 'İncelenen Durumlar', desc: 'Hareket eğilimi, yön değişimi eğriliği, temas kopması/basamaklar, çıkış düzgünlüğü ve ürün bilgileri girilmişse tahmini strok konumu.' }
+          ]
+        },
+        { type: 'paragraph', text: 'Kanal numaraları (CH1/CH2) ve grafik renkleri (mavi/turuncu) sabit rol tanımı değildir. Mevcut örnek kayıtlarda CH1 Noise Monitor, CH2 Position Output olmakla birlikte uygulama veriden otomatik rol önerisi üretir; kullanıcı bu rolü Ayarlar penceresinden doğrulayabilir veya değiştirebilir.' }
+      ],
+      en: [
+        { type: 'callout', tone: 'warn', text: 'Our current working assumption is that the shared laboratory test rig produces valid, comparable measurements; its internal schematic and transfer function are not yet known. Do NOT alter existing test machine connections based on this guide.' },
+        { type: 'heading', text: 'Noise Monitor Channel' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Characteristics', desc: 'Generated by the test fixture; normally stays around a steady DC operating level.' },
+            { label: 'Field Practice', desc: 'Technical service and production personnel also listen to irregularities on this signal via a speaker.' },
+            { label: 'What Is Analyzed', desc: 'Signal thickness, sudden spikes, DC level shifts, localized instability, and repeated noise bursts.' },
+            { label: 'Critical Constraint', desc: 'Measured Noise voltage is NOT directly a position error and must NEVER be converted to millimeters.' }
+          ]
+        },
+        { type: 'heading', text: 'Position Output Channel' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Characteristics', desc: 'Wiper voltage varying with mechanical potentiometer displacement across the output span (e.g., 0–10 V).' },
+            { label: 'What Is Analyzed', desc: 'Motion trend smoothness, turnaround curvature vs contact steps/dropouts, and estimated stroke position when product geometry is provided.' }
+          ]
+        },
+        { type: 'paragraph', text: 'Channel indices (CH1/CH2) and trace colors do NOT define channel roles. While current sample recordings carry Noise on CH1 and Position Output on CH2, roles are auto-suggested from signal behavior and can always be confirmed or overridden in Settings.' }
+      ]
+    }
+  },
+  {
+    id: 'measurement_guidelines',
+    title: { tr: '4. Genel Ölçüm Önerileri', en: '4. General Measurement Guidelines' },
+    badge: { tr: 'Başlangıç Önerisi', en: 'Initial Profile' },
+    blocks: {
+      tr: [
+        { type: 'callout', tone: 'warn', text: 'Bunlar saha test pratiklerine dayanan başlangıç ölçüm önerileridir; doğrulanmış zorunlu üretim kalite limitleri değildir.' },
+        { type: 'heading', text: 'Genel İnceleme ve Hassas İnceleme Ölçekleri' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Genel İnceleme — Noise Kanalı', desc: '1 V/div yaygın kullanılan başlangıç dikey ölçeğidir.' },
+            { label: 'Genel İnceleme — Position Output', desc: 'Tüm hareket aralığını kırpılmadan gösterecek şekilde ayarlanmalıdır; 0–10 V çıkışlarda 2 V/div uygun başlangıç seçeneğidir.' },
+            { label: 'Hassas İnceleme — Noise Kanalı', desc: 'Cihazın desteklediği 100–300 mV/div civarındaki daha hassas ölçekler kullanılabilir (mevcut üretim testlerinde daha hassas ölçekler de kullanılabilmektedir).' },
+            { label: 'DC Ofset Doğrulaması', desc: 'Hassas kademeye inildiğinde DC ofset uygun ayarlanmalı ve sinyalin üstten/alttan kırpılmadığı (ADC doyumuna girmediği) doğrulanmalıdır.' }
+          ]
+        },
+        { type: 'heading', text: 'Kayıt Sırasında Dikkat Edilecek Noktalar' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Mevcut Test Makinesi', desc: 'Mevcut test makinesini ve normal bağlantılarını değiştirmeden kullanın.' },
+            { label: 'Hareket Profili', desc: 'Cetveli normal test yöntemine uygun ileri-geri hareket ettirin; mümkünse düzenli birkaç tam strok hareketi kaydedin ve gerekirse sabit konumda ayrı kayıt alın.' },
+            { label: 'Ayar Sabitliği', desc: 'Kayıt devam ederken ürünü değiştirmeyin ve osiloskop ayarlarıyla (V/div, ofset, timebase) oynamayın.' },
+            { label: 'Gürültüyü Gizleyen Ayarlar', desc: 'Kısa darbeleri ve gürültüyü gizleyebilecek averaging / smoothing özelliklerini kapalı tutun.' },
+            { label: 'Metadata ve Dürüstlük', desc: 'Edinim modu (Normal vs Peak Detect), coupling, prob katsayısı, timebase ve bant genişliğini mümkün olduğunca not edin. Uygulama dosya başlığından okuyabildiği alanları otomatik kullanır; okunamayan bilgileri tahmin ederek kesin değer gibi sunmaz.' }
+          ]
+        }
+      ],
+      en: [
+        { type: 'callout', tone: 'warn', text: 'These are initial capture recommendations derived from field service practices — NOT validated mandatory production quality limits.' },
+        { type: 'heading', text: 'General vs Sensitive Scale Guidelines' },
+        {
+          type: 'list',
+          items: [
+            { label: 'General Review — Noise Channel', desc: '1 V/div is a common initial vertical scale.' },
+            { label: 'General Review — Position Output', desc: 'Set scale so the full stroke range fits without clipping; 2 V/div is an appropriate start for 0–10 V outputs.' },
+            { label: 'Sensitive Review — Noise Channel', desc: 'Finer instrument scales around 100–300 mV/div may be used (even finer scales can be used in production fixtures).' },
+            { label: 'DC Offset Verification', desc: 'When using sensitive scales, adjust DC offset properly and verify no upper/lower rail clipping occurs.' }
+          ]
+        },
+        { type: 'heading', text: 'During Recording' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Standard Connections', desc: 'Use the existing test machine and standard connections unchanged.' },
+            { label: 'Motion Sequence', desc: 'Move the slider back and forth smoothly per normal testing; capture several full strokes if possible and separate stationary holds when needed.' },
+            { label: 'Lock Settings', desc: 'Do NOT change oscilloscope settings or swap the product mid-recording.' },
+            { label: 'Avoid Averaging/Smoothing', desc: 'Watch out for averaging or smoothing modes that mask short spikes or broadband noise.' },
+            { label: 'Metadata & Provenance', desc: 'Record acquire mode, coupling, probe factor, timebase, and bandwidth when available. The app uses verified file metadata automatically and does not guess unreadable parameters as fact.' }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 'interpreting',
+    title: { tr: '6. Analiz Sonuçlarının Yorumlanması', en: '6. Interpreting Analysis Results' },
+    blocks: {
+      tr: [
+        { type: 'callout', tone: 'warn', text: 'İşaretlenen bölgeler otomatik arıza kararları değil, teknik personelin incelemesi için önceliklendirilmiş bulgulardır. Bulguların sayısı doğrudan ürün kalitesini veya fiziksel arıza sayısını ifade etmez.' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Sinyal Kalınlığı', desc: 'Belirli bir yerel pencere içindeki gerilim dalgalanmasını (P5–P95 veya min–max) ifade eder.' },
+            { label: 'Ani Sıçrama (Darbe)', desc: 'Sinyalin yerel taban davranışından kısa süreli belirgin ayrışmasıdır.' },
+            { label: 'Bölgesel Kalınlaşma', desc: 'Sinyalin aynı kayıt ve ölçek rejimi içindeki kendi karakteristiğine kıyasla belirli bir bölgede artan yerel dalgalanmasıdır.' },
+            { label: 'Sürekli Yüksek Dalgalanma', desc: 'Tekil yerel anomalilerden ayrı değerlendirilen, kayıt geneline yayılan stabilite durumudur (1–2 LSB adımı cihaz dikey ölçeği kaynaklı da olabilir).' },
+            { label: 'Tekrarlayan Noise Bölgeleri', desc: 'Farklı kare veya ileri-geri geçişlerde benzer Position Output geriliminde meydana gelen ve aynı fiziksel strok bölgesiyle ilişkili olabilecek olay kümeleridir (eşzamanlılık/yön belirsizliği not edilir).' },
+            { label: 'Ölçüm Çözünürlüğü Etkisi', desc: 'Kaba V/div seçimi (ör. 80 mV/kod) nedeniyle çözünürlük yetersizse küçük mV sapmaları güvenilir biçimde ayrıştırılamaz.' }
+          ]
+        }
+      ],
+      en: [
+        { type: 'callout', tone: 'warn', text: 'Flagged regions are prioritized engineering review candidates — NOT automatic fault verdicts. The raw count of findings does NOT directly measure product quality or defect count.' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Signal Thickness', desc: 'Represents local voltage fluctuation width (P5–P95 or peak-to-peak) inside a window.' },
+            { label: 'Sudden Spike / Impulse', desc: 'Short, sharp excursion departing significantly from local baseline spread.' },
+            { label: 'Localized Thickening', desc: 'Visible broadening above the channel\'s own adaptive baseline within the same calibration and motion regime.' },
+            { label: 'Sustained High Ripple', desc: 'Recording-wide baseline elevation evaluated separately from localized anomalies (note that 1–2 LSB ripples can reflect oscilloscope quantization step limits).' },
+            { label: 'Repeated Noise Regions', desc: 'Noise events recurring around similar Position Output voltages across passes, potentially pointing to a localized stroke contact area (time-sync/direction caveats preserved).' },
+            { label: 'Resolution Limitation', desc: 'Insufficient vertical scale resolution (e.g., 80 mV/step) limits reliable evaluation of small deviations.' }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 'stroke_profiles',
+    title: { tr: '7. Strok Uzunluğu ve Ürün Profilleri', en: '7. Stroke Length & Product Profiles' },
+    blocks: {
+      tr: [
+        {
+          type: 'list',
+          items: [
+            { label: 'Doğal Farklılıklar', desc: 'Kısa ve uzun stroklu cetveller farklı doğal sinyal karakteristikleri gösterebilir.' },
+            { label: 'Kısa Strok Duyarlılığı', desc: 'İdeal lineer çıkış ilişkisinde aynı mekanik titreşim miktarı, daha kısa stroklu bir cetvelde daha büyük gerilim değişimine (mV) karşılık gelebilir.' }
+          ]
+        },
+        { type: 'formula', text: 'Eşdeğer konum dalgalanması (mm) = Gerilim dalgalanması (V) × Etkin strok L (mm) / Çıkış aralığı Vspan (V)' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Yalnızca Cetvel Çıkışı', desc: 'Bu dönüşüm yalnızca Position Output (Cetvel Çıkışı) kanalına uygulanır; Noise Monitor kanalına kesinlikle uygulanmaz.' },
+            { label: 'Kabul Sınırı Politikası', desc: 'Strok uzunluğuna göre doğrulanmış saha karakteristikleri toplanana kadar sabit formüllerle otomatik noise kabul limitleri üretilmez. Ürün profilleri doğrulanmış sağlam ve arızalı referans kayıtlarından kademeli olarak geliştirilecektir.' }
+          ]
+        }
+      ],
+      en: [
+        {
+          type: 'list',
+          items: [
+            { label: 'Characteristic Differences', desc: 'Short-stroke and long-stroke potentiometers may naturally exhibit different noise and ripple baselines.' },
+            { label: 'Sensitivity Relation', desc: 'Under an ideal linear transfer, the same physical vibration displacement produces a larger voltage swing on a shorter stroke.' }
+          ]
+        },
+        { type: 'formula', text: 'Equivalent position variation (mm) = Voltage variation (V) × Effective stroke L (mm) / Output voltage span Vspan (V)' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Position Output Only', desc: 'Apply this relation strictly to the Position Output channel — NEVER convert Noise Monitor voltage into equivalent mm.' },
+            { label: 'No Unverified Fixed Limits', desc: 'Fixed pass/fail noise thresholds are not fabricated from stroke length without field evidence; product profiles are built extensibly from verified healthy and faulty reference captures.' }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    id: 'limitations',
+    title: { tr: '8. Varsayımlar ve Bilinen Sınırlamalar', en: '8. Assumptions & Known Limitations' },
+    blocks: {
+      tr: [
+        { type: 'callout', tone: 'warn', text: 'Teknik değerlendirme sırasında aşağıdaki ölçüm ve analiz sınırlarını mutlaka göz önünde bulundurun:' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Standart Test Düzeneği', desc: 'Standart test düzeneğinin saha tecrübesine dayanarak geçerli ve karşılaştırılabilir sonuç ürettiği varsayılmaktadır.' },
+            { label: 'Noise Devresi', desc: 'Noise ölçüm devresinin iç elektronik şeması ve kazancı / transfer fonksiyonu bilinmemektedir.' },
+            { label: 'REC Format Kapsamı', desc: 'UNI-T .REC ikili yapısı eldeki örnekler üzerinden çözümlenmiştir.' },
+            { label: 'Gerilim Dönüşümü', desc: 'Dönüşüm doğrulaması eldeki eşleşen REC ve CSV örnekleriyle sınırlıdır.' },
+            { label: 'Zaman Ekseni', desc: 'REC karelerinin nominal gösterim süresi (0,5 s/kare) kesin kesintisiz fiziksel edinim süresi değildir.' },
+            { label: 'Ardışık Çift Belirsizliği', desc: 'Ham örnek çiftlerinin min/max ekran zarfı olup olmadığı henüz kesinleşmemiştir.' },
+            { label: 'Frekans ve Hız Sınırı', desc: 'Nominal zaman ekseninden kesin gürültü frekansı (Hz) veya gerçek mekanik hareket hızı (mm/s) ölçülemez.' },
+            { label: 'Mekanik Lineerite Dışıdır', desc: 'Yazılım cetvelin mutlak mekanik lineeritesini ölçmez; hesaplanan eşdeğer konum dalgalanması gerçek mekanik hata ölçümü değildir.' },
+            { label: 'Otomatik Kalite Kararı Yoktur', desc: 'Adaptif stabilite analizi, doğrulanmış ürün kabul kriterlerinin yerine geçmez; yeterli sağlam/arızalı referans veri birikene kadar otomatik sağlam/arıza kararı verilmemelidir.' },
+            { label: 'Hantek DSO4072C', desc: 'Hantek örnek dosyaları henüz teslim alınmadığından dosya desteği doğrulanmamıştır.' }
+          ]
+        }
+      ],
+      en: [
+        { type: 'callout', tone: 'warn', text: 'Always consider the following scope and measurement constraints during technical evaluation:' },
+        {
+          type: 'list',
+          items: [
+            { label: 'Standard Test Fixture', desc: 'Assumed valid and comparable based on field practice; internal circuit gain/transfer function are unknown.' },
+            { label: 'REC Format Coverage', desc: 'UNI-T .REC binary layout was deduced from available sample captures.' },
+            { label: 'Voltage Calibration Scope', desc: 'Physical voltage cross-check is verified only within the supplied CSV/REC fixture configurations.' },
+            { label: 'Nominal Time Axis', desc: 'Frame nominal span (0.5 s/frame) does not guarantee continuous gap-free acquisition time.' },
+            { label: 'Min/Max Pair Ambiguity', desc: 'Whether adjacent raw samples represent min/max envelope pairs has not yet been confirmed.' },
+            { label: 'No Speed/Frequency Derivation', desc: 'Do not derive true mechanical velocity (mm/s) or signal frequency (Hz) from nominal frame timestamps.' },
+            { label: 'Not a Linearity Machine', desc: 'The software does not measure absolute mechanical linearity; equivalent mm fluctuation is not a mechanical position error measurement.' },
+            { label: 'Not Automatic QA Pass/Fail', desc: 'Adaptive analysis does not replace validated acceptance tolerances; do not issue automated quality pass/fail verdicts until sufficient verified reference baselines are collected.' },
+            { label: 'Hantek DSO4072C Pending', desc: 'Hantek format compatibility is unverified until sample captures arrive.' }
+          ]
+        }
+      ]
+    }
+  }
+];

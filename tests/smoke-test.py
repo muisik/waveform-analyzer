@@ -249,6 +249,59 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "settingsCancelBtn").click()
         time.sleep(0.15)
 
+        # Integrated User Manual (Kılavuz / Help) modal verification + viewport preservation
+        x_before_help = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        y1_before_help = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+        y2_before_help = driver.execute_script("return document.getElementById('plot').layout.yaxis2.range.slice();")
+        assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
+        driver.find_element(By.ID, "openHelpBtn").click()
+        time.sleep(0.2)
+        assert driver.execute_script("return document.getElementById('helpModalBackdrop').classList.contains('open');")
+
+        nav_ids = driver.execute_script(
+            "return Array.from(document.querySelectorAll('#helpSidebar .help-nav-btn')).map(b => b.dataset.helpSec);"
+        )
+        assert "quickstart" in nav_ids and "scope_unit_utd2152se" in nav_ids and "scope_hantek_dso4072c" in nav_ids, f"Missing expected manual sections: {nav_ids}"
+        driver.execute_script("document.querySelector('#helpSidebar [data-help-sec=\"scope_hantek_dso4072c\"]').click();")
+        time.sleep(0.15)
+        hantek_text_tr = driver.execute_script("return document.getElementById('helpContent').textContent;")
+        assert "bekleniyor" in hantek_text_tr.lower() and "örnek" in hantek_text_tr.lower(), "Hantek section must mark format as pending sample verification"
+
+        driver.find_element(By.ID, "helpLangEnBtn").click()
+        time.sleep(0.15)
+        help_title_en = driver.execute_script("return document.getElementById('helpModalTitle').textContent;")
+        assert "User Manual" in help_title_en
+        hantek_text_en = driver.execute_script("return document.getElementById('helpContent').textContent;")
+        assert "pending" in hantek_text_en.lower() or "unverified" in hantek_text_en.lower()
+        driver.find_element(By.ID, "helpLangTrBtn").click()
+        time.sleep(0.1)
+
+        # Scrollability inside right pane and close via ESC, then reopen & close via Close button
+        driver.execute_script("document.querySelector('#helpSidebar [data-help-sec=\"scope_unit_utd2152se\"]').click();")
+        time.sleep(0.1)
+        scroll_metrics = driver.execute_script(
+            "const c = document.getElementById('helpContent'); c.scrollTop = 120; return { scrollHeight: c.scrollHeight, clientHeight: c.clientHeight, scrollTop: c.scrollTop };"
+        )
+        assert scroll_metrics["scrollHeight"] > scroll_metrics["clientHeight"] and scroll_metrics["scrollTop"] > 0, f"Expected scrollable pane, got: {scroll_metrics}"
+        from selenium.webdriver.common.keys import Keys
+        driver.switch_to.active_element.send_keys(Keys.ESCAPE)
+        time.sleep(0.15)
+        assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
+
+        driver.find_element(By.ID, "openHelpBtn").click()
+        time.sleep(0.15)
+        assert driver.execute_script("return document.getElementById('helpModalBackdrop').classList.contains('open');")
+        driver.find_element(By.ID, "closeHelpBottomBtn").click()
+        time.sleep(0.15)
+        assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
+
+        x_after_help = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        y1_after_help = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+        y2_after_help = driver.execute_script("return document.getElementById('plot').layout.yaxis2.range.slice();")
+        assert abs(x_after_help[0] - x_before_help[0]) < 1e-9 and abs(x_after_help[1] - x_before_help[1]) < 1e-9
+        assert abs(y1_after_help[0] - y1_before_help[0]) < 1e-9 and abs(y1_after_help[1] - y1_before_help[1]) < 1e-9
+        assert abs(y2_after_help[0] - y2_before_help[0]) < 1e-9 and abs(y2_after_help[1] - y2_before_help[1]) < 1e-9
+
         # Fullscreen toggle preserving zoom
         x_before_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         driver.find_element(By.ID, "fullscreen").click()
@@ -261,7 +314,7 @@ def run_browser_smoke_tests():
         time.sleep(0.3)
         x_after_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         assert abs(x_after_fs[0] - x_before_fs[0]) < 1e-6
-        print("  [PASS] Grouped findings, Tab 2/3, Settings modal & Fullscreen viewport preservation verified")
+        print("  [PASS] Grouped findings, Tab 2/3, Settings modal, Help manual (TR/EN/ESC/zoom lock) & Fullscreen preserved")
 
     finally:
         driver.quit()
@@ -295,7 +348,13 @@ def run_prod_html_smoke_test():
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
         assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
-        print("  [PASS] Fixture-free production HTML (--no-fixtures) empty state & file upload verified")
+        driver.find_element(By.ID, "openHelpBtn").click()
+        time.sleep(0.15)
+        assert driver.execute_script("return document.getElementById('helpModalBackdrop').classList.contains('open');")
+        driver.find_element(By.ID, "closeHelpTopBtn").click()
+        time.sleep(0.1)
+        assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
+        print("  [PASS] Fixture-free production HTML (--no-fixtures) empty state, file upload & offline Help modal verified")
     finally:
         driver.quit()
 

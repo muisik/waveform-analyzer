@@ -15,6 +15,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildEmbeddedManualPayload, renderOscilloscopeGuideMarkdown } from '../docs/manual/compiler.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -81,7 +82,11 @@ if (!noFixtures) {
   console.log('  [2/4] Production mode (--no-fixtures): zero demo fixture data embedded');
 }
 
-// 3. Bundle modular ES sources into standalone offline HTML
+// 3. Bundle modular ES sources & embedded bilingual manual into standalone offline HTML
+const manualPayload = buildEmbeddedManualPayload();
+fs.writeFileSync(path.join(rootDir, 'docs', 'OSCILLOSCOPE_TEST_GUIDE_TR.md'), renderOscilloscopeGuideMarkdown('tr'), 'utf8');
+fs.writeFileSync(path.join(rootDir, 'docs', 'OSCILLOSCOPE_TEST_GUIDE_EN.md'), renderOscilloscopeGuideMarkdown('en'), 'utf8');
+
 const moduleFiles = [
   'src/io/rec-parser.js',
   'src/io/csv-parser.js',
@@ -93,6 +98,7 @@ const moduleFiles = [
   'src/model/recording.js',
   'src/export/measurements.js',
   'src/export/annotations.js',
+  'src/ui/manual-viewer.js',
   'src/ui/viewer.js'
 ];
 
@@ -129,6 +135,7 @@ ${cssContent}
 </style>
 <script>${plotlyScriptContent}</script>
 <script>window.__WF_EMBEDDED_FIXTURES__ = ${JSON.stringify(embeddedFixtures)};</script>
+<script>window.__WF_EMBEDDED_MANUAL__ = ${JSON.stringify(manualPayload).replace(/</g, '\\u003c')};</script>
 </head>
 <body>
 ${templateHtml}

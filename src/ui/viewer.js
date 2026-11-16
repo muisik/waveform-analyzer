@@ -31,6 +31,7 @@ import { locateByNominalX } from '../time/nominal-axis.js';
 import { createRecordingSession } from '../model/recording.js';
 import { exportMeasurementsCSV } from '../export/measurements.js';
 import { exportAnnotationsCSV } from '../export/annotations.js';
+import { initHelpManualController } from './manual-viewer.js';
 
 const $ = id => document.getElementById(id);
 const COLORS = ['#2563eb', '#d97706']; // CH1 Blue, CH2 Amber/Orange
@@ -2234,7 +2235,8 @@ async function handleUserFile(file) {
 export async function initApp() {
   applySettingsToDom(loadStoredSettings());
 
-  // Tab Navigation (Preserves active recording, zoom viewport, visibility, selection)
+  // Tab Navigation & Help Manual Modal (Preserves active recording, zoom viewport, visibility, selection)
+  const helpController = initHelpManualController($);
   $('tabBtnReview').onclick = () => switchTab('review');
   $('tabBtnFindings').onclick = () => switchTab('findings');
   $('tabBtnInfo').onclick = () => switchTab('info');
@@ -2660,6 +2662,10 @@ export async function initApp() {
 
   // Keyboard Shortcuts & ESC handlers
   document.addEventListener('keydown', async e => {
+    if (e.key === 'Escape' && helpController && helpController.isOpen()) {
+      helpController.close();
+      return;
+    }
     if (e.key === 'Escape' && backdrop.classList.contains('open')) {
       closeSettings();
       return;

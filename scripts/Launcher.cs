@@ -808,6 +808,20 @@ namespace WaveformAnalyzer
                             document.getElementById('settingsCancelBtn').click();
                             await wait(100);
 
+                            document.getElementById('openHelpBtn').click();
+                            await wait(120);
+                            const helpOpened = document.getElementById('helpModalBackdrop').classList.contains('open');
+                            const hantekBtn = document.querySelector('#helpSidebar [data-help-sec=\'scope_hantek_dso4072c\']');
+                            if (hantekBtn) hantekBtn.click();
+                            await wait(100);
+                            const hantekTr = document.getElementById('helpContent').textContent.toLowerCase();
+                            const helpHasHantekPending = Boolean(hantekBtn) && hantekTr.includes('bekleniyor') && hantekTr.includes('örnek');
+                            document.getElementById('helpLangEnBtn').click();
+                            await wait(100);
+                            const helpEnOk = document.getElementById('helpModalTitle').textContent.includes('User Manual');
+                            document.getElementById('closeHelpBottomBtn').click();
+                            await wait(100);
+
                             window.chrome.webview.postMessage({
                                 type: 'verify-ui-result',
                                 payload: {
@@ -822,6 +836,9 @@ namespace WaveformAnalyzer
                                     findingRows: findingRows,
                                     modalClosedInitially: modalClosedInitially,
                                     modalOpened: modalOpened,
+                                    helpOpened: helpOpened,
+                                    helpEnOk: helpEnOk,
+                                    helpHasHantekPending: helpHasHantekPending,
                                     wheelInverseOk: wheelInverseOk,
                                     yRangeAfterDiv: yRangeAfterDiv,
                                     cardOpen: cardOpen,

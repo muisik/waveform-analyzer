@@ -19,22 +19,34 @@ from selenium.webdriver.support.ui import Select
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML_PATH = ROOT / "dist" / "Waveform_Analyzer.html"
-EXE_PATH = ROOT / "Waveform_Analyzer.exe"
+PROD_HTML_PATH = ROOT / "dist" / "prod" / "Waveform_Analyzer.html"
+EXE_PATH = ROOT / "dist" / "desktop" / "Waveform_Analyzer.exe"
+PROD_EXE_PATH = ROOT / "dist" / "desktop-prod" / "Waveform_Analyzer.exe"
 FIXTURES_DIR = ROOT / "fixtures"
 
 
 def run_exe_self_test():
-    assert EXE_PATH.exists(), f"Missing EXE: {EXE_PATH}"
-    proc = subprocess.run(
-        [str(EXE_PATH), "--self-test"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=10,
-    )
-    assert proc.returncode == 0, f"EXE self-test failed with code {proc.returncode}"
-    assert "SELF_TEST_OK:bytes=" in proc.stdout, f"Unexpected EXE output: {proc.stdout}"
-    print(f"  [PASS] EXE self-test verified ({proc.stdout.strip()})")
+    for exe in [EXE_PATH, PROD_EXE_PATH]:
+        assert exe.exists(), f"Missing EXE: {exe}"
+        proc = subprocess.run(
+            [str(exe), "--self-test"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+        assert proc.returncode == 0, f"EXE self-test failed for {exe} with code {proc.returncode}"
+        assert "SELF_TEST_OK:bytes=" in proc.stdout, f"Unexpected EXE output: {proc.stdout}"
+        rt = subprocess.run(
+            [str(exe), "--check-runtime"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+        assert rt.returncode == 0, f"EXE runtime check failed for {exe}: {rt.stderr}"
+        assert "WEBVIEW2_RUNTIME_OK:version=" in rt.stdout
+        print(f"  [PASS] EXE self-test & runtime check verified: {exe.parent.name}/{exe.name} ({proc.stdout.strip()}, {rt.stdout.strip()})")
 
 
 def run_browser_smoke_tests():
@@ -168,8 +180,45 @@ def run_browser_smoke_tests():
         driver.quit()
 
 
+def run_prod_html_smoke_test():
+    assert PROD_HTML_PATH.exists(), f"Missing prod HTML: {PROD_HTML_PATH}"
+    prod_text = PROD_HTML_PATH.read_text("utf-8")
+    assert "window.__WF_EMBEDDED_FIXTURES__ = {};" in prod_text, "Prod HTML must not embed demo fixtures"
+    for forbidden in ["SAMPLE_CLEAN.rec", "SAMPLE_NOISY.rec", "SAMPLE_FRAME1.csv"]:
+        assert forbidden not in prod_text, f"Prod HTML leaked fixture name: {forbidden}"
+
+    opts = Options()
+    opts.add_argument("--headless=new")
+    opts.add_argument("--window-size=1680,1050")
+    opts.add_argument("--disable-gpu")
+
+    driver = webdriver.Edge(options=opts)
+    try:
+        driver.get(PROD_HTML_PATH.as_uri())
+        for _ in range(30):
+            ready = driver.execute_script(
+                "const p = document.getElementById('plot'); return Boolean(p && p.layout);"
+            )
+            if ready:
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError("Prod HTML did not initialize within timeout.")
+
+        assert "Dosya Bekleniyor" in driver.find_element(By.ID, "sourceBadge").text
+        # Upload a real file in prod HTML and verify full working state
+        driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_CLEAN.rec"))
+        time.sleep(0.5)
+        assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
+        assert "120.000 nokta" in driver.find_element(By.ID, "statsText").text
+        print("  [PASS] Fixture-free production HTML (--no-fixtures) empty state & file upload verified")
+    finally:
+        driver.quit()
+
+
 if __name__ == "__main__":
     print("=== Waveform Analyzer — Browser & EXE Smoke Tests ===")
     run_exe_self_test()
     run_browser_smoke_tests()
+    run_prod_html_smoke_test()
     print("\nALL BROWSER & EXE SMOKE TESTS PASSED SUCCESSFULLY.")

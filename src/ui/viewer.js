@@ -1996,22 +1996,86 @@ export async function initApp() {
     }).observe(scopeShell);
   }
 
-  if (window.__WF_INITIAL_FILE__) {
+  async function handleWebMessageFile(msg) {
+    if (!msg || typeof msg.name !== 'string' || typeof msg.gzipBase64 !== 'string') return;
     try {
-      const initFile = window.__WF_INITIAL_FILE__;
-      const bytes = await decompressBase64Gzip(initFile.gzipBase64);
-      const parsed =
-        initFile.kind === 'REC'
-          ? parseREC(bytes.buffer, initFile.name, { isDemo: false })
-          : parseCSV(new TextDecoder('utf-8').decode(bytes), initFile.name, { isDemo: false });
+      $('err').textContent = '';
+      const bytes = await decompressBase64Gzip(msg.gzipBase64);
+      const isRec = msg.kind === 'REC' || /\.rec$/i.test(msg.name);
+      const parsed = isRec
+        ? parseREC(bytes.buffer, msg.name, { isDemo: false })
+        : parseCSV(new TextDecoder('utf-8').decode(bytes), msg.name, { isDemo: false });
       $('demo').value = '';
       await loadRecording(parsed);
-      return;
+      if (window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage({ type: 'file-opened', name: parsed.name });
+      }
     } catch (err) {
-      $('err').textContent = `Başlangıç dosyası açılamadı: ${err.message}`;
+      $('err').textContent = `Dosya açılamadı: ${err.message || err}`;
     }
   }
 
-  const initialRec = await loadEmbeddedFixture('SAMPLE_NOISY');
-  await loadRecording(initialRec);
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', async event => {
+      try {
+        const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+        if (msg && msg.type === 'open-file') {
+          await handleWebMessageFile(msg);
+        }
+      } catch (err) {
+        $('err').textContent = `İleti işlenemedi: ${err.message || err}`;
+      }
+    });
+  }
+
+  const embeddedMap = window.__WF_EMBEDDED_FIXTURES__ || {};
+  const availableKeys = Object.keys(embeddedMap);
+
+  if (availableKeys.length > 0 && embeddedMap.SAMPLE_NOISY) {
+    const initialRec = await loadEmbeddedFixture('SAMPLE_NOISY');
+    await loadRecording(initialRec);
+  } else {
+    // Production build without embedded company demo fixtures
+    const demoSel = $('demo');
+    demoSel.replaceChildren();
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = '— Çalışma Dosyası —';
+    demoSel.append(emptyOpt);
+    if (demoSel.parentElement) {
+      demoSel.parentElement.style.display = 'none';
+    }
+    $('sourceBadge').className = 'badge badge-status';
+    $('sourceBadge').textContent = 'Dosya Bekleniyor';
+    $('statsText').textContent =
+      "Kayıt açılmadı — '📂 Dosya Aç' ile .REC / .CSV seçin veya pencereye sürükleyip bırakın.";
+    await Plotly.react(
+      'plot',
+      [],
+      {
+        paper_bgcolor: '#ffffff',
+        plot_bgcolor: '#ffffff',
+        margin: { l: 64, r: 18, t: 24, b: 42 },
+        xaxis: { title: 'Nominal kayıt süresi (s)', range: [0, 1], gridcolor: '#e2e8f0' },
+        yaxis: { domain: [0.32, 1], title: 'Gerilim (V)', range: [0, 10], gridcolor: '#e2e8f0' },
+        yaxis2: { domain: [0, 0.24], title: 'Yerel dalgalanma (mV)', range: [0, 200], gridcolor: '#e2e8f0' },
+        annotations: [
+          {
+            xref: 'paper',
+            yref: 'paper',
+            x: 0.5,
+            y: 0.65,
+            showarrow: false,
+            text: "İncelemek için '📂 Dosya Aç' butonunu kullanın veya .REC / .CSV dosyasını sürükleyip bırakın.",
+            font: { size: 15, color: '#475569' }
+          }
+        ]
+      },
+      PLOTLY_CONFIG
+    );
+  }
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage({ type: 'app-ready' });
+  }
 }

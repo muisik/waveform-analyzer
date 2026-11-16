@@ -1,11 +1,12 @@
 {
   "name": "waveform-analyzer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Offline Oscilloscope Waveform & Fault Candidate Analyzer",
+  "description": "Offline Oscilloscope Waveform & Instability Analyzer",
   "type": "module",
   "scripts": {
     "test": "node tests/run-tests.js",
-    "build": "node scripts/build-bundle.js"
+    "build": "node scripts/build-bundle.js",
+    "build:prod": "node scripts/build-bundle.js --no-fixtures"
   }
 }

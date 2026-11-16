@@ -1,10 +1,13 @@
 /**
- * Offline Application & Single-File EXE Builder (scripts/build-bundle.js)
+ * Offline Application & WebView2 Desktop Package Builder (scripts/build-bundle.js)
  *
- * 1. Extracts Plotly.js v3.3.1 (preserving full MIT license header) from third_party/plotly/plotly-3.3.1.min.js
- * 2. Gzip-compresses the original binary fixtures (SAMPLE_CLEAN.rec, SAMPLE_NOISY.rec, SAMPLE_FRAME1.csv) with zero byte alteration
- * 3. Bundles all modular ES sources (src/*) + CSS + HTML template into dist/Waveform_Analyzer.html
- * 4. Compiles scripts/Launcher.cs with embedded app.html.gz into Waveform_Analyzer.exe via Windows csc.exe
+ * Modes:
+ *   Default (`node scripts/build-bundle.js`):
+ *     - Builds standalone HTML (with demo fixtures) -> dist/Waveform_Analyzer.html
+ *     - Builds WinForms + WebView2 desktop package -> dist/desktop/Waveform_Analyzer.exe (+ WebView2 DLLs)
+ *   Production (`node scripts/build-bundle.js --no-fixtures` or `--prod`):
+ *     - Builds standalone HTML WITHOUT demo fixtures -> dist/prod/Waveform_Analyzer.html
+ *     - Builds WinForms + WebView2 desktop package WITHOUT demo fixtures -> dist/desktop-prod/Waveform_Analyzer.exe (+ WebView2 DLLs)
  */
 
 import fs from 'node:fs';
@@ -15,15 +18,25 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const distDir = path.join(rootDir, 'dist');
+const args = process.argv.slice(2);
+const noFixtures = args.includes('--no-fixtures') || args.includes('--prod');
 
-if (!fs.existsSync(distDir)) {
-  fs.mkdirSync(distDir, { recursive: true });
+const distDir = path.join(rootDir, 'dist');
+const htmlOutDir = noFixtures ? path.join(distDir, 'prod') : distDir;
+const desktopOutDir = noFixtures ? path.join(distDir, 'desktop-prod') : path.join(distDir, 'desktop');
+
+fs.mkdirSync(htmlOutDir, { recursive: true });
+fs.mkdirSync(desktopOutDir, { recursive: true });
+
+// Remove legacy root EXE from pre-WebView2 HTTP launcher architecture if present
+const legacyRootExe = path.join(rootDir, 'Waveform_Analyzer.exe');
+if (fs.existsSync(legacyRootExe)) {
+  fs.unlinkSync(legacyRootExe);
 }
 
-console.log('=== Waveform Analyzer — Build & Package ===');
+console.log(`=== Waveform Analyzer — Build (${noFixtures ? 'PRODUCTION / NO FIXTURES' : 'FULL / WITH DEMO FIXTURES'}) ===`);
 
-// 1. Extract Plotly.js v3.3.1 from prototype
+// 1. Extract Plotly.js v3.3.1 (MIT license preserved)
 const protoPath = path.join(rootDir, 'prototype', 'Waveform_Viewer_v06.html');
 const protoHtml = fs.readFileSync(protoPath, 'utf8');
 const scriptStartMarker = '</style><script>/**';
@@ -41,30 +54,34 @@ const plotlyScriptContent = protoHtml.slice(
 );
 console.log(`  [1/4] Extracted Plotly.js v3.3.1 (${(plotlyScriptContent.length / 1024 / 1024).toFixed(2)} MB, MIT license preserved)`);
 
-// 2. Gzip-compress original fixtures into base64
-const fixtureDefs = [
-  { key: 'SAMPLE_CLEAN', file: 'SAMPLE_CLEAN.rec', kind: 'REC' },
-  { key: 'SAMPLE_NOISY', file: 'SAMPLE_NOISY.rec', kind: 'REC' },
-  { key: 'SAMPLE_FRAME1', file: 'SAMPLE_FRAME1.csv', kind: 'CSV' }
-];
+// 2. Embed fixtures only when not building --no-fixtures production bundle
+let embeddedFixtures = {};
+if (!noFixtures) {
+  const fixtureDefs = [
+    { key: 'SAMPLE_CLEAN', file: 'SAMPLE_CLEAN.rec', kind: 'REC' },
+    { key: 'SAMPLE_NOISY', file: 'SAMPLE_NOISY.rec', kind: 'REC' },
+    { key: 'SAMPLE_FRAME1', file: 'SAMPLE_FRAME1.csv', kind: 'CSV' }
+  ];
 
-const embeddedFixtures = {};
-for (const def of fixtureDefs) {
-  const fullPath = path.join(rootDir, 'fixtures', def.file);
-  const rawBuf = fs.readFileSync(fullPath);
-  const gzBuf = zlib.gzipSync(rawBuf, { level: 9 });
-  embeddedFixtures[def.key] = {
-    name: def.file,
-    kind: def.kind,
-    originalByteLength: rawBuf.length,
-    gzipBase64: gzBuf.toString('base64')
-  };
-  console.log(
-    `  [2/4] Compressed fixture ${def.file}: ${rawBuf.length.toLocaleString()} bytes -> ${gzBuf.length.toLocaleString()} bytes gzipped`
-  );
+  for (const def of fixtureDefs) {
+    const fullPath = path.join(rootDir, 'fixtures', def.file);
+    const rawBuf = fs.readFileSync(fullPath);
+    const gzBuf = zlib.gzipSync(rawBuf, { level: 9 });
+    embeddedFixtures[def.key] = {
+      name: def.file,
+      kind: def.kind,
+      originalByteLength: rawBuf.length,
+      gzipBase64: gzBuf.toString('base64')
+    };
+    console.log(
+      `  [2/4] Embedded fixture ${def.file}: ${rawBuf.length.toLocaleString()} bytes -> ${gzBuf.length.toLocaleString()} bytes gzipped`
+    );
+  }
+} else {
+  console.log('  [2/4] Production mode (--no-fixtures): zero demo fixture data embedded');
 }
 
-// 3. Bundle modular JS files in dependency order
+// 3. Bundle modular ES sources into standalone offline HTML
 const moduleFiles = [
   'src/io/rec-parser.js',
   'src/io/csv-parser.js',
@@ -81,7 +98,6 @@ const moduleFiles = [
 let bundledJs = `(function() {\n"use strict";\n`;
 for (const relPath of moduleFiles) {
   const rawJs = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
-  // Strip ES module import/export keywords so all modules share the IIFE scope cleanly
   const stripped = rawJs
     .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*export\s+const\s+/gm, 'const ')
@@ -92,14 +108,20 @@ for (const relPath of moduleFiles) {
 bundledJs += `\nwindow.addEventListener('DOMContentLoaded', () => { initApp().catch(e => { console.error(e); const el = document.getElementById('err'); if (el) el.textContent = e.stack || e.message || String(e); }); });\n})();\n`;
 
 const cssContent = fs.readFileSync(path.join(rootDir, 'src/ui/styles.css'), 'utf8');
-const templateHtml = fs.readFileSync(path.join(rootDir, 'src/ui/template.html'), 'utf8');
+let templateHtml = fs.readFileSync(path.join(rootDir, 'src/ui/template.html'), 'utf8');
+if (noFixtures) {
+  templateHtml = templateHtml.replace(
+    /<select id="demo"[\s\S]*?<\/select>/,
+    '<select id="demo" title="Örnek kayıt yok">\n          <option value="">— Çalışma Dosyası —</option>\n        </select>'
+  );
+}
 
 const finalHtml = `<!doctype html>
 <html lang="tr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Waveform &amp; Fault Candidate Analyzer | v1.0</title>
+<title>Waveform Analyzer | v1.1</title>
 <style>
 ${cssContent}
 </style>
@@ -114,42 +136,73 @@ ${bundledJs}
 </body>
 </html>`;
 
-const htmlOutPath = path.join(distDir, 'Waveform_Analyzer.html');
+const htmlOutPath = path.join(htmlOutDir, 'Waveform_Analyzer.html');
 fs.writeFileSync(htmlOutPath, finalHtml, 'utf8');
 console.log(`  [3/4] Built standalone offline HTML: ${htmlOutPath} (${(Buffer.byteLength(finalHtml) / 1024 / 1024).toFixed(2)} MB)`);
 
-// 4. Compress HTML and compile single-file Windows EXE with csc.exe
-const gzHtmlPath = path.join(distDir, 'app.html.gz');
+// 4. Compile WinForms + WebView2 desktop EXE and copy transparent WebView2 dependencies
+const wvPkgDir = path.join(rootDir, 'vendor', 'webview2', 'pkg');
+const wvCoreDll = path.join(wvPkgDir, 'lib', 'net462', 'Microsoft.Web.WebView2.Core.dll');
+const wvWinFormsDll = path.join(wvPkgDir, 'lib', 'net462', 'Microsoft.Web.WebView2.WinForms.dll');
+const wvNativeLoader = path.join(wvPkgDir, 'runtimes', 'win-x64', 'native', 'WebView2Loader.dll');
+const wvLicenseFile = path.join(wvPkgDir, 'LICENSE.txt');
+
+if (!fs.existsSync(wvCoreDll) || !fs.existsSync(wvWinFormsDll) || !fs.existsSync(wvNativeLoader)) {
+  throw new Error(
+    `Missing Microsoft.Web.WebView2 SDK files in ${wvPkgDir}. ` +
+    'Download Microsoft.Web.WebView2 (net462 + win-x64 native WebView2Loader.dll) into vendor/webview2/pkg.'
+  );
+}
+
+const gzHtmlPath = path.join(desktopOutDir, 'app.html.gz');
 const gzHtmlBuf = zlib.gzipSync(Buffer.from(finalHtml, 'utf8'), { level: 9 });
 fs.writeFileSync(gzHtmlPath, gzHtmlBuf);
 
 const cscPath = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe';
-const exeDistPath = path.join(distDir, 'Waveform_Analyzer.exe');
-const exeRootPath = path.join(rootDir, 'Waveform_Analyzer.exe');
+const exeOutPath = path.join(desktopOutDir, 'Waveform_Analyzer.exe');
 const launcherCsPath = path.join(rootDir, 'scripts', 'Launcher.cs');
 
-if (fs.existsSync(cscPath)) {
-  execFileSync(
-    cscPath,
-    [
-      '/nologo',
-      '/optimize+',
-      '/target:winexe',
-      `/out:${exeDistPath}`,
-      `/resource:${gzHtmlPath},app.html.gz`,
-      '/reference:System.dll',
-      '/reference:System.Windows.Forms.dll',
-      launcherCsPath
-    ],
-    { stdio: 'inherit' }
-  );
-  // Remove temporary .gz resource file after embedding into .exe
-  fs.unlinkSync(gzHtmlPath);
-  fs.copyFileSync(exeDistPath, exeRootPath);
-  const exeSizeMb = (fs.statSync(exeRootPath).size / 1024 / 1024).toFixed(2);
-  console.log(`  [4/4] Compiled standalone single-file EXE: ${exeRootPath} (${exeSizeMb} MB)`);
-} else {
-  console.warn('  [4/4] Warning: csc.exe not found at expected path.');
+if (!fs.existsSync(cscPath)) {
+  throw new Error(`csc.exe not found at ${cscPath}`);
 }
 
+execFileSync(
+  cscPath,
+  [
+    '/nologo',
+    '/optimize+',
+    '/platform:x64',
+    '/target:winexe',
+    `/out:${exeOutPath}`,
+    `/resource:${gzHtmlPath},app.html.gz`,
+    `/reference:${wvCoreDll}`,
+    `/reference:${wvWinFormsDll}`,
+    '/reference:System.dll',
+    '/reference:System.Drawing.dll',
+    '/reference:System.Windows.Forms.dll',
+    '/reference:System.Web.Extensions.dll',
+    launcherCsPath
+  ],
+  { stdio: 'inherit' }
+);
+
+fs.unlinkSync(gzHtmlPath);
+
+// Place transparent WebView2 SDK assemblies side-by-side with EXE (zero hidden extraction)
+fs.copyFileSync(wvCoreDll, path.join(desktopOutDir, 'Microsoft.Web.WebView2.Core.dll'));
+fs.copyFileSync(wvWinFormsDll, path.join(desktopOutDir, 'Microsoft.Web.WebView2.WinForms.dll'));
+fs.copyFileSync(wvNativeLoader, path.join(desktopOutDir, 'WebView2Loader.dll'));
+
+const wvLicenseText = fs.existsSync(wvLicenseFile) ? fs.readFileSync(wvLicenseFile, 'utf8') : '';
+fs.writeFileSync(
+  path.join(desktopOutDir, 'THIRD_PARTY_LICENSES.txt'),
+  `Waveform Analyzer — Third-Party Licenses\r\n` +
+  `==============================================\r\n\r\n` +
+  `1. Plotly.js v3.3.1 (MIT License) — embedded inside application bundle\r\n\r\n` +
+  `2. Microsoft.Web.WebView2 (1.0.3856.49)\r\n${wvLicenseText}\r\n`,
+  'utf8'
+);
+
+const exeSizeMb = (fs.statSync(exeOutPath).size / 1024 / 1024).toFixed(2);
+console.log(`  [4/4] Built WinForms + WebView2 desktop package: ${exeOutPath} (${exeSizeMb} MB + transparent WebView2 DLLs)`);
 console.log('=== Build Complete ===');

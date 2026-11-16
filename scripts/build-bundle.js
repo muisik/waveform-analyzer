@@ -88,6 +88,7 @@ const moduleFiles = [
   'src/calibration/voltage.js',
   'src/time/nominal-axis.js',
   'src/analysis/local-variation.js',
+  'src/model/profiles.js',
   'src/analysis/events.js',
   'src/model/recording.js',
   'src/export/measurements.js',
@@ -100,6 +101,7 @@ for (const relPath of moduleFiles) {
   const rawJs = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
   const stripped = rawJs
     .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*export\s*\{[^}]*\};?\s*$/gm, '')
     .replace(/^\s*export\s+const\s+/gm, 'const ')
     .replace(/^\s*export\s+async\s+function\s+/gm, 'async function ')
     .replace(/^\s*export\s+function\s+/gm, 'function ');

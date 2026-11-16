@@ -25,46 +25,10 @@ import {
   suggestChannelRoles,
   scanInspectionCandidates
 } from '../analysis/events.js';
+import { computeEquivalentPosition } from './profiles.js';
 
+export { computeEquivalentPosition };
 export const MAX_RAW_RENDER_POINTS_PER_CHANNEL = 150000;
-
-/**
- * Compute %FS and equivalent position fluctuation (mm) from a voltage fluctuation in mV (Section 7).
- * Never labels the result as measured mechanical position error or linearity error.
- * @param {number} deltaMv
- * @param {{ strokeMm?: number | null, fullScaleV?: number | null, toleranceMv?: number | null } | null} productConfig
- * @returns {{ pctFs: number | null, equivMm: number | null, exceedsTolerance: boolean, formattedText: string }}
- */
-export function computeEquivalentPosition(deltaMv, productConfig) {
-  if (!productConfig || !Number.isFinite(deltaMv)) {
-    return { pctFs: null, equivMm: null, exceedsTolerance: false, formattedText: '' };
-  }
-  const fsV = Number(productConfig.fullScaleV);
-  const strokeMm = Number(productConfig.strokeMm);
-  const tolMv = Number(productConfig.toleranceMv);
-
-  const hasFs = Number.isFinite(fsV) && fsV > 0;
-  const hasStroke = Number.isFinite(strokeMm) && strokeMm > 0;
-  const hasTol = Number.isFinite(tolMv) && tolMv > 0;
-
-  const pctFs = hasFs ? (deltaMv / (fsV * 1000)) * 100 : null;
-  const equivMm = hasFs && hasStroke ? (deltaMv / (fsV * 1000)) * strokeMm : null;
-  const exceedsTolerance = hasTol ? deltaMv > tolMv : false;
-
-  const parts = [];
-  if (pctFs !== null) parts.push(`%${pctFs.toFixed(2)} FS`);
-  if (equivMm !== null) parts.push(`${equivMm.toFixed(2)} mm eşdeğer konum dalgalanması`);
-  if (hasTol) {
-    parts.push(exceedsTolerance ? `(Tolerans ${tolMv} mV aşıldı)` : `(Tolerans ≤ ${tolMv} mV içinde)`);
-  }
-
-  return {
-    pctFs,
-    equivMm,
-    exceedsTolerance,
-    formattedText: parts.join(' · ')
-  };
-}
 
 /**
  * Create and manage a complete analytical session for a parsed REC or CSV recording.
@@ -75,11 +39,17 @@ export function createRecordingSession(recording, options = {}) {
   let crossCheckReport = companionCsv ? crossCheckWithCSV(recording, companionCsv) : null;
   let userRoleOverrides = [null, null];
   let scannerOptions = { ...(options.scannerOptions || {}) };
-  let productConfig = options.productConfig ? { ...options.productConfig } : {
-    strokeMm: null,
-    fullScaleV: null,
-    toleranceMv: null
-  };
+  let referenceProfile = options.referenceProfile || null;
+  let productConfig = options.productConfig
+    ? { ...options.productConfig }
+    : {
+        presetId: 'custom',
+        family: 'Genel',
+        strokeMm: null,
+        fullScaleV: null,
+        resistanceKOhm: null,
+        toleranceMv: null
+      };
   let blockSize = SUPPORTED_BLOCK_SIZES.includes(options.blockSize)
     ? options.blockSize
     : DEFAULT_BLOCK_SIZE;
@@ -105,6 +75,25 @@ export function createRecordingSession(recording, options = {}) {
     });
   }
 
+  function runCandidateScan() {
+    const effectiveRoles = [
+      userRoleOverrides[0] || roleSuggestion.roles[0],
+      userRoleOverrides[1] || roleSuggestion.roles[1]
+    ];
+    candidateScan = scanInspectionCandidates(
+      recording,
+      values,
+      blockMetrics,
+      flags,
+      effectiveRoles,
+      windows,
+      scannerOptions,
+      productConfig,
+      frameConversionParams,
+      referenceProfile
+    );
+  }
+
   function recalculate() {
     values = [[], []];
     frameConversionParams = [[], []];
@@ -122,22 +111,7 @@ export function createRecordingSession(recording, options = {}) {
     blockMetrics = computeAllBlockMetrics(values, windows, blockSize);
     flags = detectBoundaryFlags(recording, windows, values);
     roleSuggestion = suggestChannelRoles(recording, values, blockMetrics);
-
-    const effectiveRoles = [
-      userRoleOverrides[0] || roleSuggestion.roles[0],
-      userRoleOverrides[1] || roleSuggestion.roles[1]
-    ];
-
-    candidateScan = scanInspectionCandidates(
-      recording,
-      values,
-      blockMetrics,
-      flags,
-      effectiveRoles,
-      windows,
-      scannerOptions,
-      productConfig
-    );
+    runCandidateScan();
   }
 
   recalculate();
@@ -200,12 +174,17 @@ export function createRecordingSession(recording, options = {}) {
     get productConfig() {
       return { ...productConfig };
     },
+    get referenceProfile() {
+      return referenceProfile;
+    },
 
     /**
-     * Update optional product parameters (strokeMm, fullScaleV, toleranceMv) and rescan candidates.
+     * Update optional product parameters (presetId, family, strokeMm, fullScaleV, resistanceKOhm, toleranceMv) and rescan candidates.
      */
     setProductConfig(newConfig) {
       productConfig = {
+        presetId: (newConfig && newConfig.presetId) || productConfig.presetId || 'custom',
+        family: (newConfig && newConfig.family) || productConfig.family || 'Genel',
         strokeMm:
           newConfig && Number.isFinite(Number(newConfig.strokeMm)) && Number(newConfig.strokeMm) > 0
             ? Number(newConfig.strokeMm)
@@ -214,30 +193,31 @@ export function createRecordingSession(recording, options = {}) {
           newConfig && Number.isFinite(Number(newConfig.fullScaleV)) && Number(newConfig.fullScaleV) > 0
             ? Number(newConfig.fullScaleV)
             : null,
+        resistanceKOhm:
+          newConfig && Number.isFinite(Number(newConfig.resistanceKOhm)) && Number(newConfig.resistanceKOhm) > 0
+            ? Number(newConfig.resistanceKOhm)
+            : null,
         toleranceMv:
           newConfig && Number.isFinite(Number(newConfig.toleranceMv)) && Number(newConfig.toleranceMv) > 0
             ? Number(newConfig.toleranceMv)
             : null
       };
-      const effectiveRoles = [
-        userRoleOverrides[0] || roleSuggestion.roles[0],
-        userRoleOverrides[1] || roleSuggestion.roles[1]
-      ];
-      candidateScan = scanInspectionCandidates(
-        recording,
-        values,
-        blockMetrics,
-        flags,
-        effectiveRoles,
-        windows,
-        scannerOptions,
-        productConfig
-      );
-      return productConfig;
+      runCandidateScan();
+      return { ...productConfig };
     },
 
-    formatEquivalentPosition(deltaMv) {
-      return computeEquivalentPosition(deltaMv, productConfig);
+    setReferenceProfile(profile) {
+      referenceProfile = profile || null;
+      runCandidateScan();
+      return candidateScan;
+    },
+
+    formatEquivalentPosition(deltaMv, channelIndex = null) {
+      const role =
+        channelIndex === 0 || channelIndex === 1
+          ? userRoleOverrides[channelIndex] || roleSuggestion.roles[channelIndex]
+          : 'wiper';
+      return computeEquivalentPosition(deltaMv, productConfig, role);
     },
 
     setBlockSize(newSize) {
@@ -245,20 +225,7 @@ export function createRecordingSession(recording, options = {}) {
       if (!SUPPORTED_BLOCK_SIZES.includes(parsed) || parsed === blockSize) return false;
       blockSize = parsed;
       blockMetrics = computeAllBlockMetrics(values, windows, blockSize);
-      const effectiveRoles = [
-        userRoleOverrides[0] || roleSuggestion.roles[0],
-        userRoleOverrides[1] || roleSuggestion.roles[1]
-      ];
-      candidateScan = scanInspectionCandidates(
-        recording,
-        values,
-        blockMetrics,
-        flags,
-        effectiveRoles,
-        windows,
-        scannerOptions,
-        productConfig
-      );
+      runCandidateScan();
       return true;
     },
 
@@ -289,38 +256,12 @@ export function createRecordingSession(recording, options = {}) {
     setChannelRole(channelIndex, role) {
       if (channelIndex !== 0 && channelIndex !== 1) return;
       userRoleOverrides[channelIndex] = role || null;
-      const effectiveRoles = [
-        userRoleOverrides[0] || roleSuggestion.roles[0],
-        userRoleOverrides[1] || roleSuggestion.roles[1]
-      ];
-      candidateScan = scanInspectionCandidates(
-        recording,
-        values,
-        blockMetrics,
-        flags,
-        effectiveRoles,
-        windows,
-        scannerOptions,
-        productConfig
-      );
+      runCandidateScan();
     },
 
     updateScannerOptions(newOpts) {
       scannerOptions = { ...scannerOptions, ...newOpts };
-      const effectiveRoles = [
-        userRoleOverrides[0] || roleSuggestion.roles[0],
-        userRoleOverrides[1] || roleSuggestion.roles[1]
-      ];
-      candidateScan = scanInspectionCandidates(
-        recording,
-        values,
-        blockMetrics,
-        flags,
-        effectiveRoles,
-        windows,
-        scannerOptions,
-        productConfig
-      );
+      runCandidateScan();
       return candidateScan;
     },
 
@@ -360,7 +301,11 @@ export function createRecordingSession(recording, options = {}) {
         pairBaseIdx + 1 < arr.length
           ? Math.abs(arr[pairBaseIdx] - arr[pairBaseIdx + 1]) * 1000
           : 0;
-      const pairSpreadLsb = params.step ? pairSpreadMv / params.step : null;
+      const activeStepMv =
+        params.step !== null && params.step !== undefined
+          ? params.step
+          : params.knownResolutionMv || null;
+      const pairSpreadLsb = activeStepMv ? pairSpreadMv / activeStepMv : null;
 
       return {
         channelIndex,
@@ -379,7 +324,7 @@ export function createRecordingSession(recording, options = {}) {
         rawCode: ch.raw ? ch.raw[sampleIndex] : null,
         fileScaleVPerDiv: ch.scale,
         fileOffsetCode: ch.offset,
-        effectiveStepMv: params.step,
+        effectiveStepMv: activeStepMv,
         effectiveZeroCode: params.zero,
         conversionStatus: params.status,
         conversionStatusLabel: CONVERSION_STATUS_LABELS[params.status] || params.status,
@@ -404,7 +349,6 @@ export function createRecordingSession(recording, options = {}) {
       const f = recording.frames[frameIndex];
       const w = windows[frameIndex];
       const v0 = values[0][frameIndex];
-      const v1 = values[1][frameIndex];
       const n = v0.length;
       const sStart = Math.max(0, Math.min(n - 1, startSampleIndex));
       const sEnd = Math.min(n - 1, sStart + count - 1);
@@ -413,10 +357,8 @@ export function createRecordingSession(recording, options = {}) {
       for (let s = sStart; s <= sEnd; s++) {
         const p0 = this.inspectPoint(0, frameIndex, s);
         const p1 = this.inspectPoint(1, frameIndex, s);
-        const step0 = p0.effectiveStepMv || 40;
-        const step1 = p1.effectiveStepMv || 80;
-        const res0Lsb = p0.localResidualMv !== null ? Math.abs(p0.localResidualMv) / step0 : 0;
-        const res1Lsb = p1.localResidualMv !== null ? Math.abs(p1.localResidualMv) / step1 : 0;
+        const isNotableRes0 = p0.localResidualMv !== null && (p0.effectiveStepMv ? Math.abs(p0.localResidualMv) / p0.effectiveStepMv >= 2.2 : Math.abs(p0.localResidualMv) >= 100);
+        const isNotableRes1 = p1.localResidualMv !== null && (p1.effectiveStepMv ? Math.abs(p1.localResidualMv) / p1.effectiveStepMv >= 2.2 : Math.abs(p1.localResidualMv) >= 100);
 
         rows.push({
           frameNumber: frameIndex + 1,
@@ -435,8 +377,8 @@ export function createRecordingSession(recording, options = {}) {
           ch2PairSpreadMv: p1.pairSpreadMv,
           ch2PairSpreadLsb: p1.pairSpreadLsb,
           isNotable:
-            res0Lsb >= 2.2 ||
-            res1Lsb >= 2.2 ||
+            isNotableRes0 ||
+            isNotableRes1 ||
             (p0.pairSpreadLsb && p0.pairSpreadLsb >= 3.0) ||
             (p1.pairSpreadLsb && p1.pairSpreadLsb >= 3.0)
         });
@@ -483,18 +425,29 @@ export function createRecordingSession(recording, options = {}) {
         p90SpanMv = (quantileSorted(sorted, 0.95) - quantileSorted(sorted, 0.05)) * 1000;
       }
 
+      const effRole = userRoleOverrides[channelIndex] || (roleSuggestion && roleSuggestion.roles[channelIndex]) || 'unknown';
       const visBlocks = blockMetrics[channelIndex].filter(
         b => b.endX >= vStart && b.startX <= vEnd
       );
       let medianBlockP90Mv = null;
+      let p95BlockP90Mv = null;
       let maxBlockP90Mv = null;
+      let medianBlockPpMv = null;
+      let p95BlockPpMv = null;
       let maxBlockPpMv = null;
       if (visBlocks.length > 0) {
-        const bp = Float64Array.from(visBlocks.map(b => b.p90Mv)).sort();
-        const bpp = Float64Array.from(visBlocks.map(b => b.ppMv)).sort();
+        const bp = Float64Array.from(
+          visBlocks.map(b => (effRole === 'wiper' ? b.quadP90Mv : b.rawP90Mv))
+        ).sort();
+        const bpp = Float64Array.from(
+          visBlocks.map(b => (effRole === 'wiper' ? b.quadPpMv : b.rawPpMv))
+        ).sort();
         const mid = Math.floor(bp.length / 2);
         medianBlockP90Mv = bp.length % 2 === 1 ? bp[mid] : (bp[mid - 1] + bp[mid]) / 2;
+        p95BlockP90Mv = quantileSorted(bp, 0.95);
         maxBlockP90Mv = bp[bp.length - 1];
+        medianBlockPpMv = bpp.length % 2 === 1 ? bpp[mid] : (bpp[mid - 1] + bpp[mid]) / 2;
+        p95BlockPpMv = quantileSorted(bpp, 0.95);
         maxBlockPpMv = bpp[bpp.length - 1];
       }
 
@@ -508,7 +461,10 @@ export function createRecordingSession(recording, options = {}) {
         median,
         p90SpanMv,
         medianBlockP90Mv,
+        p95BlockP90Mv,
         maxBlockP90Mv,
+        medianBlockPpMv,
+        p95BlockPpMv,
         maxBlockPpMv,
         n
       };

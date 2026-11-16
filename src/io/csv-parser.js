@@ -72,14 +72,22 @@ export function parseCSV(text, fileName = 'unnamed.csv', options = {}) {
   const ampMatch = headerSection.match(/Amplitude\s*:\s*([\d.]+)\s*(mV|V)[\s\r\n]+([\d.]+)\s*(mV|V)/i);
   const resMatch = headerSection.match(/Amplitude\s*resolution\s*:\s*([\d.]+)\s*(mV|V)[\s\r\n]+([\d.]+)\s*(mV|V)/i);
 
+  const toMv = (numStr, unitStr) => {
+    const val = Number(numStr);
+    if (!Number.isFinite(val) || val <= 0) return null;
+    return /^v$/i.test(unitStr) ? val * 1000 : val;
+  };
+
   const channelHeaderMeta = [
     {
       amplitudeText: ampMatch ? `${ampMatch[1]} ${ampMatch[2]}` : null,
-      resolutionText: resMatch ? `${resMatch[1]} ${resMatch[2]}` : null
+      resolutionText: resMatch ? `${resMatch[1]} ${resMatch[2]}` : null,
+      resolutionMv: resMatch ? toMv(resMatch[1], resMatch[2]) : null
     },
     {
       amplitudeText: ampMatch ? `${ampMatch[3]} ${ampMatch[4]}` : null,
-      resolutionText: resMatch ? `${resMatch[3]} ${resMatch[4]}` : null
+      resolutionText: resMatch ? `${resMatch[3]} ${resMatch[4]}` : null,
+      resolutionMv: resMatch ? toMv(resMatch[3], resMatch[4]) : null
     }
   ];
 

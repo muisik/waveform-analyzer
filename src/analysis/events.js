@@ -1,100 +1,143 @@
 /**
- * Boundary Flags, Channel Role Suggestion, Slope Context &
- * Unified Background Signal Instability & Candidate Engine (Section 5, 6, 7)
+ * Adaptive Multi-Scale Stability Analysis, Event Grouping & Layer A/B/C Evaluation (Sections 2, 6, 7, 8, 9, 10)
  *
  * Principles:
- *   - Runs all 6 detection checks together in the background without forcing the user to pick an algorithm:
- *       1. Belirgin ani gerilim sıçraması (isolated_spike)
- *       2. Kontak kesintisi veya seviye kopması (sudden_dropout)
- *       3. Yerel sinyal kalınlığında belirgin artış (local_instability)
- *       4. Sürekli yüksek gerilim dalgalanması (sustained_high_ripple)
- *       5. Referans veya besleme kanalındaki kararsızlık (reference_variation)
- *       6. Ölçüm sınırına ulaşma (adc_saturation)
- *   - Does NOT unconditionally treat 1–2 LSB as healthy: evaluates absolute mV magnitude, oscilloscope
- *     V/div resolution (step_mV), and optional user-supplied product fluctuation tolerance together.
- *   - Does NOT present nominal time slope as real mechanical velocity.
- *   - Does NOT claim quadratic trend removal or pair analysis provides a guaranteed mechanical/electrical separation.
- *   - Does NOT present severity as a confirmed fault grade without product tolerances and field validation.
+ *   - Role-aware terminology: 'noise' (Noise Kanalı), 'wiper' (Cetvel Çıkışı), 'unknown' (Bilinmiyor).
+ *   - Multi-scale overlapping window analysis within frame boundaries (W = 16, 64, 256).
+ *   - Stratified robust adaptive baselines (median + 1.4826 * MAD) by:
+ *       (channel, role, active frameConversionParams step_mV, motion regime).
+ *   - Noise channel trend removal NEVER hides real level shifts or prolonged broadband instability.
+ *   - Wiper channel uses quadratic detrending to separate smooth motion & turnarounds from electrical instability.
+ *   - Fixes Section 9 bugs:
+ *       * LSB always uses active frameConversionParams.step (manual calibration consistent across everything).
+ *       * Never fabricates ADC resolution when CSV header lacks step resolution (lsbEquivalent = null).
+ *       * Separates absolute high ripple from relative thickening (relative ratio strictly > 1.0; never 0.91x).
+ *       * Does not compute adc_saturation voltage deviation as clipCount * stepMv.
+ *       * Does not promote pair alternation spread into false local_instability verdicts.
+ *       * Scores priority by physical amplitude (mV / %FS) & adaptive separation rather than bare scope-dependent LSB.
+ *   - Groups adjacent/overlapping intra-frame anomalies into unified Inspection Zones with baseline-return guard,
+ *     never merging across unverified frame boundaries, and clusters repeated Noise zones by Wiper voltage region.
  */
 
-import { quantileSorted } from './local-variation.js';
-import { defaultCalParams } from '../calibration/voltage.js';
+import {
+  quantileSorted,
+  computeMultiScaleChannelWindows,
+  MULTI_SCALE_SPECS
+} from './local-variation.js';
+import {
+  estimateStrokePosition,
+  evaluateAgainstReferenceProfile
+} from '../model/profiles.js';
 
 export const CHANNEL_ROLES = Object.freeze({
   UNKNOWN: 'unknown',
-  REFERENCE: 'reference',
+  NOISE: 'noise',
   WIPER: 'wiper'
 });
 
+export function normalizeChannelRole(role) {
+  if (role === 'reference' || role === 'noise') return CHANNEL_ROLES.NOISE;
+  if (role === 'wiper') return CHANNEL_ROLES.WIPER;
+  return CHANNEL_ROLES.UNKNOWN;
+}
+
 export const CHANNEL_ROLE_LABELS = Object.freeze({
   unknown: 'Bilinmiyor / Belirsiz',
-  reference: 'Besleme / Sabit Referans Adayı',
-  wiper: 'Cetvel Çıkışı / Değişken Sinyal Adayı'
+  noise: 'Noise Kanalı',
+  reference: 'Noise Kanalı',
+  wiper: 'Cetvel Çıkışı'
 });
 
+/**
+ * Developer-documented adaptive sensitivity presets (Section 4).
+ * Default ('balanced') runs adaptive multi-scale scanning requiring zero manual user tuning.
+ */
 export const SENSITIVITY_PRESETS = Object.freeze({
   sensitive: {
     mode: 'sensitive',
-    label: 'Hassas Tarama (Küçük sapmalar dahil)',
-    outlierMinLsb: 2.3,
-    outlierMinMv: 165,
-    midJumpMinLsb: 1.15,
-    pairSpreadMinLsb: 4.0,
-    instabilityFactor: 1.32,
-    instabilityMinLsb: 2.8,
-    instabilityMinMv: 215,
-    dropoutMinLsb: 4.0,
-    dropoutMinMv: 240,
-    refSwingMinLsb: 6.0,
-    refSwingMinMv: 280,
+    label: 'Hassas Adaptif Tarama',
+    spikeMadZ: 3.4,
+    spikeRatio: 1.55,
+    spikeMinMv: 140,
+    spikeMinLsb: 2.0,
+    stepMinMv: 180,
+    stepMinLsb: 2.6,
+    stepMadZ: 4.0,
+    thickRatio: 1.35,
+    thickMadZ: 2.6,
+    thickMinMv: 120,
+    levelShiftMinMv: 100,
+    levelShiftZ: 3.5,
+    prolongedRatio: 1.45,
     sustainedRippleMinMv: 120
   },
   balanced: {
     mode: 'balanced',
-    label: 'Dengeli Tarama (Varsayılan)',
-    outlierMinLsb: 2.6,
-    outlierMinMv: 185,
-    midJumpMinLsb: 1.4,
-    pairSpreadMinLsb: 4.5,
-    instabilityFactor: 1.42,
-    instabilityMinLsb: 3.0,
-    instabilityMinMv: 230,
-    dropoutMinLsb: 5.0,
-    dropoutMinMv: 300,
-    refSwingMinLsb: 7.0,
-    refSwingMinMv: 320,
-    sustainedRippleMinMv: 150
+    label: 'Dengeli Adaptif Tarama (Varsayılan)',
+    spikeMadZ: 4.0,
+    spikeRatio: 1.75,
+    spikeMinMv: 165,
+    spikeMinLsb: 2.3,
+    stepMinMv: 210,
+    stepMinLsb: 3.0,
+    stepMadZ: 4.5,
+    thickRatio: 1.45,
+    thickMadZ: 3.2,
+    thickMinMv: 140,
+    levelShiftMinMv: 130,
+    levelShiftZ: 4.2,
+    prolongedRatio: 1.55,
+    sustainedRippleMinMv: 140
   },
   strict: {
     mode: 'strict',
-    label: 'Yalnızca Belirgin Sapmalar (Yüksek eşik)',
-    outlierMinLsb: 3.8,
-    outlierMinMv: 260,
-    midJumpMinLsb: 2.5,
-    pairSpreadMinLsb: 7.0,
-    instabilityFactor: 2.0,
-    instabilityMinLsb: 5.0,
-    instabilityMinMv: 320,
-    dropoutMinLsb: 7.0,
-    dropoutMinMv: 460,
-    refSwingMinLsb: 11.0,
-    refSwingMinMv: 480,
-    sustainedRippleMinMv: 240
+    label: 'Yalnızca Belirgin Sapmalar (Yüksek Eşik)',
+    spikeMadZ: 5.5,
+    spikeRatio: 2.3,
+    spikeMinMv: 260,
+    spikeMinLsb: 3.4,
+    stepMinMv: 300,
+    stepMinLsb: 4.0,
+    stepMadZ: 6.0,
+    thickRatio: 1.85,
+    thickMadZ: 4.5,
+    thickMinMv: 200,
+    levelShiftMinMv: 200,
+    levelShiftZ: 5.5,
+    prolongedRatio: 1.9,
+    sustainedRippleMinMv: 220
   }
 });
 
 export const DEFAULT_SCANNER_OPTIONS = Object.freeze({
-  ...SENSITIVITY_PRESETS.sensitive,
-  spikeMinMv: 165,
-  spikeMinLsb: 2.3,
+  ...SENSITIVITY_PRESETS.balanced,
   topBlocksCount: 10
 });
+
+function medianSorted(sortedArr) {
+  const n = sortedArr.length;
+  if (n === 0) return 0;
+  const mid = Math.floor(n / 2);
+  return n % 2 === 1 ? sortedArr[mid] : (sortedArr[mid - 1] + sortedArr[mid]) / 2;
+}
+
+function medianAndMad(values) {
+  if (!values || values.length === 0) return { median: 0, mad: 0, p95: 0, max: 0 };
+  const sorted = Float64Array.from(values).sort();
+  const med = medianSorted(sorted);
+  const absDevs = new Float64Array(sorted.length);
+  for (let i = 0; i < sorted.length; i++) absDevs[i] = Math.abs(sorted[i] - med);
+  absDevs.sort();
+  const mad = 1.4826 * medianSorted(absDevs);
+  const p95 = quantileSorted(sorted, 0.95);
+  const max = sorted[sorted.length - 1];
+  return { median: med, mad, p95, max };
+}
 
 function medianOfArray(arr) {
   if (!arr || !arr.length) return 0;
   const sorted = Float64Array.from(arr).sort();
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return medianSorted(sorted);
 }
 
 /**
@@ -156,7 +199,8 @@ export function detectBoundaryFlags(recording, windows, channelValues = null) {
 }
 
 /**
- * Automatically suggest channel roles from observed signal behavior (Section 7).
+ * Automatically suggest channel roles (Noise Kanalı vs Cetvel Çıkışı vs Bilinmiyor) from signal behavior.
+ * Channel index and color NEVER dictate role.
  */
 export function suggestChannelRoles(recording, channelValues, blockMetrics) {
   const stats = [0, 1].map(c => {
@@ -227,81 +271,208 @@ export function suggestChannelRoles(recording, channelValues, blockMetrics) {
 
   if (!isMoving0 && isMoving1) {
     return {
-      roles: [CHANNEL_ROLES.REFERENCE, CHANNEL_ROLES.WIPER],
+      roles: [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER],
       reasons: [
-        `Dar gerilim bandı (${stats[0].minV.toFixed(2)}–${stats[0].maxV.toFixed(2)} V, medyan ${stats[0].medianV.toFixed(2)} V) · Besleme/referans adayı.`,
-        `Geniş gerilim değişimi (${stats[1].minV.toFixed(2)}–${stats[1].maxV.toFixed(2)} V, Δ=${stats[1].spanV.toFixed(2)} V) · Cetvel çıkış sinyali adayı.`
+        `Dar gerilim bandı (${stats[0].minV.toFixed(2)}–${stats[0].maxV.toFixed(2)} V, medyan ${stats[0].medianV.toFixed(2)} V) · Noise kanalı adayı.`,
+        `Geniş gerilim değişimi (${stats[1].minV.toFixed(2)}–${stats[1].maxV.toFixed(2)} V, Δ=${stats[1].spanV.toFixed(2)} V) · Cetvel çıkış kanalı adayı.`
       ],
       stats
     };
   }
 
   return {
-    roles: [CHANNEL_ROLES.WIPER, CHANNEL_ROLES.REFERENCE],
+    roles: [CHANNEL_ROLES.WIPER, CHANNEL_ROLES.NOISE],
     reasons: [
-      `Geniş gerilim değişimi (${stats[0].minV.toFixed(2)}–${stats[0].maxV.toFixed(2)} V, Δ=${stats[0].spanV.toFixed(2)} V) · Cetvel çıkış sinyali adayı.`,
-      `Dar gerilim bandı (${stats[1].minV.toFixed(2)}–${stats[1].maxV.toFixed(2)} V, medyan ${stats[1].medianV.toFixed(2)} V) · Besleme/referans adayı.`
+      `Geniş gerilim değişimi (${stats[0].minV.toFixed(2)}–${stats[0].maxV.toFixed(2)} V, Δ=${stats[0].spanV.toFixed(2)} V) · Cetvel çıkış kanalı adayı.`,
+      `Dar gerilim bandı (${stats[1].minV.toFixed(2)}–${stats[1].maxV.toFixed(2)} V, medyan ${stats[1].medianV.toFixed(2)} V) · Noise kanalı adayı.`
     ],
     stats
   };
 }
 
 /**
- * Describe a block's nominal voltage slope state without claiming it is a real physical velocity.
+ * Describe nominal voltage slope state without claiming physical mechanical velocity or Hz.
  */
 export function classifyBlockMotion(block) {
-  const slope = block.slopeVPerSec;
-  const curvatureDiff = block.p90Mv - block.quadP90Mv;
-  if (curvatureDiff > 80 && curvatureDiff > block.quadP90Mv * 0.6) {
-    return { code: 'turnaround', label: 'Eğim yön değişimi / eğrilik bölgesi' };
+  const slope = block.slopeVPerSec || 0;
+  const curvatureDiff = (block.p90Mv || 0) - (block.quadP90Mv || 0);
+  if (curvatureDiff > 80 && curvatureDiff > (block.quadP90Mv || 0) * 0.6) {
+    return { code: 'turnaround', label: 'Yön değişimi / eğrilik bölgesi' };
   }
   if (slope > 1.2) {
-    return { code: 'forward_ramp', label: `Yükselen gerilim eğimi (+${slope.toFixed(1)} V/nom.s)` };
+    return { code: 'forward_ramp', label: `Artan gerilim eğimi (+${slope.toFixed(1)} V/nom.s)` };
   }
   if (slope < -1.2) {
-    return { code: 'reverse_ramp', label: `Alçalan gerilim eğimi (${slope.toFixed(1)} V/nom.s)` };
+    return { code: 'reverse_ramp', label: `Azalan gerilim eğimi (${slope.toFixed(1)} V/nom.s)` };
   }
   return { code: 'static', label: 'Sabit / düşük eğimli bölge' };
 }
 
-/**
- * Non-verdict candidate prominence tier (never presented as confirmed fault severity).
- */
-function classifyCandidateProminence(lsbRatio, baselineRatio) {
-  if (lsbRatio >= 4.5 || baselineRatio >= 2.1) {
-    return { severity: 'high', severityLabel: 'Belirgin Aday', badgeClass: 'badge-danger' };
-  }
-  if (lsbRatio >= 3.0 || baselineRatio >= 1.5) {
-    return { severity: 'medium', severityLabel: 'Orta Aday', badgeClass: 'badge-warn' };
-  }
-  return { severity: 'low', severityLabel: 'İnceleme Adayı', badgeClass: 'badge-status' };
+function getMotionRegimeKey(win, role) {
+  if (role === CHANNEL_ROLES.NOISE) return 'noise_all';
+  const motion = classifyBlockMotion(win);
+  if (motion.code === 'static') return 'static';
+  if (motion.code === 'turnaround') return 'turnaround';
+  return 'moving';
 }
 
 /**
- * Describe the OTHER channel's simultaneous behavior in the same window.
+ * Extract active step resolution (mV/LSB) strictly from Layer 2 frameConversionParams or declared CSV header.
+ * Returns null when unknown (NEVER fabricates ADC resolution).
  */
-function describeOtherChannelBehavior(otherBlock, otherChanIndex) {
-  if (!otherBlock) return 'Diğer kanal bilgisi yok';
-  const chName = `CH${otherChanIndex + 1}`;
-  const motion = classifyBlockMotion(otherBlock);
-  if (Math.abs(otherBlock.slopeVPerSec) >= 6.0) {
-    return `${chName} aynı pencerede dik eğimli değişim gösteriyor (${otherBlock.slopeVPerSec >= 0 ? '+' : ''}${otherBlock.slopeVPerSec.toFixed(1)} V/nom.s, ort. ${otherBlock.meanV.toFixed(2)} V, min–max ${otherBlock.ppMv.toFixed(0)} mV)`;
+function getActiveFrameStepMv(recording, frameConversionParams, channelIndex, frameIndex) {
+  const params =
+    frameConversionParams &&
+    frameConversionParams[channelIndex] &&
+    frameConversionParams[channelIndex][frameIndex];
+  if (params && Number.isFinite(params.step) && params.step > 0) {
+    return params.step;
   }
-  if (Math.abs(otherBlock.slopeVPerSec) >= 1.2) {
-    return `${chName} aynı pencerede değişiyor: ${motion.label} (ort. ${otherBlock.meanV.toFixed(2)} V, min–max ${otherBlock.ppMv.toFixed(0)} mV)`;
+  if (params && Number.isFinite(params.knownResolutionMv) && params.knownResolutionMv > 0) {
+    return params.knownResolutionMv;
   }
-  return `${chName} aynı pencerede sabit (${otherBlock.meanV.toFixed(2)} V, yerel min–max ${otherBlock.ppMv.toFixed(0)} mV)`;
+  const f = recording.frames[frameIndex];
+  const ch = f && f.ch[channelIndex];
+  if (ch && ch.headerMeta && Number.isFinite(ch.headerMeta.resolutionMv) && ch.headerMeta.resolutionMv > 0) {
+    return ch.headerMeta.resolutionMv;
+  }
+  return null;
 }
 
 /**
- * Unified Background Signal Instability & Candidate Engine.
- * Evaluates:
- *   1. Belirgin ani gerilim sıçraması (isolated_spike)
- *   2. Kontak kesintisi veya seviye kopması (sudden_dropout)
- *   3. Yerel sinyal kalınlığında belirgin artış (local_instability)
- *   4. Sürekli yüksek gerilim dalgalanması (sustained_high_ripple)
- *   5. Referans veya besleme kanalındaki kararsızlık (reference_variation)
- *   6. Ölçüm sınırına ulaşma (adc_saturation)
+ * Build same-setting contiguous frame segment IDs so DC scale/offset changes do not trigger fake intra-segment level shifts.
+ */
+function buildContiguousCalSegments(recording, frameConversionParams, channelIndex) {
+  const segIds = new Int32Array(recording.frames.length);
+  const segKeys = [];
+  let curSeg = -1;
+  let prevKey = null;
+
+  for (let i = 0; i < recording.frames.length; i++) {
+    const ch = recording.frames[i].ch[channelIndex];
+    const stepMv = getActiveFrameStepMv(recording, frameConversionParams, channelIndex, i);
+    const params =
+      frameConversionParams && frameConversionParams[channelIndex] && frameConversionParams[channelIndex][i];
+    const zero = params && params.zero !== null && params.zero !== undefined ? params.zero : '';
+    const key = `${stepMv ?? 'unk'}:${ch.offset ?? ''}:${zero}`;
+    if (key !== prevKey) {
+      curSeg++;
+      prevKey = key;
+      segKeys.push(key);
+    }
+    segIds[i] = curSeg;
+  }
+  return { segIds, segKeys };
+}
+
+/**
+ * Describe companion channel's synchronous state (noting uncertainty cleanly).
+ */
+function describeCompanionInRange(valuesArr, nominalStart, nominalEnd, sampleStartIdx, sampleEndIdx, chanIndex, role) {
+  if (!valuesArr || !valuesArr.length) return 'Diğer kanal verisi yok';
+  const i0 = Math.max(0, Math.min(valuesArr.length - 1, sampleStartIdx));
+  const i1 = Math.max(i0, Math.min(valuesArr.length - 1, sampleEndIdx));
+  let minV = Infinity;
+  let maxV = -Infinity;
+  let sum = 0;
+  const count = i1 - i0 + 1;
+  for (let k = i0; k <= i1; k++) {
+    const v = valuesArr[k];
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+    sum += v;
+  }
+  const meanV = sum / count;
+  const ppMv = (maxV - minV) * 1000;
+  const dtNom = Math.max(1e-6, nominalEnd - nominalStart);
+  const approxSlope = count >= 2 ? (valuesArr[i1] - valuesArr[i0]) / dtNom : 0;
+  const roleTag = role === CHANNEL_ROLES.WIPER ? 'Cetvel' : role === CHANNEL_ROLES.NOISE ? 'Noise' : '';
+  const chPrefix = roleTag ? `CH${chanIndex + 1} (${roleTag})` : `CH${chanIndex + 1}`;
+
+  if (Math.abs(approxSlope) >= 1.2 || ppMv >= 400) {
+    const dir = approxSlope > 1.2 ? 'artan eğim' : approxSlope < -1.2 ? 'azalan eğim' : 'değişken';
+    return `${chPrefix}: ${minV.toFixed(2)}–${maxV.toFixed(2)} V (ort. ${meanV.toFixed(2)} V, ${dir})`;
+  }
+  return `${chPrefix}: sabit ~${meanV.toFixed(2)} V (yerel aralık ${ppMv.toFixed(0)} mV)`;
+}
+
+/**
+ * Physical-magnitude priority scoring (Sections 6 & 9):
+ * Same physical excursion (e.g. 500 mV) gets comparable priority regardless of oscilloscope V/div,
+ * augmented by adaptive separation (MAD z-score), repeatability across scales, and optional %FS / Layer C tolerance.
+ */
+function scoreAndPrioritize({
+  category,
+  measuredMv,
+  stepMv,
+  baselineRatio,
+  madZ,
+  scaleCount,
+  sampleSpanCount,
+  isNearSettingChange,
+  role,
+  productConfig,
+  hasDropoutStep,
+  hasSaturation
+}) {
+  const effMeasuredMv = Math.round(measuredMv * 100) / 100;
+  const fullScaleV = productConfig && Number(productConfig.fullScaleV);
+  const tolMv = productConfig && Number(productConfig.toleranceMv);
+  const pctFs = Number.isFinite(fullScaleV) && fullScaleV > 0 ? (effMeasuredMv / (fullScaleV * 1000)) * 100 : null;
+  const exceedsTol = Number.isFinite(tolMv) && tolMv > 0 && effMeasuredMv > tolMv;
+
+  // Base physical prominence in mV (scale-independent, smooth 0..44 curve across 80..700 mV)
+  let physPoints = Math.min(44, Math.max(0, (effMeasuredMv - 80) / 14));
+  if (role === CHANNEL_ROLES.WIPER && pctFs !== null) {
+    physPoints = Math.max(physPoints, Math.min(44, pctFs * 6.5));
+  }
+
+  const zPoints = Math.min(20, Math.max(0, madZ - 2.5) * 2.8);
+  const ratioPoints = Math.min(20, Math.max(0, baselineRatio - 1.3) * 5.2);
+  const multiScaleBonus = scaleCount >= 2 ? 7 : 0;
+  const repeatBonus = category === 'repeated_noise_burst' || category === 'noise_level_shift' ? 5 : 0;
+  const tolBonus = exceedsTol ? 20 : 0;
+  const settingPenalty = isNearSettingChange ? 8 : 0;
+
+  // Quantization uncertainty penalty ONLY when signal amplitude barely exceeds 2 LSB
+  const lsb = stepMv && stepMv > 0 ? effMeasuredMv / stepMv : null;
+  const nearQuantBorder = lsb !== null && lsb <= 2.4;
+  const quantPenalty = nearQuantBorder ? 18 : 0;
+
+  let score = Math.round(
+    Math.max(10, Math.min(99, physPoints + zPoints + ratioPoints + multiScaleBonus + repeatBonus + tolBonus - settingPenalty - quantPenalty))
+  );
+
+  if (hasSaturation) score = Math.max(score, 85);
+  if (hasDropoutStep && effMeasuredMv >= 280) score = Math.min(99, score + 6);
+
+  let priorityTier = 'low';
+  let priorityLabel = 'Düşük Öncelikli';
+
+  if (exceedsTol || hasSaturation) {
+    priorityTier = 'high';
+    priorityLabel = exceedsTol ? 'Yüksek Öncelik · Tolerans Üstü' : 'Yüksek Öncelik';
+  } else if (nearQuantBorder && effMeasuredMv < 220 && category !== 'sudden_dropout') {
+    priorityTier = 'low';
+    priorityLabel = 'Düşük Öncelikli (Ölçüm Adımı Sınırı)';
+  } else if (
+    score >= 66 ||
+    effMeasuredMv >= 460 ||
+    (hasDropoutStep && effMeasuredMv >= 380)
+  ) {
+    priorityTier = 'high';
+    priorityLabel = 'Yüksek Öncelik';
+  } else if (score >= 46 && effMeasuredMv >= 165) {
+    priorityTier = 'medium';
+    priorityLabel = 'Orta Öncelik';
+  }
+
+  void sampleSpanCount;
+  return { score, priorityTier, priorityLabel, exceedsTol, lsb, nearQuantBorder };
+}
+
+/**
+ * Unified Adaptive Multi-Scale Stability Scanner & Event Grouping Engine.
  */
 export function scanInspectionCandidates(
   recording,
@@ -311,20 +482,26 @@ export function scanInspectionCandidates(
   effectiveRoles,
   windows,
   userOptions = {},
-  productConfig = null
+  productConfig = null,
+  frameConversionParams = null,
+  referenceProfile = null
 ) {
-  const modeKey = userOptions.mode && SENSITIVITY_PRESETS[userOptions.mode] ? userOptions.mode : 'sensitive';
+  const modeKey =
+    userOptions.mode && SENSITIVITY_PRESETS[userOptions.mode] ? userOptions.mode : 'balanced';
   const preset = SENSITIVITY_PRESETS[modeKey];
   const opts = { ...DEFAULT_SCANNER_OPTIONS, ...preset, ...userOptions };
-
-  if (userOptions.spikeMinMv !== undefined && userOptions.outlierMinMv === undefined) {
-    opts.outlierMinMv = userOptions.spikeMinMv;
+  if (userOptions.spikeMinMv !== undefined && userOptions.spikeMinMv > 0) {
+    opts.spikeMinMv = userOptions.spikeMinMv;
   }
 
-  // If user configured a product fluctuation tolerance (mV), respect it in candidate thresholds
+  const normalizedRoles = [
+    normalizeChannelRole(effectiveRoles && effectiveRoles[0]),
+    normalizeChannelRole(effectiveRoles && effectiveRoles[1])
+  ];
+
   const prodTolMv =
-    productConfig && Number.isFinite(productConfig.toleranceMv) && productConfig.toleranceMv > 0
-      ? productConfig.toleranceMv
+    productConfig && Number.isFinite(Number(productConfig.toleranceMv)) && Number(productConfig.toleranceMv) > 0
+      ? Number(productConfig.toleranceMv)
       : null;
 
   const flagFrameSet = new Set();
@@ -333,460 +510,922 @@ export function scanInspectionCandidates(
     flagFrameSet.add(f.i - 1);
   }
 
+  // Compute multi-scale sliding windows (W = 16, 64, and W = 256 for Noise channel) strictly within frame boundaries
+  const multiScaleByChannel = [0, 1].map(c => {
+    const byScale = {};
+    const role = normalizedRoles[c];
+    for (const spec of MULTI_SCALE_SPECS) {
+      if (spec.scaleTag === 'macro' && role !== CHANNEL_ROLES.NOISE) {
+        byScale[spec.scaleTag] = null;
+        continue;
+      }
+      byScale[spec.scaleTag] = computeMultiScaleChannelWindows(channelValues[c], windows, spec);
+    }
+    return byScale;
+  });
+
+  // Compute channel-level & stratified adaptive baselines (grouped by active step_mV, role, motion regime)
   const channelBaselines = [0, 1].map(c => {
+    const role = normalizedRoles[c];
     const blocks = blockMetrics[c] || [];
-    const p90List = blocks.map(b => b.p90Mv);
-    const quadP90List = blocks.map(b => b.quadP90Mv);
-    const ppList = blocks.map(b => b.ppMv);
-    const pairSpreadList = blocks.map(b => b.maxPairSpreadMv);
+    const medWindows = multiScaleByChannel[c].medium;
 
-    const medianP90Mv = medianOfArray(p90List);
-    const medianQuadP90Mv = medianOfArray(quadP90List);
-    const medianPpMv = medianOfArray(ppList);
-    const medianPairSpreadMv = medianOfArray(pairSpreadList);
+    const stepsUsed = [];
+    for (let fi = 0; fi < recording.frames.length; fi++) {
+      const st = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
+      if (st !== null) stepsUsed.push(st);
+    }
+    const resolutionKnown = stepsUsed.length > 0;
+    const typicalStepMv = resolutionKnown ? medianOfArray(stepsUsed) : null;
 
-    let stepMv = 40;
-    if (recording.kind === 'REC' && recording.frames.length > 0) {
-      const steps = recording.frames.map(f => defaultCalParams(f.ch[c].scale, f.ch[c].offset).stepMv);
-      stepMv = medianOfArray(steps);
+    const p90Stats = medianAndMad(blocks.map(b => b.p90Mv));
+    const quadP90Stats = medianAndMad(blocks.map(b => b.quadP90Mv));
+    const ppStats = medianAndMad(blocks.map(b => b.ppMv));
+    const rawP90Stats = medianAndMad(blocks.map(b => b.rawP90Mv));
+
+    // Stratified baselines by (scaleTag, stepKey, motionRegimeKey) and pooled fallback by (scaleTag, stepKey)
+    const strata = new Map();
+    for (const spec of MULTI_SCALE_SPECS) {
+      const wins = multiScaleByChannel[c][spec.scaleTag];
+      if (!wins) continue;
+      const byStepPool = new Map();
+      const byStratum = new Map();
+
+      for (const w of wins) {
+        const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, w.frameIndex);
+        const stepKey = stepMv !== null ? String(stepMv) : 'unk';
+        const motionKey = getMotionRegimeKey(w, role);
+        const fullKey = `${stepKey}|${motionKey}`;
+
+        if (!byStepPool.has(stepKey)) byStepPool.set(stepKey, []);
+        byStepPool.get(stepKey).push(w);
+
+        if (!byStratum.has(fullKey)) byStratum.set(fullKey, []);
+        byStratum.get(fullKey).push(w);
+      }
+
+      const summarizePool = list => {
+        const spreadList = list.map(x => (role === CHANNEL_ROLES.NOISE ? x.rawP90Mv : x.quadP90Mv));
+        const ppList = list.map(x => (role === CHANNEL_ROLES.NOISE ? x.rawPpMv : x.quadPpMv));
+        const devList = list.map(x =>
+          role === CHANNEL_ROLES.NOISE ? x.maxRawDevFromMedianMv : x.maxAbsQuadResMv
+        );
+        const madList = list.map(x => (role === CHANNEL_ROLES.NOISE ? x.rawIqrMv * 0.74 : x.quadMadMv));
+        return {
+          count: list.length,
+          spread: medianAndMad(spreadList),
+          pp: medianAndMad(ppList),
+          dev: medianAndMad(devList),
+          localSigma: medianAndMad(madList)
+        };
+      };
+
+      const stepFallbackMap = new Map();
+      for (const [k, list] of byStepPool) {
+        stepFallbackMap.set(k, summarizePool(list));
+      }
+
+      const strataMap = new Map();
+      for (const [k, list] of byStratum) {
+        if (list.length >= 6) {
+          strataMap.set(k, summarizePool(list));
+        }
+      }
+
+      strata.set(spec.scaleTag, { strataMap, stepFallbackMap });
     }
 
-    // Count how many blocks exceed sustained ripple threshold or product tolerance
-    const sustainedLimitMv = prodTolMv || opts.sustainedRippleMinMv || 120;
-    const highRippleBlockCount = blocks.filter(b => b.ppMv >= sustainedLimitMv).length;
+    // Per-contiguous-calibration-segment DC location baseline (prevents scale switches like SAMPLE_CLEAN F61->F62 from polluting DC baseline)
+    const { segIds } = buildContiguousCalSegments(recording, frameConversionParams, c);
+    const segMedsBySeg = new Map();
+    for (const w of medWindows) {
+      const sid = segIds[w.frameIndex];
+      if (!segMedsBySeg.has(sid)) segMedsBySeg.set(sid, []);
+      segMedsBySeg.get(sid).push(w.medianV);
+    }
+    const segmentBaselines = new Map();
+    for (const [sid, meds] of segMedsBySeg) {
+      const mStat = medianAndMad(meds);
+      segmentBaselines.set(sid, {
+        medianV: mStat.median,
+        madMv: Math.max(10, mStat.mad * 1000)
+      });
+    }
+
+    const sustainedTriggerMv = prodTolMv || opts.sustainedRippleMinMv || 140;
+    const highRippleBlockCount = blocks.filter(b =>
+      (role === CHANNEL_ROLES.WIPER ? b.quadPpMv : b.rawPpMv) >= sustainedTriggerMv
+    ).length;
     const highRippleRatio = blocks.length > 0 ? highRippleBlockCount / blocks.length : 0;
 
     return {
       channelIndex: c,
-      medianP90Mv,
-      medianQuadP90Mv,
-      medianPpMv,
-      medianPairSpreadMv,
-      typicalStepMv: stepMv,
-      sustainedLimitMv,
+      role,
+      resolutionKnown,
+      typicalStepMv,
+      medianP90Mv: p90Stats.median,
+      p95P90Mv: p90Stats.p95,
+      medianQuadP90Mv: quadP90Stats.median,
+      p95QuadP90Mv: quadP90Stats.p95,
+      medianPpMv: ppStats.median,
+      p95PpMv: ppStats.p95,
+      maxPpMv: ppStats.max,
+      medianRawP90Mv: rawP90Stats.median,
+      sustainedLimitMv: sustainedTriggerMv,
       highRippleBlockCount,
-      highRippleRatio
+      highRippleRatio,
+      strata,
+      segIds,
+      segmentBaselines
     };
   });
 
-  const rawCandidates = [];
+  const rawTriggers = [];
+  const channelFindingsSummaryOnly = [];
+
+  function lookupBaseline(base, scaleTag, stepMv, motionKey) {
+    const pack = base.strata.get(scaleTag);
+    const stepKey = stepMv !== null ? String(stepMv) : 'unk';
+    const fullKey = `${stepKey}|${motionKey}`;
+    return pack.strataMap.get(fullKey) || pack.stepFallbackMap.get(stepKey);
+  }
 
   for (let c = 0; c < 2; c++) {
     const otherC = 1 - c;
-    const role = (effectiveRoles && effectiveRoles[c]) || CHANNEL_ROLES.UNKNOWN;
+    const role = normalizedRoles[c];
     const base = channelBaselines[c];
-    const blocks = blockMetrics[c] || [];
-    const otherBlocks = blockMetrics[otherC] || [];
 
-    // Check 0: Sustained High Voltage Fluctuation across the recording (Section 5:
-    // "Sinyalin doğal olarak kalın olması tek başına arıza değildir. Ancak sürekli kalın olması da sağlıklı olduğunu göstermez.
-    // 1–2 LSB değişimini koşulsuz olarak normal kabul etme.")
-    if (blocks.length > 0) {
-      const sustainedTriggerMv = prodTolMv || opts.sustainedRippleMinMv || 120;
-      if (base.medianPpMv >= sustainedTriggerMv || (prodTolMv && base.medianP90Mv >= prodTolMv)) {
-        // Pick a representative static/typical block near the 75th percentile of ppMv
-        // so it reflects the sustained ripple level rather than colliding with an isolated spike block
-        const staticBlocks = blocks.filter(b => Math.abs(b.slopeVPerSec) < 1.2);
-        const pool = staticBlocks.length > 0 ? staticBlocks : blocks;
-        const sortedPool = pool.slice().sort((a, b) => a.ppMv - b.ppMv);
-        const repBlock = sortedPool[Math.floor((sortedPool.length - 1) * 0.75)] || pool[0];
-        const repOther = otherBlocks[blocks.indexOf(repBlock)] || null;
-        const f = recording.frames[repBlock.frameIndex];
-        const w = windows[repBlock.frameIndex];
-        const vals = channelValues[c][repBlock.frameIndex];
-        const stepMv = f.ch[c].scale ? f.ch[c].scale * 40 : base.typicalStepMv;
-        const peakIdx = repBlock.maxAbsResSampleIndex;
-        const peakX = w.start + (w.span * peakIdx) / vals.length;
-        const peakY = vals[peakIdx];
-        const medLsb = stepMv > 0 ? base.medianPpMv / stepMv : 0;
-        const otherBehavior = describeOtherChannelBehavior(repOther, otherC);
-
-        rawCandidates.push({
-          id: `sustained-ch${c + 1}-f${repBlock.frameNumber}-b${repBlock.startSampleNumber}`,
-          channelIndex: c,
-          channelName: `CH${c + 1}`,
-          frameIndex: repBlock.frameIndex,
-          frameNumber: repBlock.frameNumber,
-          startSampleNumber: repBlock.startSampleNumber,
-          endSampleNumber: repBlock.endSampleNumber,
-          peakSampleNumber: peakIdx + 1,
-          startX: repBlock.startX,
-          endX: repBlock.endX,
-          peakX,
-          peakY,
-          lowerY: repBlock.ppMv,
-          recTimeSec: recording.kind === 'REC' ? f.t : null,
-          category: 'sustained_high_ripple',
-          categoryLabel: 'Sürekli Yüksek Gerilim Dalgalanması',
-          severity: prodTolMv && base.medianPpMv >= prodTolMv ? 'high' : 'medium',
-          severityLabel: prodTolMv && base.medianPpMv >= prodTolMv ? 'Tolerans Üstü Aday' : 'Sürekli Dalgalanma Adayı',
-          measuredDeviationMv: base.medianPpMv,
-          lsbEquivalent: medLsb,
-          stepMv,
-          suspicionReason:
-            `Kayıt genelinde medyan blok dalgalanması ${base.medianPpMv.toFixed(0)} mV (P5–P95: ${base.medianP90Mv.toFixed(0)} mV, ` +
-            `blokların %${(base.highRippleRatio * 100).toFixed(0)}'inde ≥${sustainedTriggerMv} mV). ` +
-            (stepMv >= 40
-              ? `1–2 LSB (${stepMv}–${stepMv * 2} mV) osiloskop dikey ölçek çözünürlüğünden (${f.ch[c].scale || '?'} V/div) veya sürekli sinyal gürültüsünden kaynaklanabilir; tek başına sağlıklı kabul edilmemelidir.`
-              : `Sürekli yüksek sinyal kalınlığı ürün toleransıyla birlikte değerlendirilmelidir.`),
-          otherChannelBehavior: otherBehavior,
-          metricText: `Genel medyan min–max: ${base.medianPpMv.toFixed(0)} mV (${medLsb.toFixed(1)} LSB) · Bu blokta: ${repBlock.ppMv.toFixed(0)} mV`,
-          thresholdText: prodTolMv ? `Ürün toleransı ≥ ${prodTolMv} mV` : `Sürekli dalgalanma ≥ ${sustainedTriggerMv} mV`,
-          crossChannelNote: otherBehavior,
-          deltaMv: repBlock.ppMv,
-          score: prodTolMv && base.medianPpMv >= prodTolMv ? 88 : 68,
-          nearSettingChange: flagFrameSet.has(repBlock.frameIndex),
-          confidenceNote:
-            'Sinyalin kayıt boyunca sürekli kalın olması kaba V/div ölçeğinden, besleme gürültüsünden veya direnç yolu genel aşınmasından kaynaklanabilir.',
-          isFaultVerdict: false
-        });
-      }
-    }
-
-    // 1. Frame-level check: ADC Measurement Limit / Saturation (raw code <= 1 or >= 254)
+    // A. ADC Saturation runs (contiguous runs inside each frame; NEVER computes clipCount * stepMv!)
     for (let fi = 0; fi < recording.frames.length; fi++) {
       const f = recording.frames[fi];
       const w = windows[fi];
       const ch = f.ch[c];
       const vals = channelValues[c][fi];
-      const stepMv = ch.scale ? ch.scale * 40 : base.typicalStepMv;
-      const nearSettingChange = flagFrameSet.has(fi);
+      if (!ch.raw) continue;
 
-      if (ch.raw) {
-        let clipCount = 0;
-        let firstClipSample = -1;
-        let lastClipSample = -1;
-        for (let s = 0; s < ch.raw.length; s++) {
-          const code = ch.raw[s];
-          if (code <= 1 || code >= 254) {
-            if (firstClipSample < 0) firstClipSample = s;
-            lastClipSample = s;
-            clipCount++;
+      const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
+      let clipStart = -1;
+      let clipCount = 0;
+      let firstClip = -1;
+      let lastClip = -1;
+      let minV = Infinity;
+      let maxV = -Infinity;
+      for (let s = 0; s < ch.raw.length; s++) {
+        const v = vals[s];
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+        if (ch.raw[s] <= 1 || ch.raw[s] >= 254) {
+          if (clipStart < 0) clipStart = s;
+          if (firstClip < 0) firstClip = s;
+          lastClip = s;
+          clipCount++;
+        }
+      }
+
+      if (clipCount > 0) {
+        const frameExcursionMv = (maxV - minV) * 1000;
+        const peakX = w.start + (w.span * firstClip) / vals.length;
+        rawTriggers.push({
+          triggerType: 'adc_saturation',
+          category: 'adc_saturation',
+          categoryLabel: 'Ölçüm Sınırına Ulaşma (ADC Doyum)',
+          scaleTag: 'frame',
+          channelIndex: c,
+          frameIndex: fi,
+          frameNumber: fi + 1,
+          startSampleIndex: firstClip,
+          endSampleIndex: lastClip,
+          peakSampleIndex: firstClip,
+          startX: w.start + (w.span * firstClip) / vals.length,
+          endX: w.start + (w.span * lastClip) / vals.length,
+          peakX,
+          peakY: vals[firstClip],
+          measuredDeviationMv: frameExcursionMv,
+          stepMv,
+          baselineValueMv: frameExcursionMv,
+          baselineRatio: 1,
+          madZScore: 5,
+          saturatedSampleCount: clipCount,
+          reasonText: `${clipCount} örnek (%${((clipCount / ch.raw.length) * 100).toFixed(1)}) ham ADC ölçüm sınırında (kod ≤1 veya ≥254); kare gerilim aralığı ${minV.toFixed(2)}–${maxV.toFixed(2)} V.`,
+          nearSettingChange: flagFrameSet.has(fi)
+        });
+      }
+    }
+
+    // B. Multi-Scale Sliding Window Detection (W = 16, 64, and W = 256 for Noise — strict intra-frame)
+    for (const scaleTag of ['micro', 'medium', 'macro']) {
+      const wins = multiScaleByChannel[c][scaleTag];
+      if (!wins) continue;
+
+      for (let wi = 0; wi < wins.length; wi++) {
+        const win = wins[wi];
+        const fi = win.frameIndex;
+        const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
+        const motionKey = getMotionRegimeKey(win, role);
+        const ref = lookupBaseline(base, scaleTag, stepMv, motionKey);
+        if (!ref) continue;
+
+        const quantFloor = stepMv ? stepMv * 1.1 : 22;
+        const vals = channelValues[c][fi];
+
+        // 1. Short Impulse / Spike Check (Micro W=16 & Medium W=64)
+        if (scaleTag === 'micro' || scaleTag === 'medium') {
+          const spikeDevMv = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianMv : win.maxAbsQuadResMv;
+          const devMv = role === CHANNEL_ROLES.NOISE ? win.rawPpMv : win.quadPpMv;
+          const peakIdx = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
+          const baseMedSpread = Math.max(quantFloor, ref.spread.median);
+          const robustSigma = Math.max(quantFloor * 0.55, ref.spread.mad);
+          const madZ = (spikeDevMv - baseMedSpread) / robustSigma;
+          const ratio = spikeDevMv / baseMedSpread;
+          const minMvFloor = Math.max(
+            prodTolMv ? Math.min(opts.spikeMinMv, prodTolMv * 0.9) : opts.spikeMinMv,
+            stepMv ? stepMv * opts.spikeMinLsb : 0
+          );
+
+          // Compare BOTH deviation from median and full window excursion against minMvFloor
+          const peakOutlier =
+            role === CHANNEL_ROLES.NOISE
+              ? Math.max(win.maxRawDevFromMedianMv, devMv * 0.85)
+              : Math.max(win.maxAbsQuadResMv, win.outlierDiffMv);
+          const ppRatio = devMv / Math.max(quantFloor, ref.pp.median);
+          const clearImpulseHit =
+            (ratio >= opts.spikeRatio && madZ >= opts.spikeMadZ) ||
+            (ppRatio >= 2.75 && (!stepMv || (devMv >= stepMv * 4.5 && (stepMv >= 60 || ppRatio >= 3.2))));
+
+          if (peakOutlier >= minMvFloor && clearImpulseHit) {
+            const wObj = windows[fi];
+            rawTriggers.push({
+              triggerType: 'isolated_spike',
+              category: 'isolated_spike',
+              categoryLabel: 'Ani Gerilim Sıçraması / Darbe',
+              scaleTag,
+              channelIndex: c,
+              frameIndex: fi,
+              frameNumber: fi + 1,
+              startSampleIndex: win.startSampleIndex,
+              endSampleIndex: win.endSampleIndex,
+              peakSampleIndex: peakIdx,
+              startX: win.startX,
+              endX: win.endX,
+              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+              peakY: vals[peakIdx],
+              measuredDeviationMv: devMv,
+              peakFromMedianMv: spikeDevMv,
+              stepMv,
+              baselineValueMv: Math.max(quantFloor, ref.pp.median),
+              baselineRatio: devMv / Math.max(quantFloor, ref.pp.median),
+              madZScore: madZ,
+              reasonText:
+                `Yerel taban medyanından ${spikeDevMv.toFixed(0)} mV (${scaleTag === 'micro' ? '16' : '64'} örnek penceresi) keskin sapma; toplam pencere aralığı ${devMv.toFixed(0)} mV.`,
+              nearSettingChange: flagFrameSet.has(fi)
+            });
           }
         }
-        if (clipCount > 0) {
-          const peakSampleIdx = firstClipSample;
-          const peakX = w.start + (w.span * peakSampleIdx) / vals.length;
-          const peakY = vals[peakSampleIdx];
-          rawCandidates.push({
-            id: `clip-ch${c + 1}-f${fi + 1}`,
-            channelIndex: c,
-            channelName: `CH${c + 1}`,
-            frameIndex: fi,
-            frameNumber: fi + 1,
-            startSampleNumber: firstClipSample + 1,
-            endSampleNumber: lastClipSample + 1,
-            peakSampleNumber: peakSampleIdx + 1,
-            startX: peakX,
-            endX: w.start + (w.span * Math.max(firstClipSample + 1, lastClipSample)) / vals.length,
-            peakX,
-            peakY,
-            lowerY: clipCount * stepMv,
-            recTimeSec: recording.kind === 'REC' ? f.t : null,
-            category: 'adc_saturation',
-            categoryLabel: 'Ölçüm Sınırına Ulaşma (ADC Doyum)',
-            severity: 'high',
-            severityLabel: 'Belirgin Aday',
-            measuredDeviationMv: clipCount * stepMv,
-            lsbEquivalent: clipCount,
-            stepMv,
-            suspicionReason: `${clipCount} örnekte ham ADC kodu alt/üst ölçüm sınırına (0–1 veya 254–255) ulaştı.`,
-            otherChannelBehavior: 'Aynı karede diğer kanal incelenmeli',
-            metricText: `${clipCount} örnek uç ADC kodunda (≤1 veya ≥254)`,
-            thresholdText: 'Ham kod ∈ [0..1] veya [254..255]',
-            crossChannelNote: '',
-            deltaMv: clipCount * stepMv,
-            score: 95,
-            nearSettingChange,
-            confidenceNote:
-              'Osiloskop dikey ölçeği/ofseti sinyale dar gelmiş veya sinyal besleme/toprak sınırına dayanmış olabilir.',
-            isFaultVerdict: false
-          });
+
+        // 2. Contact Dropout / Level Step Discontinuity Check (W=16 & W=64 — resistant to 1-sample spike & smooth ramp!)
+        if (scaleTag === 'micro' || scaleTag === 'medium') {
+          const stepFloorMv = Math.max(
+            opts.stepMinMv,
+            stepMv ? stepMv * opts.stepMinLsb : 0
+          );
+          // For Wiper moving fast, require stepShift to clearly exceed block residual MAD
+          const localNoiseFloor = Math.max(quantFloor, ref.localSigma.median * 3.0);
+          const stepThreshold = Math.max(stepFloorMv, localNoiseFloor);
+
+          if (win.stepShiftMv >= stepThreshold && win.quadMadMv < win.stepShiftMv * 0.45) {
+            const wObj = windows[fi];
+            const peakIdx = win.stepShiftSampleIndex;
+            const madZ = (win.stepShiftMv - ref.localSigma.median) / Math.max(20, ref.localSigma.mad);
+            rawTriggers.push({
+              triggerType: 'sudden_dropout',
+              category: 'sudden_dropout',
+              categoryLabel: 'Seviye Kopması / Kontak Basamağı Adayı',
+              scaleTag,
+              channelIndex: c,
+              frameIndex: fi,
+              frameNumber: fi + 1,
+              startSampleIndex: win.startSampleIndex,
+              endSampleIndex: win.endSampleIndex,
+              peakSampleIndex: peakIdx,
+              startX: win.startX,
+              endX: win.endX,
+              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+              peakY: vals[peakIdx],
+              measuredDeviationMv: win.stepShiftMv,
+              stepMv,
+              baselineValueMv: Math.max(quantFloor, ref.spread.median),
+              baselineRatio: win.stepShiftMv / Math.max(quantFloor, ref.spread.median),
+              madZScore: Math.max(opts.stepMadZ, madZ),
+              reasonText:
+                `Aynı kare içinde 4 örnekli komşu platolar arasında ${win.stepShiftMv.toFixed(0)} mV kalıcı seviye kırılması/basamağı saptandı (eğim katkısı arındırıldı).`,
+              nearSettingChange: flagFrameSet.has(fi)
+            });
+          }
+        }
+
+        // 3. Relative Local Thickening (W=64 — strictly > 1.0x baseline on consistent spread metric; NEVER pair-driven!)
+        if (scaleTag === 'medium') {
+          const spreadMv = role === CHANNEL_ROLES.NOISE ? win.rawP90Mv : win.quadP90Mv;
+          const baseMedSpread = Math.max(quantFloor, ref.spread.median);
+          const sigmaSpread = Math.max(quantFloor * 0.5, ref.spread.mad);
+          const ratio = spreadMv / baseMedSpread;
+          const madZ = (spreadMv - baseMedSpread) / sigmaSpread;
+          const minMvThick = Math.max(
+            prodTolMv ? Math.min(opts.thickMinMv, prodTolMv) : opts.thickMinMv,
+            stepMv ? stepMv * 2.4 : 0
+          );
+
+          if (
+            ratio >= opts.thickRatio &&
+            madZ >= opts.thickMadZ &&
+            spreadMv >= minMvThick
+          ) {
+            const wObj = windows[fi];
+            const peakIdx =
+              role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
+            rawTriggers.push({
+              triggerType: 'local_thickness_increase',
+              category: 'local_thickness_increase',
+              categoryLabel: 'Yerel Sinyal Kalınlığında Artış',
+              scaleTag,
+              channelIndex: c,
+              frameIndex: fi,
+              frameNumber: fi + 1,
+              startSampleIndex: win.startSampleIndex,
+              endSampleIndex: win.endSampleIndex,
+              peakSampleIndex: peakIdx,
+              startX: win.startX,
+              endX: win.endX,
+              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+              peakY: vals[peakIdx],
+              measuredDeviationMv: spreadMv,
+              stepMv,
+              baselineValueMv: baseMedSpread,
+              baselineRatio: ratio,
+              madZScore: madZ,
+              reasonText:
+                `P5–P95 yerel sinyal kalınlığı ${spreadMv.toFixed(0)} mV seviyesine çıktı (benzer rejim medyanı ${baseMedSpread.toFixed(0)} mV'nin ${ratio.toFixed(2)}× katı, +${madZ.toFixed(1)} MAD).`,
+              nearSettingChange: flagFrameSet.has(fi)
+            });
+          }
+        }
+
+        // 4. Noise Channel Macro Prolonged Instability & DC Level Shift (W=256 / W=64 — NEVER detrends away real noise shifts!)
+        if (role === CHANNEL_ROLES.NOISE && scaleTag === 'macro') {
+          const segId = base.segIds[fi];
+          const segBase = base.segmentBaselines.get(segId);
+          const levelShiftMv = segBase ? Math.abs(win.medianV - segBase.medianV) * 1000 : 0;
+          const levelSigma = segBase ? segBase.madMv : 20;
+          const levelZ = levelShiftMv / levelSigma;
+          const minShiftFloor = Math.max(opts.levelShiftMinMv, stepMv ? stepMv * 2.4 : 0);
+
+          if (levelShiftMv >= minShiftFloor && levelZ >= opts.levelShiftZ) {
+            const wObj = windows[fi];
+            const peakIdx = win.maxRawDevFromMedianSampleIndex;
+            rawTriggers.push({
+              triggerType: 'noise_level_shift',
+              category: 'noise_level_shift',
+              categoryLabel: 'Noise Seviye Kayması / Düşük Frekanslı Kararsızlık',
+              scaleTag,
+              channelIndex: c,
+              frameIndex: fi,
+              frameNumber: fi + 1,
+              startSampleIndex: win.startSampleIndex,
+              endSampleIndex: win.endSampleIndex,
+              peakSampleIndex: peakIdx,
+              startX: win.startX,
+              endX: win.endX,
+              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+              peakY: vals[peakIdx],
+              measuredDeviationMv: levelShiftMv,
+              stepMv,
+              baselineValueMv: segBase.madMv,
+              baselineRatio: levelShiftMv / Math.max(20, segBase.madMv),
+              madZScore: levelZ,
+              reasonText:
+                `Aynı ayar segmentinde pencere medyan gerilimi ${win.medianV.toFixed(3)} V değerine kaydı (segment medyanı ${segBase.medianV.toFixed(3)} V'den ${levelShiftMv.toFixed(0)} mV sapma).`,
+              nearSettingChange: flagFrameSet.has(fi)
+            });
+          }
+
+          // Prolonged noise elevation across 256 samples (captures slow/sustained bursts like SAMPLE_NOISY F19-F28)
+          const macroSpread = win.rawP90Mv;
+          const baseMacro = Math.max(quantFloor, ref.spread.median);
+          const macroZ = (macroSpread - baseMacro) / Math.max(quantFloor * 0.5, ref.spread.mad);
+          const macroRatio = macroSpread / baseMacro;
+          if (
+            macroRatio >= opts.prolongedRatio &&
+            macroZ >= 2.8 &&
+            macroSpread >= (prodTolMv || opts.sustainedRippleMinMv || 140)
+          ) {
+            const wObj = windows[fi];
+            const peakIdx = win.maxRawDevFromMedianSampleIndex;
+            rawTriggers.push({
+              triggerType: 'prolonged_instability',
+              category: 'prolonged_instability',
+              categoryLabel: 'Sürekli / Uzamış Noise Yükselmesi',
+              scaleTag,
+              channelIndex: c,
+              frameIndex: fi,
+              frameNumber: fi + 1,
+              startSampleIndex: win.startSampleIndex,
+              endSampleIndex: win.endSampleIndex,
+              peakSampleIndex: peakIdx,
+              startX: win.startX,
+              endX: win.endX,
+              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+              peakY: vals[peakIdx],
+              measuredDeviationMv: win.rawPpMv,
+              stepMv,
+              baselineValueMv: baseMacro,
+              baselineRatio: macroRatio,
+              madZScore: macroZ,
+              reasonText:
+                `256 örnekli makropencerede P5–P95 dalgalanma ${macroSpread.toFixed(0)} mV (${macroRatio.toFixed(2)}× taban, min–max ${win.rawPpMv.toFixed(0)} mV) seviyesinde kaldı.`,
+              nearSettingChange: flagFrameSet.has(fi)
+            });
+          }
         }
       }
     }
 
-    // 2. Block-level multi-signal analysis
-    for (let bi = 0; bi < blocks.length; bi++) {
-      const b = blocks[bi];
-      const otherB = otherBlocks[bi] || null;
-      const fi = b.frameIndex;
-      const f = recording.frames[fi];
-      const w = windows[fi];
-      const ch = f.ch[c];
-      const vals = channelValues[c][fi];
-      const stepMv = ch.scale ? ch.scale * 40 : base.typicalStepMv;
-      const nearSettingChange = flagFrameSet.has(fi);
-      const motion = classifyBlockMotion(b);
-      const otherBehavior = describeOtherChannelBehavior(otherB, otherC);
+    // C. Recording-wide Sustained High Ripple Summary (Mutlak Sürekli Dalgalanma — clearly distinct from relative thickening!)
+    const blocks = blockMetrics[c] || [];
+    if (blocks.length > 0) {
+      const refSpreadMed = role === CHANNEL_ROLES.WIPER ? base.medianQuadP90Mv : base.medianRawP90Mv;
+      const sustainedTriggerMv = prodTolMv || opts.sustainedRippleMinMv || 140;
+      const longStroke =
+        productConfig && Number.isFinite(Number(productConfig.strokeMm)) && Number(productConfig.strokeMm) >= 300;
+      const effectiveTrigger = longStroke && role === CHANNEL_ROLES.WIPER ? Math.min(sustainedTriggerMv, 120) : sustainedTriggerMv;
 
-      const outlierLsb = stepMv > 0 ? b.outlierDiffMv / stepMv : 0;
-      const midJumpLsb = stepMv > 0 ? b.maxMidJumpMv / stepMv : 0;
-      const pairSpreadLsb = stepMv > 0 ? b.maxPairSpreadMv / stepMv : 0;
-      const quadRatio = base.medianQuadP90Mv > 0 ? b.quadP90Mv / base.medianQuadP90Mv : 1;
-      const quadLsb = stepMv > 0 ? b.quadP90Mv / stepMv : 0;
+      if (base.medianPpMv >= effectiveTrigger || (prodTolMv && refSpreadMed >= prodTolMv)) {
+        const staticPool = blocks.filter(b => Math.abs(b.slopeVPerSec) < 1.2);
+        const pool = staticPool.length > 0 ? staticPool : blocks;
+        const sortedPool = pool.slice().sort((a, b) => a.ppMv - b.ppMv);
+        const repBlock = sortedPool[Math.floor((sortedPool.length - 1) * 0.75)] || pool[0];
+        const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, repBlock.frameIndex);
+        const lsb = stepMv ? base.medianPpMv / stepMv : null;
+        const spreadLsb = stepMv ? refSpreadMed / stepMv : null;
+        const quantBorder = lsb !== null && (lsb <= 2.4 || (spreadLsb !== null && spreadLsb <= 2.4));
+        const f = recording.frames[repBlock.frameIndex];
+        const vals = channelValues[c][repBlock.frameIndex];
+        const wObj = windows[repBlock.frameIndex];
+        const peakIdx = repBlock.maxAbsQuadResSampleIndex;
 
-      // 2A. Belirgin Ani Gerilim Sıçraması (Isolated Spike / Outlier)
-      const effOutlierMinMv = prodTolMv ? Math.min(opts.outlierMinMv, prodTolMv) : opts.outlierMinMv;
-      const isOutlierHit =
-        (b.outlierDiffMv >= effOutlierMinMv && outlierLsb >= opts.outlierMinLsb) ||
-        (midJumpLsb >= opts.midJumpMinLsb && b.maxMidJumpMv >= effOutlierMinMv * 0.75);
+        const strokeNote =
+          longStroke && role === CHANNEL_ROLES.WIPER
+            ? `Uzun stroklu ürün (${productConfig.strokeMm} mm): sürekli yüksek dalgalanma özellikle incelenmelidir; ancak doğrulanmış sağlam referans olmadan kesin arıza kararı değildir.`
+            : quantBorder && stepMv
+              ? `1–2 LSB (${stepMv}–${stepMv * 2} mV) osiloskop dikey ölçeği (${f.ch[c].scale || '?'} V/div) kuantalama sınırı içindedir; tek başına sağlıklı veya arızalı sayılmaz.`
+              : `Kayıt genelinde sürekli yüksek dalgalanma gözlendi; ürün toleransı ve sağlam referansla birlikte değerlendirilmelidir.`;
 
-      if (isOutlierHit) {
-        const peakSampleIdx =
-          midJumpLsb >= opts.midJumpMinLsb ? b.maxMidJumpSampleIndex : b.maxAbsQuadResSampleIndex;
-        const peakX = w.start + (w.span * peakSampleIdx) / vals.length;
-        const peakY = vals[peakSampleIdx];
-        const effMv = Math.max(b.outlierDiffMv, b.maxMidJumpMv);
-        const effLsb = stepMv > 0 ? effMv / stepMv : 0;
-        const sev = classifyCandidateProminence(effLsb, effMv / Math.max(40, base.medianP90Mv));
-
-        rawCandidates.push({
-          id: `spike-ch${c + 1}-f${fi + 1}-b${b.startSampleNumber}`,
+        channelFindingsSummaryOnly.push({
+          id: `sustained-ch${c + 1}`,
           channelIndex: c,
           channelName: `CH${c + 1}`,
-          frameIndex: fi,
-          frameNumber: fi + 1,
-          startSampleNumber: b.startSampleNumber,
-          endSampleNumber: b.endSampleNumber,
-          peakSampleNumber: peakSampleIdx + 1,
-          startX: b.startX,
-          endX: b.endX,
-          peakX,
-          peakY,
-          lowerY: b.ppMv,
-          recTimeSec: recording.kind === 'REC' ? f.t : null,
-          category: 'isolated_spike',
-          categoryLabel: 'Belirgin Ani Gerilim Sıçraması',
-          severity: sev.severity,
-          severityLabel: sev.severityLabel,
-          measuredDeviationMv: b.ppMv,
-          lsbEquivalent: stepMv > 0 ? b.ppMv / stepMv : 0,
+          channels: [`CH${c + 1}`],
+          channelRole: role,
+          frameIndex: repBlock.frameIndex,
+          frameNumber: repBlock.frameNumber,
+          startSampleIndex: repBlock.startSampleIndex,
+          endSampleIndex: repBlock.endSampleIndex,
+          startSampleNumber: repBlock.startSampleNumber,
+          endSampleNumber: repBlock.endSampleNumber,
+          peakSampleNumber: peakIdx + 1,
+          startX: repBlock.startX,
+          endX: repBlock.endX,
+          peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+          peakY: vals[peakIdx],
+          category: 'sustained_high_ripple',
+          categoryLabel: quantBorder
+            ? 'Sürekli Kuantalama / Taban Kalınlığı (1–2 LSB)'
+            : 'Sürekli Yüksek Gerilim Dalgalanması',
+          measuredDeviationMv: base.medianPpMv,
+          lsbEquivalent: lsb,
           stepMv,
+          baselineValueMv: refSpreadMed,
+          baselineRatio: refSpreadMed > 0 ? base.medianPpMv / refSpreadMed : 1,
+          madZScore: 2.0,
+          triggerReasons: ['Kayıt Geneli Taban Dalgalanması'],
           suspicionReason:
-            `Blok içindeki genel dalgalanma bandının (P5–P95: ${b.p90Mv.toFixed(0)} mV) dışına taşan ${b.outlierDiffMv.toFixed(0)} mV ` +
-            `(${outlierLsb.toFixed(1)} LSB) kısa süreli ani gerilim sıçraması (${motion.label}).`,
-          otherChannelBehavior: otherBehavior,
-          metricText:
-            `Nokta #${peakSampleIdx + 1}: Min–Max=${b.ppMv.toFixed(0)} mV (${(b.ppMv / stepMv).toFixed(1)} LSB) · ` +
-            `P5–P95=${b.p90Mv.toFixed(0)} mV · Sapma farkı=${b.outlierDiffMv.toFixed(0)} mV (${outlierLsb.toFixed(1)} LSB)`,
-          thresholdText: `Sapma farkı ≥ ${opts.outlierMinLsb} LSB (${effOutlierMinMv} mV)`,
-          crossChannelNote: otherBehavior,
-          deltaMv: effMv,
-          score: Math.min(99, Math.round(effLsb * 14 + (b.ppMv / Math.max(40, base.medianPpMv)) * 12)),
-          nearSettingChange,
-          confidenceNote: `Kısa süreli ani gerilim sıçraması adayı. ${otherBehavior}`,
+            `Kayıt genelinde medyan blok min–max dalgalanması ${base.medianPpMv.toFixed(0)} mV ` +
+            `(P5–P95 medyanı ${refSpreadMed.toFixed(0)} mV · P95 tepe: ${base.p95PpMv.toFixed(0)} mV). ${strokeNote}`,
+          otherChannelBehavior: describeCompanionInRange(
+            channelValues[otherC][repBlock.frameIndex],
+            repBlock.startX,
+            repBlock.endX,
+            repBlock.startSampleIndex,
+            repBlock.endSampleIndex,
+            otherC,
+            normalizedRoles[otherC]
+          ),
+          nearSettingChange: false,
+          score: prodTolMv && base.medianPpMv >= prodTolMv ? 86 : quantBorder ? 28 : 54,
+          priorityTier: prodTolMv && base.medianPpMv >= prodTolMv ? 'high' : quantBorder ? 'low' : 'medium',
+          priorityLabel:
+            prodTolMv && base.medianPpMv >= prodTolMv
+              ? 'Yüksek Öncelik · Tolerans Üstü'
+              : quantBorder
+                ? 'Düşük Öncelikli (Ölçüm Adımı Sınırı)'
+                : 'Orta Öncelik',
+          confidence: quantBorder ? 'Orta (Ölçek Çözünürlüğü Sınırı)' : 'Yüksek (Tüm Kayıt Tutarlı)',
+          confidenceNote: strokeNote,
+          groupedTriggerCount: 1,
+          isSustainedSummary: true,
           isFaultVerdict: false
         });
       }
+    }
+    multiScaleByChannel[c] = null;
+  }
 
-      // 2B. Yerel Sinyal Kalınlığında Belirgin Artış (Local Instability / Envelope Broadening)
-      const effInstabMinMv = prodTolMv ? Math.min(opts.instabilityMinMv, prodTolMv) : opts.instabilityMinMv;
-      const isThicknessHit =
-        (b.quadP90Mv >= effInstabMinMv && quadLsb >= opts.instabilityMinLsb && quadRatio >= opts.instabilityFactor) ||
-        (pairSpreadLsb >= opts.pairSpreadMinLsb && b.maxPairSpreadMv > base.medianPairSpreadMv * 1.25);
+  // =========================================================================
+  // Event Grouping Engine (Section 8)
+  // Cluster intra-frame adjacent/overlapping triggers on the same channel ONLY when:
+  //   1. Strictly within the SAME frame (never cross unverified frame boundaries)
+  //   2. Overlapping OR short gap (<= 16 samples always; 17..48 samples ONLY if gap does not return to quiet baseline)
+  // =========================================================================
+  rawTriggers.sort((a, b) => {
+    if (a.channelIndex !== b.channelIndex) return a.channelIndex - b.channelIndex;
+    if (a.frameIndex !== b.frameIndex) return a.frameIndex - b.frameIndex;
+    return a.startSampleIndex - b.startSampleIndex;
+  });
 
-      if (isThicknessHit) {
-        const isPairDriven = pairSpreadLsb >= opts.pairSpreadMinLsb && b.maxPairSpreadMv > b.quadP90Mv;
-        const peakSampleIdx = isPairDriven ? b.maxPairSpreadSampleIndex : b.maxAbsQuadResSampleIndex;
-        const peakX = w.start + (w.span * peakSampleIdx) / vals.length;
-        const peakY = vals[peakSampleIdx];
-        const devMv = isPairDriven ? b.maxPairSpreadMv : b.quadP90Mv;
-        const devLsb = stepMv > 0 ? devMv / stepMv : 0;
-        const sev = classifyCandidateProminence(devLsb, quadRatio);
+  function didGapReturnToBaseline(trigA, trigB) {
+    const c = trigA.channelIndex;
+    const fi = trigA.frameIndex;
+    const gapStart = trigA.endSampleIndex + 1;
+    const gapEnd = trigB.startSampleIndex - 1;
+    const gapLen = gapEnd - gapStart + 1;
+    if (gapLen <= 16) return false; // contiguous burst (e.g., F8 #1459..#1464)
+    if (gapLen > 48) return true; // far apart -> separate inspection zones
 
-        rawCandidates.push({
-          id: `instab-ch${c + 1}-f${fi + 1}-b${b.startSampleNumber}`,
-          channelIndex: c,
-          channelName: `CH${c + 1}`,
-          frameIndex: fi,
-          frameNumber: fi + 1,
-          startSampleNumber: b.startSampleNumber,
-          endSampleNumber: b.endSampleNumber,
-          peakSampleNumber: peakSampleIdx + 1,
-          startX: b.startX,
-          endX: b.endX,
-          peakX,
-          peakY,
-          lowerY: b.p90Mv,
-          recTimeSec: recording.kind === 'REC' ? f.t : null,
-          category: 'local_instability',
-          categoryLabel: 'Yerel Sinyal Kalınlığında Artış',
-          severity: sev.severity,
-          severityLabel: sev.severityLabel,
-          measuredDeviationMv: devMv,
-          lsbEquivalent: devLsb,
-          stepMv,
-          suspicionReason:
-            `Yerel sinyal kalınlığı bu pencerede ${devMv.toFixed(0)} mV (${devLsb.toFixed(1)} LSB, min–max: ${b.ppMv.toFixed(0)} mV) seviyesine yükseldi ` +
-            `(kanal medyanının ${quadRatio.toFixed(2)}× katı · yardımcı trend arındırmalı tahmin).`,
-          otherChannelBehavior: otherBehavior,
-          metricText:
-            `Yerel P5–P95 = ${b.p90Mv.toFixed(0)} mV (Yardımcı eğrilik arındırmalı: ${b.quadP90Mv.toFixed(0)} mV / ${devLsb.toFixed(1)} LSB · ` +
-            `Min–Max: ${b.ppMv.toFixed(0)} mV)`,
-          thresholdText: `≥ ${opts.instabilityFactor}× medyan (${base.medianQuadP90Mv.toFixed(0)} mV) ve ≥ ${effInstabMinMv} mV`,
-          crossChannelNote: otherBehavior,
-          deltaMv: devMv,
-          score: Math.min(96, Math.round(quadRatio * 32 + devLsb * 5)),
-          nearSettingChange,
-          confidenceNote: `Yerel sinyal kalınlığında artış adayı. ${otherBehavior}`,
-          isFaultVerdict: false
-        });
+    // Keep incompatible saturation runs isolated unless touching
+    if (trigA.category === 'adc_saturation' || trigB.category === 'adc_saturation') return true;
+
+    const vals = channelValues[c][fi];
+    const base = channelBaselines[c];
+    const role = normalizedRoles[c];
+    const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
+    const medRef = lookupBaseline(base, 'medium', stepMv, role === CHANNEL_ROLES.NOISE ? 'noise_all' : 'static');
+    if (!medRef || !vals) return true;
+
+    let minG = Infinity;
+    let maxG = -Infinity;
+    for (let s = gapStart; s <= gapEnd; s++) {
+      if (vals[s] < minG) minG = vals[s];
+      if (vals[s] > maxG) maxG = vals[s];
+    }
+    const gapSpreadMv = (maxG - minG) * 1000;
+    const quietUpper = Math.max(medRef.pp.median * 1.35, medRef.pp.median + 2.5 * medRef.pp.mad, stepMv ? stepMv * 2.2 : 60);
+    // If gap spread stayed quiet (below quietUpper), signal returned to baseline -> DO NOT chain!
+    return gapSpreadMv <= quietUpper;
+  }
+
+  const clusteredZones = [];
+  for (const trig of rawTriggers) {
+    const prev = clusteredZones.length > 0 ? clusteredZones[clusteredZones.length - 1] : null;
+    const sameFrameSameChan =
+      prev && prev.channelIndex === trig.channelIndex && prev.frameIndex === trig.frameIndex;
+
+    let shouldMerge = false;
+    if (sameFrameSameChan) {
+      const hasSatPrev = prev.categories.has('adc_saturation');
+      const isSatCur = trig.category === 'adc_saturation';
+      if (hasSatPrev || isSatCur) {
+        shouldMerge = hasSatPrev && isSatCur && trig.startSampleIndex <= prev.endSampleIndex + 1;
+      } else if (trig.startSampleIndex <= prev.endSampleIndex + 1) {
+        shouldMerge = true;
+      } else if (trig.startSampleIndex <= prev.endSampleIndex + 48) {
+        shouldMerge = !didGapReturnToBaseline(prev, trig);
       }
+    }
 
-      // 2C. Kontak Kesintisi veya Seviye Kopması (Sudden Step / Dropout inside frame)
-      const dropoutThresholdMv = Math.max(opts.dropoutMinMv, opts.dropoutMinLsb * stepMv);
-      let maxStepMv = 0;
-      let maxStepIdx = b.startSampleIndex;
-      for (let s = b.startSampleIndex + 2; s <= b.endSampleIndex; s++) {
-        const step1 = Math.abs(vals[s] - vals[s - 1]) * 1000;
-        const step2 = Math.abs(vals[s] - vals[s - 2]) * 1000;
-        const effectiveStep = Math.min(step1, step2);
-        if (effectiveStep > maxStepMv) {
-          maxStepMv = effectiveStep;
-          maxStepIdx = s;
-        }
+    if (shouldMerge) {
+      prev.triggers.push(trig);
+      prev.startSampleIndex = Math.min(prev.startSampleIndex, trig.startSampleIndex);
+      prev.endSampleIndex = Math.max(prev.endSampleIndex, trig.endSampleIndex);
+      if (trig.measuredDeviationMv > prev.maxDeviationMv) {
+        prev.maxDeviationMv = trig.measuredDeviationMv;
+        prev.peakSampleIndex = trig.peakSampleIndex;
+        prev.peakX = trig.peakX;
+        prev.peakY = trig.peakY;
+        prev.dominantTrigger = trig;
       }
-
-      if (maxStepMv >= dropoutThresholdMv) {
-        const stepLsb = stepMv > 0 ? maxStepMv / stepMv : 0;
-        const peakX = w.start + (w.span * maxStepIdx) / vals.length;
-        const peakY = vals[maxStepIdx];
-        const sev = classifyCandidateProminence(stepLsb, stepLsb / 3);
-
-        rawCandidates.push({
-          id: `dropout-ch${c + 1}-f${fi + 1}-s${maxStepIdx + 1}`,
-          channelIndex: c,
-          channelName: `CH${c + 1}`,
-          frameIndex: fi,
-          frameNumber: fi + 1,
-          startSampleNumber: b.startSampleNumber,
-          endSampleNumber: b.endSampleNumber,
-          peakSampleNumber: maxStepIdx + 1,
-          startX: b.startX,
-          endX: b.endX,
-          peakX,
-          peakY,
-          lowerY: maxStepMv,
-          recTimeSec: recording.kind === 'REC' ? f.t : null,
-          category: 'sudden_dropout',
-          categoryLabel: 'Kontak Kesintisi / Seviye Kopması Adayı',
-          severity: sev.severity,
-          severityLabel: sev.severityLabel,
-          measuredDeviationMv: maxStepMv,
-          lsbEquivalent: stepLsb,
-          stepMv,
-          suspicionReason: `Aynı kare içinde ardışık örnek çiftleri arasında ${maxStepMv.toFixed(0)} mV (${stepLsb.toFixed(1)} LSB) ani gerilim kopması/basamağı saptandı.`,
-          otherChannelBehavior: otherBehavior,
-          metricText: `Nokta #${maxStepIdx + 1}: Kare içi ${maxStepMv.toFixed(0)} mV ani seviye basamağı (${stepLsb.toFixed(1)} LSB)`,
-          thresholdText: `≥ ${dropoutThresholdMv.toFixed(0)} mV (${opts.dropoutMinLsb} LSB)`,
-          crossChannelNote: otherBehavior,
-          deltaMv: maxStepMv,
-          score: Math.min(99, Math.round(stepLsb * 14)),
-          nearSettingChange,
-          confidenceNote: `Kare sınırından bağımsız, kare içi seviye kopması veya kontak kesintisi adayı. ${otherBehavior}`,
-          isFaultVerdict: false
-        });
+      if (trig.madZScore > prev.maxMadZ) prev.maxMadZ = trig.madZScore;
+      if (trig.baselineRatio > prev.maxRatio) prev.maxRatio = trig.baselineRatio;
+      prev.categories.add(trig.category);
+      prev.categoryLabels.add(trig.categoryLabel);
+      prev.scales.add(trig.scaleTag);
+      prev.nearSettingChange = prev.nearSettingChange || trig.nearSettingChange;
+      if (trig.saturatedSampleCount) {
+        prev.saturatedSampleCount = Math.max(prev.saturatedSampleCount || 0, trig.saturatedSampleCount);
       }
+    } else {
+      clusteredZones.push({
+        channelIndex: trig.channelIndex,
+        frameIndex: trig.frameIndex,
+        startSampleIndex: trig.startSampleIndex,
+        endSampleIndex: trig.endSampleIndex,
+        peakSampleIndex: trig.peakSampleIndex,
+        peakX: trig.peakX,
+        peakY: trig.peakY,
+        maxDeviationMv: trig.measuredDeviationMv,
+        maxMadZ: trig.madZScore,
+        maxRatio: trig.baselineRatio,
+        dominantTrigger: trig,
+        triggers: [trig],
+        categories: new Set([trig.category]),
+        categoryLabels: new Set([trig.categoryLabel]),
+        scales: new Set([trig.scaleTag]),
+        nearSettingChange: trig.nearSettingChange,
+        saturatedSampleCount: trig.saturatedSampleCount || 0
+      });
+    }
+  }
 
-      // 2D. Referans veya Besleme Kanalındaki Kararsızlık
-      if (role === CHANNEL_ROLES.REFERENCE) {
-        const blockSwingMv = (b.maxV - b.minV) * 1000;
-        const blockSwingLsb = stepMv > 0 ? blockSwingMv / stepMv : 0;
-        const refThresholdMv = Math.max(opts.refSwingMinMv, opts.refSwingMinLsb * stepMv);
+  // Format final grouped inspection findings
+  const groupedFindings = clusteredZones.map(z => {
+    const c = z.channelIndex;
+    const otherC = 1 - c;
+    const fi = z.frameIndex;
+    const role = normalizedRoles[c];
+    const otherRole = normalizedRoles[otherC];
+    const f = recording.frames[fi];
+    const w = windows[fi];
+    const vals = channelValues[c][fi];
+    const n = vals.length;
+    const stepMv = z.dominantTrigger.stepMv;
 
-        if (blockSwingMv >= refThresholdMv) {
-          const peakSampleIdx = b.maxAbsResSampleIndex;
-          const peakX = w.start + (w.span * peakSampleIdx) / vals.length;
-          const peakY = vals[peakSampleIdx];
-          const sev = classifyCandidateProminence(blockSwingLsb * 0.7, blockSwingMv / refThresholdMv);
+    const startX = w.start + (w.span * z.startSampleIndex) / n;
+    const endX = w.start + (w.span * z.endSampleIndex) / n;
+    const isBurstCluster =
+      role === CHANNEL_ROLES.NOISE &&
+      z.triggers.length >= 2 &&
+      !z.categories.has('adc_saturation') &&
+      (z.categories.has('isolated_spike') || z.categories.has('noise_level_shift') || z.categories.has('local_thickness_increase'));
 
-          rawCandidates.push({
-            id: `ref-ch${c + 1}-f${fi + 1}-b${b.startSampleNumber}`,
-            channelIndex: c,
-            channelName: `CH${c + 1}`,
-            frameIndex: fi,
-            frameNumber: fi + 1,
-            startSampleNumber: b.startSampleNumber,
-            endSampleNumber: b.endSampleNumber,
-            peakSampleNumber: peakSampleIdx + 1,
-            startX: b.startX,
-            endX: b.endX,
-            peakX,
-            peakY,
-            lowerY: b.ppMv,
-            recTimeSec: recording.kind === 'REC' ? f.t : null,
-            category: 'reference_variation',
-            categoryLabel: 'Referans / Besleme Kanalı Kararsızlığı',
-            severity: sev.severity,
-            severityLabel: sev.severityLabel,
-            measuredDeviationMv: blockSwingMv,
-            lsbEquivalent: blockSwingLsb,
-            stepMv,
-            suspicionReason:
-              `Referans/besleme adayı kanalda pencere içi ${blockSwingMv.toFixed(0)} mV (${b.minV.toFixed(2)}–${b.maxV.toFixed(2)} V · ${blockSwingLsb.toFixed(1)} LSB) gerilim değişimi.`,
-            otherChannelBehavior: otherBehavior,
-            metricText: `Blok içi ΔV = ${blockSwingMv.toFixed(0)} mV (${b.minV.toFixed(2)}–${b.maxV.toFixed(2)} V · ${blockSwingLsb.toFixed(1)} LSB)`,
-            thresholdText: `≥ ${refThresholdMv.toFixed(0)} mV (${opts.refSwingMinLsb} LSB)`,
-            crossChannelNote: otherBehavior,
-            deltaMv: blockSwingMv,
-            score: Math.min(95, Math.round(blockSwingLsb * 6)),
-            nearSettingChange,
-            confidenceNote: `Referans veya besleme kanalında kararsızlık/kuplaj adayı. ${otherBehavior}`,
-            isFaultVerdict: false
-          });
+    let finalCategory = z.dominantTrigger.category;
+    let finalCategoryLabel = z.dominantTrigger.categoryLabel;
+    if (role === CHANNEL_ROLES.WIPER && z.categories.has('sudden_dropout')) {
+      finalCategory = 'sudden_dropout';
+      finalCategoryLabel = 'Kontak Kesintisi / Seviye Basamağı Adayı';
+    } else if (z.categories.size > 1 && z.categories.has('isolated_spike') && z.triggers.filter(t => t.category === 'isolated_spike').length >= 2) {
+      if (role === CHANNEL_ROLES.WIPER) {
+        finalCategory = 'isolated_spike';
+        finalCategoryLabel = 'Tekrarlayan Cetvel Sıçraması';
+      } else {
+        finalCategory = 'repeated_noise_burst';
+        finalCategoryLabel = 'Tekrarlayan Ani Değişim / Noise Kümesi';
+      }
+    } else if (isBurstCluster && z.triggers.filter(t => t.category === 'isolated_spike').length >= 2) {
+      finalCategory = 'repeated_noise_burst';
+      finalCategoryLabel = 'Tekrarlayan Noise Kümesi';
+    }
+
+    const otherVals = channelValues[otherC][fi];
+    const otherBehavior = describeCompanionInRange(
+      otherVals,
+      startX,
+      endX,
+      z.startSampleIndex,
+      z.endSampleIndex,
+      otherC,
+      otherRole
+    );
+
+    // If this is Noise channel and the companion is Wiper (or vice versa), capture Wiper voltage range & stroke estimate
+    let wiperSpanInfo = null;
+    const wiperChan = role === CHANNEL_ROLES.WIPER ? c : otherRole === CHANNEL_ROLES.WIPER ? otherC : null;
+    if (wiperChan !== null && channelValues[wiperChan][fi]) {
+      const wArr = channelValues[wiperChan][fi];
+      let wMin = Infinity;
+      let wMax = -Infinity;
+      let wSum = 0;
+      const cnt = Math.max(1, z.endSampleIndex - z.startSampleIndex + 1);
+      for (let s = z.startSampleIndex; s <= z.endSampleIndex; s++) {
+        const v = wArr[s];
+        if (v < wMin) wMin = v;
+        if (v > wMax) wMax = v;
+        wSum += v;
+      }
+      const wMean = wSum / cnt;
+      const dt = Math.max(1e-6, endX - startX);
+      const wSlope = cnt >= 2 ? (wArr[z.endSampleIndex] - wArr[z.startSampleIndex]) / dt : 0;
+      const dirLabel = wSlope > 1.2 ? 'İleri yön adayı (+)' : wSlope < -1.2 ? 'Geri yön adayı (−)' : 'Sabit / yavaş dönüş';
+      const posEst = estimateStrokePosition(wMean, productConfig);
+      wiperSpanInfo = {
+        meanV: wMean,
+        minV: wMin,
+        maxV: wMax,
+        slopeVPerNomSec: wSlope,
+        directionLabel: dirLabel,
+        strokeLabel: posEst.label || `${wMean.toFixed(2)} V`,
+        pctStroke: posEst.pctStroke,
+        estMm: posEst.estMm
+      };
+    }
+
+    const scoring = scoreAndPrioritize({
+      category: finalCategory,
+      measuredMv: z.maxDeviationMv,
+      stepMv,
+      baselineRatio: z.maxRatio,
+      madZ: z.maxMadZ,
+      scaleCount: z.scales.size,
+      sampleSpanCount: z.endSampleIndex - z.startSampleIndex + 1,
+      isNearSettingChange: z.nearSettingChange,
+      role,
+      productConfig,
+      hasDropoutStep: z.categories.has('sudden_dropout'),
+      hasSaturation: z.categories.has('adc_saturation')
+    });
+
+    const reasonsArr = Array.from(z.categoryLabels);
+    const scaleTagsArr = Array.from(z.scales);
+    const lsb = stepMv && stepMv > 0 ? z.maxDeviationMv / stepMv : null;
+    const confidence =
+      z.nearSettingChange
+        ? 'Düşük / Dikkat (Ayar geçişine yakın kare)'
+        : z.scales.size >= 2 || z.triggers.length >= 2
+          ? 'Yüksek (Çok ölçekli / tekrarlı teyit)'
+          : scoring.nearQuantBorder
+            ? 'Orta (Ölçek adımı sınırı)'
+            : 'Orta (Tek ölçek adayı)';
+
+    return {
+      id: `zone-ch${c + 1}-f${fi + 1}-s${z.startSampleIndex + 1}-${z.endSampleIndex + 1}`,
+      channelIndex: c,
+      channelName: `CH${c + 1}`,
+      channels: [`CH${c + 1}`],
+      channelRole: role,
+      frameIndex: fi,
+      frameNumber: fi + 1,
+      startSampleIndex: z.startSampleIndex,
+      endSampleIndex: z.endSampleIndex,
+      startSampleNumber: z.startSampleIndex + 1,
+      endSampleNumber: z.endSampleIndex + 1,
+      peakSampleNumber: z.peakSampleIndex + 1,
+      startX,
+      endX,
+      peakX: z.peakX,
+      peakY: z.peakY,
+      recTimeSec: recording.kind === 'REC' ? f.t : null,
+      category: finalCategory,
+      categoryLabel: finalCategoryLabel,
+      triggerReasons: reasonsArr,
+      scalesMatched: scaleTagsArr,
+      groupedTriggerCount: z.triggers.length,
+      saturatedSampleCount: z.saturatedSampleCount,
+      measuredDeviationMv: z.maxDeviationMv,
+      deltaMv: z.maxDeviationMv,
+      stepMv,
+      lsbEquivalent: lsb,
+      baselineValueMv: z.dominantTrigger.baselineValueMv,
+      baselineRatio: z.maxRatio,
+      madZScore: z.maxMadZ,
+      suspicionReason: z.dominantTrigger.reasonText,
+      otherChannelBehavior: otherBehavior,
+      crossChannelNote: otherBehavior,
+      wiperSpanInfo,
+      strokeRegionSummary: '',
+      strokeRepeatCount: 0,
+      coincidentChannels: false,
+      nearSettingChange: z.nearSettingChange,
+      score: scoring.score,
+      priorityTier: scoring.priorityTier,
+      priorityLabel: scoring.priorityLabel,
+      exceedsTolerance: scoring.exceedsTol,
+      confidence,
+      confidenceNote: `${confidence}${z.nearSettingChange ? ' · Yakın karede V/div/ofset değişimi gözlendi.' : ''}`,
+      isFaultVerdict: false
+    };
+  });
+
+  // Coincident channel check (if CH1 and CH2 trigger in the SAME frame and overlapping sample windows)
+  for (let i = 0; i < groupedFindings.length; i++) {
+    for (let j = i + 1; j < groupedFindings.length; j++) {
+      const a = groupedFindings[i];
+      const b = groupedFindings[j];
+      if (a.frameIndex === b.frameIndex && a.channelIndex !== b.channelIndex) {
+        const overlap =
+          Math.min(a.endSampleIndex, b.endSampleIndex) - Math.max(a.startSampleIndex, b.startSampleIndex);
+        if (overlap >= -16) {
+          a.coincidentChannels = true;
+          b.coincidentChannels = true;
+          if (!a.channels.includes(b.channelName)) a.channels = ['CH1', 'CH2'];
+          if (!b.channels.includes(a.channelName)) b.channels = ['CH1', 'CH2'];
+          a.score = Math.min(99, a.score + 5);
+          b.score = Math.min(99, b.score + 5);
         }
       }
     }
   }
 
-  // Deduplicate candidates per (channelIndex, frameIndex, startSampleNumber), keeping highest score
-  const byBlockKey = new Map();
-  for (const cand of rawCandidates) {
-    const key =
-      cand.category === 'sustained_high_ripple'
-        ? `sustained:${cand.channelIndex}`
-        : `${cand.channelIndex}:${cand.frameIndex}:${cand.startSampleNumber}`;
-    const existing = byBlockKey.get(key);
-    if (!existing) {
-      byBlockKey.set(key, cand);
-    } else if (cand.score > existing.score) {
-      cand.secondaryCategoryLabel = existing.categoryLabel;
-      byBlockKey.set(key, cand);
-    } else if (!existing.secondaryCategoryLabel && cand.categoryLabel !== existing.categoryLabel) {
-      existing.secondaryCategoryLabel = cand.categoryLabel;
+  // Correlate repeated Noise anomalies occurring at similar Wiper voltages across forward/reverse motion (Section 8)
+  const noiseFindingsWithWiper = groupedFindings.filter(
+    f => f.channelRole === CHANNEL_ROLES.NOISE && f.wiperSpanInfo && f.category !== 'adc_saturation'
+  );
+  const binSizeV = 0.45;
+  const voltageBins = new Map();
+  for (const nf of noiseFindingsWithWiper) {
+    const binIdx = Math.round(nf.wiperSpanInfo.meanV / binSizeV);
+    if (!voltageBins.has(binIdx)) voltageBins.set(binIdx, []);
+    voltageBins.get(binIdx).push(nf);
+  }
+
+  const strokeClusters = [];
+  for (const [binIdx, list] of voltageBins) {
+    const uniqueFrames = new Set(list.map(x => x.frameIndex));
+    if (list.length >= 2 && uniqueFrames.size >= 2) {
+      const minV = Math.min(...list.map(x => x.wiperSpanInfo.minV));
+      const maxV = Math.max(...list.map(x => x.wiperSpanInfo.maxV));
+      const meanV = list.reduce((s, x) => s + x.wiperSpanInfo.meanV, 0) / list.length;
+      const dirs = new Set(list.map(x => x.wiperSpanInfo.directionLabel));
+      const hasForward = list.some(x => x.wiperSpanInfo.slopeVPerNomSec > 1.2);
+      const hasReverse = list.some(x => x.wiperSpanInfo.slopeVPerNomSec < -1.2);
+      const dirText =
+        hasForward && hasReverse
+          ? 'ileri+geri hareketlerde tekrar'
+          : dirs.size === 1
+            ? Array.from(dirs)[0]
+            : `${list.length} tekrar`;
+      const posEst = estimateStrokePosition(meanV, productConfig);
+      const posPart = posEst.label ? `${posEst.label} · ` : '';
+      const summary = `~${minV.toFixed(1)}–${maxV.toFixed(1)} V (${posPart}${list.length} bulgu, ${dirText} · eşzamanlılık/yön doğrulanmadı)`;
+
+      for (const nf of list) {
+        nf.strokeRegionSummary = summary;
+        nf.strokeRepeatCount = list.length;
+      }
+      strokeClusters.push({
+        binIndex: binIdx,
+        meanWiperV: meanV,
+        minWiperV: minV,
+        maxWiperV: maxV,
+        occurrenceCount: list.length,
+        frameNumbers: Array.from(uniqueFrames).map(i => i + 1).sort((a, b) => a - b),
+        bidirectional: hasForward && hasReverse,
+        estimatedStrokeLabel: posEst.label || '',
+        summary,
+        findingIds: list.map(x => x.id)
+      });
+    } else {
+      for (const nf of list) {
+        nf.strokeRegionSummary = `~${nf.wiperSpanInfo.meanV.toFixed(2)} V (${nf.wiperSpanInfo.strokeLabel}, ${nf.wiperSpanInfo.directionLabel})`;
+      }
     }
   }
 
-  const candidates = Array.from(byBlockKey.values()).sort(
-    (a, b) => b.score - a.score || b.deltaMv - a.deltaMv
+  // Merge grouped localized findings + optional recording-level sustained ripple summaries
+  const allFindings = [...groupedFindings, ...channelFindingsSummaryOnly].sort(
+    (a, b) => b.score - a.score || b.measuredDeviationMv - a.measuredDeviationMv
   );
 
-  // Build Top 10 Local Variation Blocks across channels
+  const priorityCounts = {
+    high: allFindings.filter(f => f.priorityTier === 'high').length,
+    medium: allFindings.filter(f => f.priorityTier === 'medium').length,
+    low: allFindings.filter(f => f.priorityTier === 'low').length,
+    total: allFindings.length,
+    rawTriggersCount: rawTriggers.length
+  };
+
+  // Top 10 High Local Variation Blocks (filtered cleanly with consistent metrics for diagnostic fallback)
   const allBlocksWithContext = [];
   for (let c = 0; c < 2; c++) {
     const otherC = 1 - c;
+    const role = normalizedRoles[c];
+    const otherRole = normalizedRoles[otherC];
     const blocks = blockMetrics[c] || [];
-    const otherBlocks = blockMetrics[otherC] || [];
-    const base = channelBaselines[c];
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
-      const otherB = otherBlocks[bi] || null;
       const f = recording.frames[b.frameIndex];
-      const stepMv = f.ch[c].scale ? f.ch[c].scale * 40 : base.typicalStepMv;
+      const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, b.frameIndex);
       const motion = classifyBlockMotion(b);
+      const metricMv = role === CHANNEL_ROLES.NOISE ? b.rawPpMv : b.quadPpMv;
+      const p90ShowMv = role === CHANNEL_ROLES.NOISE ? b.rawP90Mv : b.quadP90Mv;
       allBlocksWithContext.push({
         ...b,
         channelName: `CH${c + 1}`,
+        channelRole: role,
         recTimeSec: recording.kind === 'REC' ? f.t : null,
         stepMv,
-        p90Lsb: stepMv > 0 ? b.p90Mv / stepMv : null,
-        ppLsb: stepMv > 0 ? b.ppMv / stepMv : null,
-        outlierLsb: stepMv > 0 ? b.outlierDiffMv / stepMv : null,
-        pairSpreadLsb: stepMv > 0 ? b.maxPairSpreadMv / stepMv : null,
+        p90ShowMv,
+        ppShowMv: metricMv,
+        p90Lsb: stepMv ? b.p90Mv / stepMv : null,
+        ppLsb: stepMv ? b.ppMv / stepMv : null,
+        outlierLsb: stepMv ? b.outlierDiffMv / stepMv : null,
         motionLabel: motion.label,
         motionCode: motion.code,
-        crossChannelNote: describeOtherChannelBehavior(otherB, otherC),
+        crossChannelNote: describeCompanionInRange(
+          channelValues[otherC][b.frameIndex],
+          b.startX,
+          b.endX,
+          b.startSampleIndex,
+          b.endSampleIndex,
+          otherC,
+          otherRole
+        ),
         nearSettingChange: flagFrameSet.has(b.frameIndex)
       });
     }
@@ -794,15 +1433,40 @@ export function scanInspectionCandidates(
 
   const topBlocks = allBlocksWithContext
     .slice()
-    .sort((a, b) => (b.quadP90Mv + b.outlierDiffMv * 0.8) - (a.quadP90Mv + a.outlierDiffMv * 0.8))
+    .sort((a, b) => b.ppShowMv + b.p90ShowMv - (a.ppShowMv + a.p90ShowMv))
     .slice(0, opts.topBlocksCount);
+
+  // Layer A / B / C Independent Evaluation Summary (Section 6)
+  const layerA = {
+    label: `Katman A (Kayıt İçi Adaptif): ${priorityCounts.high} yüksek, ${priorityCounts.medium} orta, ${priorityCounts.low} düşük öncelikli bölge (${rawTriggers.length} ham tetik → ${groupedFindings.length} birleşik bölge)`,
+    highCount: priorityCounts.high,
+    mediumCount: priorityCounts.medium,
+    lowCount: priorityCounts.low
+  };
+  const layerB = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig);
+  const tolExceedCount = prodTolMv ? allFindings.filter(f => f.exceedsTolerance).length : 0;
+  const layerC = {
+    hasTolerance: Boolean(prodTolMv),
+    toleranceMv: prodTolMv,
+    exceededCount: tolExceedCount,
+    status: prodTolMv ? (tolExceedCount > 0 ? 'exceeds_tolerance' : 'within_tolerance') : 'tolerance_unknown',
+    label: prodTolMv
+      ? tolExceedCount > 0
+        ? `Katman C (Mutlak Tolerans ${prodTolMv} mV): ${tolExceedCount} bulgu/özet tolerans üzerinde`
+        : `Katman C (Mutlak Tolerans ${prodTolMv} mV): Tüm bölgeler sınır içinde`
+      : 'Katman C (Mutlak Tolerans): Ürün toleransı tanımlı değil — otomatik sağlam/arıza kararı üretilmedi'
+  };
 
   return {
     mode: modeKey,
     modeLabel: preset.label,
     optionsUsed: opts,
-    candidates,
+    findings: allFindings,
+    candidates: allFindings, // preserved alias for API continuity
+    priorityCounts,
+    strokeClusters: strokeClusters.sort((a, b) => b.occurrenceCount - a.occurrenceCount),
     topBlocks,
-    channelBaselines
+    channelBaselines,
+    layerEval: { layerA, layerB, layerC }
   };
 }

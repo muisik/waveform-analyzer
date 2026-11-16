@@ -64,10 +64,15 @@ export function getEffectiveCalParams(
   frameIndex = 0
 ) {
   if (!chFrame.raw && chFrame.v) {
+    const declaredResMv =
+      chFrame.headerMeta && Number.isFinite(chFrame.headerMeta.resolutionMv) && chFrame.headerMeta.resolutionMv > 0
+        ? chFrame.headerMeta.resolutionMv
+        : null;
     return {
       step: null,
       stepV: null,
       zero: null,
+      knownResolutionMv: declaredResMv,
       status: CONVERSION_STATUS.CSV_VOLTAGE,
       isOverridden: false
     };

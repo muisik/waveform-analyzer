@@ -20,8 +20,9 @@ import {
   calGroupKey
 } from '../src/calibration/voltage.js';
 import { computeBlockResidual } from '../src/analysis/local-variation.js';
-import { CHANNEL_ROLES } from '../src/analysis/events.js';
+import { CHANNEL_ROLES, SENSITIVITY_PRESETS } from '../src/analysis/events.js';
 import { createRecordingSession, computeEquivalentPosition } from '../src/model/recording.js';
+import { buildReferenceProfileFromSession } from '../src/model/profiles.js';
 import { exportMeasurementsCSV } from '../src/export/measurements.js';
 import { exportAnnotationsCSV } from '../src/export/annotations.js';
 
@@ -320,56 +321,175 @@ test('Smooth direction reversal (parabolic turnaround) has ~0 quadratic residual
   assert.ok(resTurn.quadP90Mv < 1e-6, 'Quadratic residual removes smooth turnaround curvature completely');
 });
 
-test('Short/single-frame data returns safe UNKNOWN channel role; multi-frame fixture suggests reference/wiper', () => {
+test('Short/single-frame data returns safe UNKNOWN channel role; multi-frame fixture suggests noise/wiper', () => {
   assert.deepEqual(session5.roleSuggestion.roles, [CHANNEL_ROLES.UNKNOWN, CHANNEL_ROLES.UNKNOWN]);
-  assert.deepEqual(session1.roleSuggestion.roles, [CHANNEL_ROLES.REFERENCE, CHANNEL_ROLES.WIPER]);
+  assert.deepEqual(session1.roleSuggestion.roles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
 });
 
-test('Multi-tier instability hint engine detects subtle clues on both SAMPLE_CLEAN and SAMPLE_NOISY and supports dynamic block sizes & 5 lower modes', () => {
-  // Both SAMPLE_CLEAN and SAMPLE_NOISY surface actionable clues in sensitive mode
-  assert.ok(session0.candidateScan.candidates.length >= 10, 'SAMPLE_CLEAN should have subtle instability hints');
-  assert.ok(session1.candidateScan.candidates.length >= 10, 'SAMPLE_NOISY should have instability hints');
+test('Adaptive multi-scale scanner detects all Section 11 fixture targets, fixes 0.9x ratio bugs, and clusters bursts', () => {
+  assert.ok(session0.candidateScan.findings.length >= 1, 'SAMPLE_CLEAN should have findings');
+  assert.ok(session1.candidateScan.findings.length >= 10, 'SAMPLE_NOISY should have prioritized grouped findings');
 
-  // Verify SAMPLE_CLEAN Frame 46 #987 (+5 LSB spike on CH1) is detected with all 6 Section 6 fields
-  const f46Clue = session0.candidateScan.candidates.find(
-    c => c.channelIndex === 0 && c.frameNumber === 46 && c.startSampleNumber === 961
+  // Verify SAMPLE_CLEAN CH1 Frame 46 #987 (~480 mV spike) is detected with highest priority
+  const f46Clue = session0.candidateScan.findings.find(
+    c => c.channelIndex === 0 && c.frameNumber === 46 && c.startSampleNumber <= 987 && c.endSampleNumber >= 987
   );
   assert.ok(f46Clue, 'SAMPLE_CLEAN CH1 Frame 46 #987 spike clue should be detected');
+  assert.equal(f46Clue.priorityTier, 'high');
+  assert.ok(f46Clue.measuredDeviationMv >= 390, `Expected >=390 mV on F46 #987, got ${f46Clue.measuredDeviationMv}`);
   assert.ok(f46Clue.otherChannelBehavior.includes('CH2'), 'Other channel behavior must be included');
   assert.ok(f46Clue.suspicionReason.length > 0, 'Suspicion reason must be included');
-  assert.ok(Number.isFinite(f46Clue.measuredDeviationMv) && f46Clue.measuredDeviationMv > 0);
   assert.ok(Number.isFinite(f46Clue.lsbEquivalent) && f46Clue.lsbEquivalent > 0);
 
-  // Verify sustained_high_ripple candidate is evaluated (Section 5: do not unconditionally treat 1-2 LSB as healthy)
-  const sustainedClue = session0.candidateScan.candidates.find(
-    c => c.category === 'sustained_high_ripple'
+  // Verify SAMPLE_NOISY CH1 F32 #1541, F21 #465, F8 #1459-1464 grouped cleanly
+  const f32Clue = session1.candidateScan.findings.find(
+    c => c.channelIndex === 0 && c.frameNumber === 32 && c.startSampleNumber <= 1541 && c.endSampleNumber >= 1541
   );
-  assert.ok(sustainedClue, 'Sustained high voltage fluctuation candidate should be present when median Pp >= 120 mV');
+  assert.ok(f32Clue && f32Clue.measuredDeviationMv >= 580, 'SAMPLE_NOISY CH1 F32 #1541 (600+ mV) must be high priority');
 
-  // Verify Section 7 Equivalent Position Fluctuation calculation (100 mm / 10 V -> 160 mV = 1.6% FS = 1.60 mm)
-  const eq = computeEquivalentPosition(160, { strokeMm: 100, fullScaleV: 10, toleranceMv: 100 });
-  assert.ok(Math.abs(eq.pctFs - 1.6) < 1e-9);
-  assert.ok(Math.abs(eq.equivMm - 1.6) < 1e-9);
-  assert.equal(eq.exceedsTolerance, true);
-  assert.ok(eq.formattedText.includes('%1.60 FS'));
-  assert.ok(eq.formattedText.includes('1.60 mm eşdeğer konum dalgalanması'));
+  const f21Clue = session1.candidateScan.findings.find(
+    c => c.channelIndex === 0 && c.frameNumber === 21 && c.startSampleNumber <= 465 && c.endSampleNumber >= 465
+  );
+  assert.ok(f21Clue && f21Clue.measuredDeviationMv >= 520, 'SAMPLE_NOISY CH1 F21 #465 (code 183) must be high priority');
 
-  // Test all 5 lower-panel analysis modes
+  const f8Matches = session1.candidateScan.findings.filter(
+    c => c.channelIndex === 0 && c.frameNumber === 8 && c.endSampleNumber >= 1458 && c.startSampleNumber <= 1465
+  );
+  assert.equal(f8Matches.length, 1, 'SAMPLE_NOISY CH1 F8 #1459-1464 repeated deviations should merge into 1 grouped finding');
+  assert.ok(f8Matches[0].measuredDeviationMv >= 400);
+
+  // Section 9: Zero <= 1.0x false local_thickness_increase bugs & SAMPLE_NOISY CH2 1-2 LSB not promoted to high fault
+  for (const s of [session0, session1]) {
+    const badRatio = s.candidateScan.findings.filter(
+      f => f.category === 'local_thickness_increase' && f.baselineRatio <= 1.0
+    );
+    assert.equal(badRatio.length, 0, 'Relative thickening ratio must strictly exceed 1.0x');
+  }
+  const ch2High = session1.candidateScan.findings.filter(f => f.channelIndex === 1 && f.priorityTier === 'high');
+  assert.equal(ch2High.length, 0, 'SAMPLE_NOISY CH2 natural 1-2 LSB ripple must not raise high-priority alerts');
+
+  // Verify Section 7 Equivalent Position Fluctuation calculation applies ONLY to wiper, NEVER noise
+  const eqWiper = computeEquivalentPosition(160, { strokeMm: 100, fullScaleV: 10, toleranceMv: 100 }, 'wiper');
+  assert.ok(Math.abs(eqWiper.pctFs - 1.6) < 1e-9);
+  assert.ok(Math.abs(eqWiper.equivMm - 1.6) < 1e-9);
+  assert.equal(eqWiper.exceedsTolerance, true);
+  assert.ok(eqWiper.formattedText.includes('1.60 mm eşdeğer konum dalgalanması'));
+
+  const eqNoise = computeEquivalentPosition(160, { strokeMm: 100, fullScaleV: 10, toleranceMv: 100 }, 'noise');
+  assert.equal(eqNoise.suppressedForRole, true);
+  assert.equal(eqNoise.equivMm, null);
+  assert.equal(eqNoise.formattedText, '');
+
+  // Verify all 5 lower-panel analysis modes & dynamic block sizes
   for (const mode of ['variation', 'outlier', 'pair_spread', 'sample_residual', 'velocity']) {
     const tr = session1.buildLowerVariationTraces(1, mode, [0, 2.0]);
     assert.equal(tr.mode, mode);
-    assert.ok(tr.sx.length > 0);
-    assert.ok(tr.lineY.length > 0);
+    assert.ok(tr.sx.length > 0 && tr.lineY.length > 0);
   }
-
-  // Test dynamic block size switching (16, 32, 64, 128, 256)
   const s = createRecordingSession(rec1);
-  assert.equal(s.blockSize, 64);
   s.setBlockSize(16);
-  assert.equal(s.blockSize, 16);
   assert.equal(s.blockMetrics[0].length, 36 * (1600 / 16));
-  const microRows = s.getSampleNeighborhood(31, 1536, 16);
-  assert.equal(microRows.length, 16);
+  assert.equal(s.getSampleNeighborhood(31, 1536, 16).length, 16);
+});
+
+test('Synthetic signals: baseline-return grouping guard, dropout vs ramp, noise shift, scale invariance, manual cal & Layer B reference', () => {
+  const makeRec = (fnCh1, fnCh2, scale1 = 1, scale2 = 2, frameCount = 6, maxCode = 253) => {
+    const step1 = scale1 / 25;
+    const step2 = scale2 / 25;
+    const frames = [];
+    for (let fi = 0; fi < frameCount; fi++) {
+      const r1 = new Uint8Array(1600);
+      const r2 = new Uint8Array(1600);
+      for (let k = 0; k < 1600; k++) {
+        const v1 = fnCh1(fi, k);
+        const v2 = fnCh2(fi, k);
+        r1[k] = Math.max(255 - maxCode, Math.min(maxCode, Math.round(v1 / step1 + 32)));
+        r2[k] = Math.max(255 - maxCode, Math.min(maxCode, Math.round(v2 / step2 + 78)));
+      }
+      frames.push({
+        frameIndex: fi,
+        frameNumber: fi + 1,
+        t: fi * 0.4,
+        rawTimestampNs: BigInt(fi) * 400000000n,
+        span: 0.5,
+        rawSpanNs: 500000000n,
+        ch2MinusCh1Us: -60,
+        ch: [
+          { channelIndex: 0, channelName: 'CH1', scale: scale1, offset: 96, raw: r1, relativeTimeSec: fi * 0.4 },
+          { channelIndex: 1, channelName: 'CH2', scale: scale2, offset: 50, raw: r2, relativeTimeSec: fi * 0.4 }
+        ]
+      });
+    }
+    return { name: 'SYNTH.rec', kind: 'REC', unit: 'V', fs: null, isDemo: false, fingerprint: 'synth001', capacity: 1000, validFrameCount: frameCount, staleSlotInfo: null, frames };
+  };
+
+  // A. Pure smooth turnaround + ramp on wiper + quiet flat noise -> ZERO high/medium findings
+  const recClean = makeRec(
+    () => 5.0,
+    (fi, k) => 5.0 - 4.0 * Math.pow((k - 800) / 800, 2)
+  );
+  const sessClean = createRecordingSession(recClean);
+  assert.equal(sessClean.candidateScan.priorityCounts.high, 0);
+  assert.equal(sessClean.candidateScan.priorityCounts.medium, 0);
+
+  // B. Grouping & baseline-return guard + step/dropout + DC noise shift + saturation cap (not clipCount*stepMv!)
+  const recFaults = makeRec(
+    (fi, k) => {
+      let v = 5.0;
+      if (fi === 2 && (k === 200 || k === 210)) v += 0.52; // closely spaced within 10 samples -> MUST merge to 1 zone
+      if (fi === 2 && k === 900) v += 0.52; // 690 samples away across quiet baseline -> MUST remain separate zone!
+      if (fi === 3 && k >= 400 && k < 550) v += 0.28; // DC noise shift preserved (not smoothed away!)
+      return v;
+    },
+    (fi, k) => {
+      let v = 1.0 + (k / 1600) * 6.0;
+      if (fi === 4 && k >= 600 && k < 630) v -= 1.2; // sustained contact dropout step during ramp
+      return v;
+    }
+  );
+  const sessFaults = createRecordingSession(recFaults);
+  const f2Ch1 = sessFaults.candidateScan.findings.filter(x => x.channelIndex === 0 && x.frameNumber === 3);
+  assert.equal(f2Ch1.length, 2, 'Close spikes #200&#210 must merge into 1 while far #900 remains separate');
+  const f3Shift = sessFaults.candidateScan.findings.find(x => x.channelIndex === 0 && x.frameNumber === 4);
+  assert.ok(f3Shift, 'Noise DC level shift should be preserved instead of detrended away');
+  const f4Dropout = sessFaults.candidateScan.findings.find(x => x.channelIndex === 1 && x.frameNumber === 5);
+  assert.ok(f4Dropout && f4Dropout.category === 'sudden_dropout' && f4Dropout.priorityTier === 'high');
+
+  // C. Scale invariance: exact same 500 mV fault recorded at 1 V/div vs 2 V/div gets matching high priority
+  const spikeAt = (sc) => createRecordingSession(makeRec(
+    (fi, k) => 4.8 + (fi === 2 && k === 500 ? 0.52 : 0),
+    (fi, k) => (k / 1600) * 8.0,
+    sc,
+    2
+  ));
+  const hit1V = spikeAt(1).candidateScan.findings.find(x => x.frameNumber === 3 && x.channelIndex === 0);
+  const hit2V = spikeAt(2).candidateScan.findings.find(x => x.frameNumber === 3 && x.channelIndex === 0);
+  assert.ok(hit1V && hit2V);
+  assert.equal(hit1V.priorityTier, hit2V.priorityTier, 'Same physical fault at different V/div must keep consistent priority tier');
+
+  // D. Manual calibration updates active stepMv & LSB consistently across all findings
+  const sCal = spikeAt(1);
+  sCal.setCalibrationOverride('0:1:96', 80, 32); // change CH1 from 40 -> 80 mV/LSB
+  const hitCal = sCal.candidateScan.findings.find(x => x.frameNumber === 3 && x.channelIndex === 0);
+  assert.ok(hitCal && Math.abs(hitCal.stepMv - 80) < 1e-6, 'Manual calibration must update active stepMv in findings');
+
+  // E. CSV without resolution header leaves lsbEquivalent = null (never fabricates fake ADC step)
+  const csvNoRes = parseCSV('Time Base:50ms\nSampling Rate:40kSa/s\nData Uint:mv\nData points:10\n100,200\n100,200\n100,200\n100,200\n100,800\n100,200\n100,200\n100,200\n100,200\n100,200', 'no_res.csv');
+  const sCsvNoRes = createRecordingSession(csvNoRes);
+  assert.equal(sCsvNoRes.candidateScan.channelBaselines[0].typicalStepMv, null);
+
+  // F. ADC saturation deviation is true voltage excursion, NOT clipCount * stepMv
+  const satRec = makeRec((fi, k) => (fi === 1 && k >= 100 && k < 300 ? 15 : 4.8), (fi, k) => (k / 1600) * 8.0, 1, 2, 6, 255);
+  const sSat = createRecordingSession(satRec);
+  const satHit = sSat.candidateScan.findings.find(x => x.category === 'adc_saturation');
+  assert.ok(satHit && satHit.saturatedSampleCount === 200);
+  assert.ok(satHit.measuredDeviationMv < 6000, 'ADC saturation deviation must be physical V excursion, not clipCount * stepMv');
+
+  // G. Layer B reference comparison: healthy profile flags elevated noise recording
+  const refProf = buildReferenceProfileFromSession(sessClean, { name: 'Clean Ref 100mm', family: 'LIN', strokeMm: 100 });
+  const noisyRec = makeRec((fi, k) => 5.0 + ((k % 2 === 0 ? 0.16 : -0.16)), (fi, k) => (k / 1600) * 8.0);
+  const sNoisy = createRecordingSession(noisyRec, { referenceProfile: refProf });
+  assert.equal(sNoisy.candidateScan.layerEval.layerB.status, 'elevated_vs_reference');
 });
 
 // ---------------------------------------------------------------------------

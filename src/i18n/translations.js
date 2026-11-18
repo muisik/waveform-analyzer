@@ -797,14 +797,7 @@ export const UI_I18N = Object.freeze({
     resetBtn: '⟲ Tüm Kayıt',
     resetTitle: 'Tüm kayıt görünümüne dön (Kısayol: R)',
     autoYBtn: '↕ Oto Y',
-    autoYTitle: 'Görünür sinyale otomatik dikey sığdır (Kısayol: F)',
-    ch1YDefault: 'CH1 Y',
-    ch2YDefault: 'CH2 Y',
-    ch1YTitle: 'CH1 dikey yakın görünüm',
-    ch2YTitle: 'CH2 dikey yakın görünüm',
-    axisShared: 'Ortak Y',
-    axisDual: 'Çift Y Eksen',
-    axisModeTitle: 'Ortak ve bağımsız çift dikey eksen arasında geçiş yap',
+    autoYTitle: 'Görünür sinyallere otomatik ortak dikey ölçek sığdır (Kısayol: F)',
     viewDivTitle: 'Ekran dikey görüntü ölçeği (V/div — ölçüm verisini değiştirmez)',
     viewCenterLabel: 'Merkez:',
     viewCenterTitle: 'Dikey merkez gerilimi (V)',
@@ -910,7 +903,6 @@ export const UI_I18N = Object.freeze({
     settingsSubtitle: 'Varsayılan ayarlar ek düzenleme gerektirmeden analiz için seçilmiştir.',
     grp1Legend: '1. Genel ve Görünüm',
     lowerModeLabel: 'Alt Grafik Analiz Modu',
-    upperAxisModeLabel: 'Üst Grafik Dikey Eksen Modu',
     viewDivCountLabel: 'Osiloskop Dikey Bölme',
     manualYLabel: 'Manuel Y Alt / Üst Sınırı (V)',
     applyYBtn: 'Y Uygula',
@@ -1014,10 +1006,6 @@ export const UI_I18N = Object.freeze({
         sample_residual: '4. Nokta Bazlı Trend Sapması (Residual r_j mV)',
         velocity: '5. Nominal Gerilim Eğimi (dV/dt V/nom.s)'
       },
-      upperAxisMode: {
-        shared: 'Ortak Dikey Eksen (V)',
-        dual: 'Bağımsız Çift Eksen (CH1 Sol · CH2 Sağ)'
-      },
       viewDivCount: {
         '8': '8 div',
         '10': '10 div'
@@ -1086,14 +1074,7 @@ export const UI_I18N = Object.freeze({
     resetBtn: '⟲ Full Span',
     resetTitle: 'Reset to full recording extent (Shortcut: R)',
     autoYBtn: '↕ Fit Y',
-    autoYTitle: 'Auto-fit vertical scale to visible trace (Shortcut: F)',
-    ch1YDefault: 'CH1 Y',
-    ch2YDefault: 'CH2 Y',
-    ch1YTitle: 'Fit vertical scale to CH1',
-    ch2YTitle: 'Fit vertical scale to CH2',
-    axisShared: 'Shared Y',
-    axisDual: 'Dual Y Axes',
-    axisModeTitle: 'Toggle between shared single Y axis and independent left/right Y axes',
+    autoYTitle: 'Auto-fit shared vertical scale across visible traces (Shortcut: F)',
     viewDivTitle: 'Display vertical grid scale (V/div — never alters measurement data)',
     viewCenterLabel: 'Center:',
     viewCenterTitle: 'Vertical center voltage (V)',
@@ -1199,7 +1180,6 @@ export const UI_I18N = Object.freeze({
     settingsSubtitle: 'Default adaptive settings work out of the box without manual tuning.',
     grp1Legend: '1. General & Display',
     lowerModeLabel: 'Lower Plot Analysis Mode',
-    upperAxisModeLabel: 'Upper Plot Vertical Axis Mode',
     viewDivCountLabel: 'Scope Vertical Divisions',
     manualYLabel: 'Manual Y Min / Max Bounds (V)',
     applyYBtn: 'Apply Y',
@@ -1302,10 +1282,6 @@ export const UI_I18N = Object.freeze({
         pair_spread: '3. Intra-Pair Spread (|V[2k]−V[2k+1]| mV)',
         sample_residual: '4. Per-Sample Trend Residual (r_j mV)',
         velocity: '5. Nominal Voltage Slope (dV/dt V/nom.s)'
-      },
-      upperAxisMode: {
-        shared: 'Shared Vertical Axis (V)',
-        dual: 'Independent Dual Axes (CH1 Left · CH2 Right)'
       },
       viewDivCount: {
         '8': '8 div',

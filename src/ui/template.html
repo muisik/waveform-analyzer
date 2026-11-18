@@ -76,9 +76,6 @@
         <div class="row">
           <button id="reset" data-i18n="resetBtn" data-i18n-title="resetTitle" title="Tüm kayıt görünümüne dön (Kısayol: R)">⟲ Tüm Kayıt</button>
           <button id="autoY" data-i18n="autoYBtn" data-i18n-title="autoYTitle" title="Görünür sinyale otomatik dikey sığdır (Kısayol: F)">↕ Oto Y</button>
-          <button id="ch1Y" data-i18n-title="ch1YTitle" title="CH1 dikey yakın görünüm">CH1 Y</button>
-          <button id="ch2Y" data-i18n-title="ch2YTitle" title="CH2 dikey yakın görünüm">CH2 Y</button>
-          <button id="axisModeToggleBtn" data-i18n-title="axisModeTitle" title="Ortak ve bağımsız çift dikey eksen arasında geçiş yap">Ortak Y</button>
 
           <span class="subbar-sep"></span>
 
@@ -421,12 +418,6 @@
                 <option value="pair_spread">3. Çift-İçi Fark &amp; Adım (|V[2k]−V[2k+1]| mV)</option>
                 <option value="sample_residual">4. Nokta Bazlı Trend Sapması (Residual r_j mV)</option>
                 <option value="velocity">5. Nominal Gerilim Eğimi (dV/dt V/nom.s)</option>
-              </select>
-            </label>
-            <label><span data-i18n="upperAxisModeLabel">Üst Grafik Dikey Eksen Modu</span>
-              <select id="upperAxisMode">
-                <option value="shared" selected>Ortak Dikey Eksen (V)</option>
-                <option value="dual">Bağımsız Çift Eksen (CH1 Sol · CH2 Sağ)</option>
               </select>
             </label>
             <label><span data-i18n="viewDivCountLabel">Osiloskop Dikey Bölme</span>

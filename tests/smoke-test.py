@@ -59,6 +59,33 @@ def run_browser_smoke_tests():
         assert not driver.find_element(By.ID, "tabFindings").is_displayed(), "Tab 2 Bulgular must be hidden initially"
         assert not driver.find_element(By.ID, "tabInfo").is_displayed(), "Tab 3 Kayıt Bilgileri must be hidden initially"
         assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed(), "Settings modal must be closed initially"
+        # Simplified single shared Y axis check (no CH1 Y / CH2 Y / Dual-Shared toggles; Fit Y covers widest visible range)
+        y_ui_check = driver.execute_script("""
+            const p = document.getElementById('plot');
+            return {
+                hasAutoY: Boolean(document.getElementById('autoY')),
+                hasCh1Y: Boolean(document.getElementById('ch1Y')),
+                hasCh2Y: Boolean(document.getElementById('ch2Y')),
+                hasAxisToggle: Boolean(document.getElementById('axisModeToggleBtn')),
+                hasUpperAxisSelect: Boolean(document.getElementById('upperAxisMode')),
+                hasY3: Boolean(p.layout && p.layout.yaxis3),
+                yRange: p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null
+            };
+        """)
+        assert y_ui_check["hasAutoY"] and not y_ui_check["hasCh1Y"] and not y_ui_check["hasCh2Y"] and not y_ui_check["hasAxisToggle"] and not y_ui_check["hasUpperAxisSelect"], f"Legacy axis controls must be removed: {y_ui_check}"
+        assert not y_ui_check["hasY3"] and y_ui_check["yRange"] and y_ui_check["yRange"][0] <= 0.0 and y_ui_check["yRange"][1] >= 10.0, f"Single shared Y axis must span full CH1/CH2 range: {y_ui_check}"
+        bad_hover_tags = driver.execute_script("""
+            const p = document.getElementById('plot');
+            const bad = [];
+            for (const tr of p.data || []) {
+                const htList = Array.isArray(tr.hovertemplate) ? tr.hovertemplate : [tr.hovertemplate || ''];
+                for (const ht of htList) {
+                    if (/<(strong|em|div|span)\\b/i.test(String(ht))) bad.push(String(ht).slice(0, 80));
+                }
+            }
+            return bad;
+        """)
+        assert len(bad_hover_tags) == 0, f"Plotly hovertemplate contains unsupported HTML tags: {bad_hover_tags}"
         strip_txt = driver.find_element(By.ID, "compactChannelStrip").text
         assert "Noise Kanalı" in strip_txt and "Cetvel Çıkışı" in strip_txt, f"Unexpected role labels: {strip_txt}"
         legend_txt = driver.execute_script("return Array.from(document.querySelectorAll('#plot .legendtext')).map(x=>x.textContent).join('|');")

@@ -57,7 +57,6 @@ const SETTINGS_STORAGE_KEY = 'wf_analyzer_settings_v2';
 const FACTORY_DEFAULTS = Object.freeze({
   lang: 'tr',
   lowerMode: 'variation',
-  upperAxisMode: 'shared',
   viewDivCount: 8,
   bounds: true,
   showCluePins: true,
@@ -96,7 +95,6 @@ let session = null;
 let view = [0, 1];
 let yrange = [0, 10];
 let y2range = null; // Independent Y range for lower fluctuation plot
-let yrangeCh2Dual = [0, 10];
 let marks = [];
 let changingPlotDepth = 0;
 let plotListenersAttached = false;
@@ -208,7 +206,6 @@ function applyStaticUiTranslations(lang) {
     syncSelectOptions('candFilterCat', tr.options.candFilterCat);
     syncSelectOptions('exportScope', tr.options.exportScope);
     syncSelectOptions('lowerMode', tr.options.lowerMode);
-    syncSelectOptions('upperAxisMode', tr.options.upperAxisMode);
     syncSelectOptions('viewDivCount', tr.options.viewDivCount);
     syncSelectOptions('roleCh1', tr.options.roleCh);
     syncSelectOptions('roleCh2', tr.options.roleCh);
@@ -267,7 +264,6 @@ function persistSettings() {
     const payload = {
       lang: appLang,
       lowerMode: $('lowerMode').value,
-      upperAxisMode: $('upperAxisMode').value,
       viewDivCount: Number($('viewDivCount').value) || 8,
       bounds: $('bounds').checked,
       showCluePins: $('showCluePins').checked,
@@ -303,7 +299,6 @@ function applySettingsToDom(cfg) {
   appLang = normalizeLang(cfg.lang);
   reportModalLang = appLang;
   $('lowerMode').value = cfg.lowerMode || 'variation';
-  $('upperAxisMode').value = cfg.upperAxisMode || 'shared';
   $('viewDivCount').value = String(cfg.viewDivCount || 8);
   $('bounds').checked = cfg.bounds !== false;
   $('showCluePins').checked = cfg.showCluePins !== false;
@@ -329,7 +324,6 @@ function applySettingsToDom(cfg) {
   savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
   applyStaticUiTranslations(appLang);
   renderRefProfileOptions(cfg.selectedRefProfileId || '');
-  updateAxisToggleLabel();
 }
 
 function renderRefProfileOptions(selectedId = '') {
@@ -405,25 +399,6 @@ function getChannelRoleLabel(c) {
   if (!session) return `CH${c + 1}`;
   const eff = normalizeChannelRole(session.effectiveRoles[c]);
   return `CH${c + 1} · ${getChannelRoleLabelText(eff, appLang, 'full')}`;
-}
-
-function updateAxisToggleLabel() {
-  const tr = t();
-  const isDual = $('upperAxisMode').value === 'dual';
-  $('axisModeToggleBtn').textContent = isDual ? tr.axisDual : tr.axisShared;
-  $('axisModeToggleBtn').classList.toggle('active-mode', isDual);
-
-  if (session) {
-    const r0 = normalizeChannelRole(session.effectiveRoles[0]);
-    const r1 = normalizeChannelRole(session.effectiveRoles[1]);
-    const b0 = r0 === CHANNEL_ROLES.UNKNOWN ? '' : ` ${getChannelRoleLabelText(r0, appLang, 'badge')}`;
-    const b1 = r1 === CHANNEL_ROLES.UNKNOWN ? '' : ` ${getChannelRoleLabelText(r1, appLang, 'badge')}`;
-    $('ch1Y').textContent = `CH1${b0} Y`;
-    $('ch2Y').textContent = `CH2${b1} Y`;
-  } else {
-    $('ch1Y').textContent = tr.ch1YDefault;
-    $('ch2Y').textContent = tr.ch2YDefault;
-  }
 }
 
 function getAllFindings() {
@@ -582,7 +557,6 @@ function buildTraces() {
   const showMarkers = $('showMarkers').checked;
   const showTrend = $('showTrend').checked;
   const showCluePins = $('showCluePins').checked;
-  const upperAxisMode = $('upperAxisMode').value;
   const lowerMode = $('lowerMode').value;
   const upperMode = showMarkers ? 'lines+markers' : 'lines';
 
@@ -600,7 +574,7 @@ function buildTraces() {
     const group = `ch${c}`;
     const roleLegendName = getChannelRoleLabel(c);
     const chShort = `CH${c + 1}`;
-    const yAxisName = upperAxisMode === 'dual' && c === 1 ? 'y3' : 'y';
+    const yAxisName = 'y';
 
     const upperTrace = {
       type: 'scatter',
@@ -653,7 +627,7 @@ function buildTraces() {
       line: { color: COLORS[c], width: lowerMode === 'sample_residual' ? 1.0 : 1.35, simplify: false },
       connectgaps: false,
       hovertemplate:
-        `<strong>%{y:.1f}</strong> (${lower.lineLabel})<br>` +
+        `<b>%{y:.1f}</b> (${lower.lineLabel})<br>` +
         `${frameWord} %{customdata[0]} · ${ptsWord} %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
     });
 
@@ -671,7 +645,7 @@ function buildTraces() {
         name: `${chShort} ${lower.markerLabel}`,
         marker: { color: COLORS[c], size: 4.5, symbol: 'circle-open', opacity: 0.65 },
         hovertemplate:
-          `<strong>%{y:.1f} mV</strong> (${lower.markerLabel})<br>` +
+          `<b>%{y:.1f} mV</b> (${lower.markerLabel})<br>` +
           `${frameWord} %{customdata[0]} · ${ptsWord} %{customdata[1]}–%{customdata[2]}<extra>${roleLegendName}</extra>`
       });
     }
@@ -688,14 +662,13 @@ function buildTraces() {
       if (!chBands.length) continue;
 
       const isVis = visibleChannels[c] ? true : 'legendonly';
-      const yAxisName = upperAxisMode === 'dual' && c === 1 ? 'y3' : 'y';
 
       out.push({
         type: 'scatter',
         mode: 'markers',
         x: chBands.map(item => item.peakX),
         y: chBands.map(item => item.peakY),
-        yaxis: yAxisName,
+        yaxis: 'y',
         customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
         name: `CH${c + 1} ${zoneBadge}`,
         legendgroup: `ch${c}`,
@@ -710,9 +683,9 @@ function buildTraces() {
         },
         hovertemplate: chBands.map(
           item =>
-            `<strong>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
+            `<b>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</b><br>` +
             `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV (${item.priorityLabel})<br>` +
-            `<em>${zoomHint}</em><extra>${zoneBadge}</extra>`
+            `<i>${zoomHint}</i><extra>${zoneBadge}</extra>`
         )
       });
 
@@ -736,9 +709,9 @@ function buildTraces() {
         },
         hovertemplate: chBands.map(
           item =>
-            `<strong>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</strong><br>` +
+            `<b>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</b><br>` +
             `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV<br>` +
-            `<em>${zoomHint}</em><extra>${zoneBadge}</extra>`
+            `<i>${zoomHint}</i><extra>${zoneBadge}</extra>`
         )
       });
     }
@@ -918,13 +891,12 @@ function buildAnnotations() {
 }
 
 function buildPlotLayout() {
-  const upperAxisMode = $('upperAxisMode').value;
   const lowerMeta = getLowerModeDescription();
 
   const layout = {
     paper_bgcolor: '#ffffff',
     plot_bgcolor: '#ffffff',
-    margin: { l: 62, r: upperAxisMode === 'dual' ? 62 : 16, t: 26, b: 40 },
+    margin: { l: 62, r: 16, t: 26, b: 40 },
     legend: { orientation: 'h', y: 1.05, x: 0, groupclick: 'togglegroup' },
     hovermode: 'closest',
     dragmode: 'zoom', // Left button drag = box zoom by default
@@ -938,7 +910,7 @@ function buildPlotLayout() {
     },
     yaxis: {
       domain: [0.32, 1],
-      title: upperAxisMode === 'dual' ? `${getChannelRoleLabel(0)} (V)` : appLang === 'en' ? 'Voltage (V)' : 'Gerilim (V)',
+      title: appLang === 'en' ? 'Voltage (V)' : 'Gerilim (V)',
       range: yrange,
       autorange: false,
       gridcolor: '#e2e8f0',
@@ -959,19 +931,6 @@ function buildPlotLayout() {
     annotations: buildAnnotations(),
     shapes: buildShapes()
   };
-
-  if (upperAxisMode === 'dual') {
-    layout.yaxis3 = {
-      domain: [0.32, 1],
-      overlaying: 'y',
-      side: 'right',
-      title: `${getChannelRoleLabel(1)} (V)`,
-      range: yrangeCh2Dual,
-      autorange: false,
-      showgrid: false,
-      fixedrange: false
-    };
-  }
 
   return layout;
 }
@@ -1126,30 +1085,6 @@ async function applyDisplayScale() {
 
 async function fitY(channelIndex = undefined) {
   if (!session) return;
-
-  if ($('upperAxisMode').value === 'dual' && channelIndex === undefined) {
-    const s0 = session.computeVisibleStats(0, view, false);
-    const s1 = session.computeVisibleStats(1, view, false);
-    if (s0) {
-      const pad0 = Math.max((s0.max - s0.min) * 0.15, 0.04);
-      yrange = [s0.min - pad0, s0.max + pad0];
-      $('ymin').value = yrange[0].toFixed(4);
-      $('ymax').value = yrange[1].toFixed(4);
-    }
-    if (s1) {
-      const pad1 = Math.max((s1.max - s1.min) * 0.12, 0.04);
-      yrangeCh2Dual = [s1.min - pad1, s1.max + pad1];
-    }
-    await runWithPlotLock(() =>
-      Plotly.relayout('plot', {
-        'yaxis.range': yrange,
-        'yaxis.autorange': false,
-        'yaxis3.range': yrangeCh2Dual,
-        'yaxis3.autorange': false
-      })
-    );
-    return;
-  }
 
   const targetChannels =
     channelIndex !== undefined
@@ -1595,7 +1530,6 @@ function updateMetadataAndHeader() {
     ? `Active Roles: CH1 = ${getChannelRoleLabelText(eff[0], 'en')} · CH2 = ${getChannelRoleLabelText(eff[1], 'en')} (${rs.reasons[0]})`
     : `Aktif Roller: CH1 = ${getChannelRoleLabelText(eff[0], 'tr')} · CH2 = ${getChannelRoleLabelText(eff[1], 'tr')} (${rs.reasons[0]})`;
 
-  updateAxisToggleLabel();
   updateProductSummary();
   updateCompactSummaryStrip();
 }
@@ -2267,10 +2201,6 @@ async function switchTab(tabName) {
             rel['yaxis2.range'] = y2range;
             rel['yaxis2.autorange'] = false;
           }
-          if ($('upperAxisMode').value === 'dual') {
-            rel['yaxis3.range'] = yrangeCh2Dual;
-            rel['yaxis3.autorange'] = false;
-          }
           await Plotly.relayout(p, rel);
         });
       }
@@ -2388,11 +2318,6 @@ function attachCustomPlotMouseInteractions(plotEl) {
           relayoutPayload['yaxis.autorange'] = false;
           relayoutPayload['yaxis.tickmode'] = 'auto';
           relayoutPayload['yaxis.dtick'] = null;
-          if ($('upperAxisMode').value === 'dual') {
-            yrangeCh2Dual = scaleRangeAtFraction(yrangeCh2Dual, geo.uy, factor, null, 1e-4);
-            relayoutPayload['yaxis3.range'] = yrangeCh2Dual;
-            relayoutPayload['yaxis3.autorange'] = false;
-          }
         }
       }
 
@@ -2446,13 +2371,6 @@ function attachCustomPlotMouseInteractions(plotEl) {
       $('ymax').value = yrange[1].toFixed(4);
       update['yaxis.range'] = yrange;
       update['yaxis.autorange'] = false;
-      if ($('upperAxisMode').value === 'dual') {
-        const y3Span = panState.startYDual[1] - panState.startYDual[0];
-        const dy3 = (dyPx / panState.yLen) * y3Span;
-        yrangeCh2Dual = [panState.startYDual[0] + dy3, panState.startYDual[1] + dy3];
-        update['yaxis3.range'] = yrangeCh2Dual;
-        update['yaxis3.autorange'] = false;
-      }
     }
 
     await runWithPlotLock(() => Plotly.relayout(plotEl, update));
@@ -2505,7 +2423,6 @@ function attachCustomPlotMouseInteractions(plotEl) {
           startView: [...view],
           targetPanel: geo.targetPanel,
           startY: geo.targetPanel === 'lower' ? [...curY2] : [...yrange],
-          startYDual: [...yrangeCh2Dual],
           xLen: Math.max(1, geo.xa._length),
           yLen: Math.max(1, geo.activeYa._length)
         };
@@ -2686,12 +2603,6 @@ function ensurePlotListeners() {
       yrange = [Number(e['yaxis.range'][0]), Number(e['yaxis.range'][1])];
       $('ymin').value = yrange[0].toFixed(4);
       $('ymax').value = yrange[1].toFixed(4);
-    }
-
-    if (e['yaxis3.range[0]'] !== undefined && e['yaxis3.range[1]'] !== undefined) {
-      yrangeCh2Dual = [Number(e['yaxis3.range[0]']), Number(e['yaxis3.range[1]'])];
-    } else if (Array.isArray(e['yaxis3.range'])) {
-      yrangeCh2Dual = [Number(e['yaxis3.range'][0]), Number(e['yaxis3.range'][1])];
     }
 
     if (e['yaxis2.autorange']) {
@@ -2913,11 +2824,6 @@ async function loadRecording(recording) {
   const pad = Math.max((hi - lo) * 0.06, 0.04);
   yrange = [lo - pad, hi + pad];
 
-  if (s1) {
-    const pad1 = Math.max((s1.max - s1.min) * 0.08, 0.04);
-    yrangeCh2Dual = [s1.min - pad1, s1.max + pad1];
-  }
-
   $('ymin').value = yrange[0].toFixed(4);
   $('ymax').value = yrange[1].toFixed(4);
 
@@ -2986,7 +2892,6 @@ export async function initApp() {
     reportModalLang = appLang;
     applyStaticUiTranslations(appLang);
     renderRefProfileOptions($('refProfileSelect') ? $('refProfileSelect').value : '');
-    updateAxisToggleLabel();
     if (syncHelp && helpController) {
       helpController.setLanguage(appLang, { notify: false });
     }
@@ -3183,15 +3088,6 @@ export async function initApp() {
     $('scanSustainedMv').value = String(preset.sustainedRippleMinMv);
   };
 
-  // Instant Axis Mode Toggle in Tab 1 Subbar
-  $('axisModeToggleBtn').onclick = async () => {
-    $('upperAxisMode').value = $('upperAxisMode').value === 'dual' ? 'shared' : 'dual';
-    updateAxisToggleLabel();
-    await refreshPlotPreservingViewport();
-    await fitY();
-    persistSettings();
-  };
-
   // Selected Region Card Buttons
   $('candCardCloseBtn').onclick = () => showCandidateCard(null);
   $('candCardGoFindingsBtn').onclick = () => switchTab('findings');
@@ -3274,8 +3170,6 @@ export async function initApp() {
   $('nextClue').onclick = () => stepClue(1);
 
   $('autoY').onclick = () => fitY();
-  $('ch1Y').onclick = () => fitY(0);
-  $('ch2Y').onclick = () => fitY(1);
   $('applyY').onclick = () => {
     const a = Number($('ymin').value);
     const b = Number($('ymax').value);
@@ -3292,12 +3186,6 @@ export async function initApp() {
   };
 
   // Instant Setting Live Updates
-  $('upperAxisMode').onchange = async () => {
-    updateAxisToggleLabel();
-    await refreshPlotPreservingViewport();
-    await fitY();
-    persistSettings();
-  };
   $('lowerMode').onchange = () => {
     y2range = null;
     refreshPlotPreservingViewport();

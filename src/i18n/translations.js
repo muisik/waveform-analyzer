@@ -797,8 +797,6 @@ export const UI_I18N = Object.freeze({
     badgeDemo: 'Örnek Fixture',
     badgeWork: 'Çalışma Dosyası',
     badgeWaiting: 'Dosya Bekleniyor',
-    convPrefix: 'Dönüşüm',
-    convCsvVerified: 'CSV doğrulamalı',
 
     // Tab 1 subbar
     resetBtn: '⟲ Tüm Kayıt',
@@ -887,24 +885,19 @@ export const UI_I18N = Object.freeze({
     exportNotesBtn: '⬇ Not / Bulgu CSV İndir',
 
     // Tab 3 Info
-    flagsHeading: 'Kare Sınırları, Ölçek Değişiklikleri ve Zaman Sayacı Farkları',
-    thFlagTrans: 'Kare geçişi',
-    thFlagTime: 'REC zaman damgası',
-    thFlagFinding: 'Bulgu',
-    calVerifyHeading: 'Gerilim Dönüşümü Doğrulaması ve Dışa Aktarma',
-    csvCrossLabel: 'Eşlikçi CSV Çapraz Doğrulaması',
-    exportScopeLabel: 'Kapsam',
-    rawExportBtn: '⬇ Ham Kod + Gerilim CSV İndir',
-    exportNotesTab3Btn: '⬇ İnceleme Notları CSV İndir',
-    sampleInspHeading: 'Ham Örnek ve ADC Çift Denetçisi',
+    sampleInspHeading: 'Ham Örnek ve ADC Denetçisi',
     frameLabel: 'Kare',
     prevFrameBtn: '◀ Kare',
-    gotoFrameBtn: 'Kareye Git',
+    gotoFrameBtn: 'Git',
     nextFrameBtn: 'Kare ▶',
     prevBlockBtn: '◀ Blok',
     nextBlockBtn: 'Blok ▶',
+    prevNotableBlockBtn: '◀ Sapmalı',
+    nextNotableBlockBtn: 'Sapmalı ▶',
+    prevNotableBlockTitle: 'Bu sekmeden çıkmadan önceki yüksek sapmalı bloka git',
+    nextNotableBlockTitle: 'Bu sekmeden çıkmadan sonraki yüksek sapmalı bloka git',
     onlyNotableLabel: 'Yalnızca yüksek sapmalı örnekler',
-    pairOrderDisclaimer: 'UNI-T .REC kayıtlarındaki ardışık çiftlerin min/max zarfı olup olmadığı kesinleşmediğinden ham sıra olduğu gibi korunur.',
+    sampleInspectorHint: 'Kare, Blok ve Sapmalı tuşları bu sekmede gezinir; bir satıra tıkladığınızda o örneği İnceleme grafiğinde açar. A / B tuşları sekmeden çıkmadan imleç bırakır.',
     thSiPoint: 'Kare · Nokta #',
     thSiNom: 'Nominal (s)',
     thSiCh1Code: 'CH1 Ham Kod',
@@ -984,10 +977,6 @@ export const UI_I18N = Object.freeze({
         sustained_high_ripple: 'Sürekli Taban Dalgalanması',
         adc_saturation: 'ADC Ölçüm Sınırı'
       },
-      exportScope: {
-        all: 'Tüm kayıt',
-        visible: 'Görünür aralık'
-      },
       roleCh: {
         auto: 'Otomatik Öneri',
         noise: 'Noise Kanalı',
@@ -1053,8 +1042,6 @@ export const UI_I18N = Object.freeze({
     badgeDemo: 'Sample Fixture',
     badgeWork: 'Working File',
     badgeWaiting: 'Waiting for File',
-    convPrefix: 'Conversion',
-    convCsvVerified: 'CSV cross-checked',
 
     // Tab 1 subbar
     resetBtn: '⟲ Full Span',
@@ -1143,24 +1130,19 @@ export const UI_I18N = Object.freeze({
     exportNotesBtn: '⬇ Download Notes & Findings CSV',
 
     // Tab 3 Info
-    flagsHeading: 'Frame Boundaries, Scale Changes & Timestamp Gaps',
-    thFlagTrans: 'Frame transition',
-    thFlagTime: 'REC timestamp',
-    thFlagFinding: 'Observation',
-    calVerifyHeading: 'Voltage Conversion Verification & Data Export',
-    csvCrossLabel: 'Companion CSV Cross-Check',
-    exportScopeLabel: 'Scope',
-    rawExportBtn: '⬇ Download Raw Code + Voltage CSV',
-    exportNotesTab3Btn: '⬇ Download Notes CSV',
-    sampleInspHeading: 'Raw Sample & ADC Pair Inspector',
+    sampleInspHeading: 'Raw Sample & ADC Inspector',
     frameLabel: 'Frame',
     prevFrameBtn: '◀ Frame',
-    gotoFrameBtn: 'Go to Frame',
+    gotoFrameBtn: 'Go',
     nextFrameBtn: 'Frame ▶',
     prevBlockBtn: '◀ Block',
     nextBlockBtn: 'Block ▶',
+    prevNotableBlockBtn: '◀ Notable',
+    nextNotableBlockBtn: 'Notable ▶',
+    prevNotableBlockTitle: 'Jump to previous high-deviation block without leaving this tab',
+    nextNotableBlockTitle: 'Jump to next high-deviation block without leaving this tab',
     onlyNotableLabel: 'High-deviation samples only',
-    pairOrderDisclaimer: 'Consecutive pairs in UNI-T .REC files are preserved in original order because min/max envelope pairing is unconfirmed.',
+    sampleInspectorHint: 'Frame, Block, and Notable controls navigate inside this tab; click any row to open that sample on the Review plot. A / B buttons set cursors without leaving this tab.',
     thSiPoint: 'Frame · Sample #',
     thSiNom: 'Nominal (s)',
     thSiCh1Code: 'CH1 Raw Code',
@@ -1239,10 +1221,6 @@ export const UI_I18N = Object.freeze({
         prolonged_instability: 'Prolonged Noise Elevation',
         sustained_high_ripple: 'Sustained Baseline Ripple',
         adc_saturation: 'ADC Rail Limit'
-      },
-      exportScope: {
-        all: 'Full recording',
-        visible: 'Visible range'
       },
       roleCh: {
         auto: 'Auto Suggest',

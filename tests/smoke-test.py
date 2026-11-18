@@ -483,18 +483,45 @@ def run_browser_smoke_tests():
         assert all_rows >= prio_rows and prio_rows >= 1, f"All findings ({all_rows}) must >= prioritized ({prio_rows})"
         Select(driver.find_element(By.ID, "candFilterTier")).select_by_value("priority")
 
-        # Switch to Tab 3 (Kayıt Bilgileri) -> verify metadata & sample inspector & notes
+        # Switch to Tab 3 (Kayıt Bilgileri) -> verify 5 summary cards, removed clutter panels/convBadge, local navigation stays in Tab 3, and row click jumps to Tab 1
         driver.find_element(By.ID, "tabBtnInfo").click()
         time.sleep(0.2)
         assert driver.find_element(By.ID, "tabInfo").is_displayed()
+        assert driver.execute_script("return !document.getElementById('convBadge') && !document.getElementById('flags') && !document.getElementById('csvCheckFile') && !document.getElementById('rawExport');"), "Removed convBadge & left/right Tab 3 panels must be absent"
         assert "SAMPLE_NOISY.rec" in driver.find_element(By.ID, "meta").text
+        assert len(driver.find_elements(By.CSS_SELECTOR, "#meta .metric")) == 5, "Tab 3 must preserve the 5 summary cards"
         assert len(driver.find_elements(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr")) >= 1
+
+        # Clicking Kare / Blok / Sapmalı / A / B buttons inside Tab 3 MUST keep user on Tab 3!
+        title_before = driver.find_element(By.ID, "sampleInspectorTitle").text
+        driver.find_element(By.ID, "nextBlock").click()
+        time.sleep(0.1)
+        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "nextBlock in Tab 3 must NOT jump to graph tab"
+        driver.find_element(By.ID, "nextFrame").click()
+        time.sleep(0.1)
+        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "nextFrame in Tab 3 must NOT jump to graph tab"
+        driver.find_element(By.ID, "nextNotableBlockBtn").click()
+        time.sleep(0.1)
+        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "nextNotableBlockBtn in Tab 3 must NOT jump to graph tab"
+        assert driver.find_element(By.ID, "sampleInspectorTitle").text != title_before or "sapmalı" in driver.find_element(By.ID, "sampleInspectorPeakBadge").text
+        driver.find_element(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr.sample-row button").click()
+        time.sleep(0.1)
+        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "Setting A/B cursor in Tab 3 must stay on Tab 3"
 
         # Return to Tab 1 -> verify X zoom preserved identically
         driver.find_element(By.ID, "tabBtnReview").click()
         time.sleep(0.3)
         x_after_tabs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         assert abs(x_after_tabs[0] - x_zoomed[0]) < 1e-6 and abs(x_after_tabs[1] - x_zoomed[1]) < 1e-6, "Tab switches must preserve X zoom"
+
+        # Now click an actual sample row inside Tab 3 -> MUST navigate cleanly to Tab 1 centered at that sample!
+        driver.find_element(By.ID, "tabBtnInfo").click()
+        time.sleep(0.15)
+        driver.find_element(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr.sample-row td").click()
+        time.sleep(0.4)
+        assert driver.find_element(By.ID, "tabReview").is_displayed(), "Clicking a sample row in Tab 3 must jump to Review waveform plot"
+        driver.find_element(By.ID, "cursorClearBtn").click()
+        time.sleep(0.1)
 
         # Reset full view & verify clicking on a highlighted translucent band zooms into that region!
         driver.find_element(By.ID, "reset").click()

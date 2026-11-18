@@ -27,7 +27,6 @@ import {
 } from '../model/profiles.js';
 import { locateByNominalX } from '../time/nominal-axis.js';
 import { createRecordingSession } from '../model/recording.js';
-import { exportMeasurementsCSV } from '../export/measurements.js';
 import { exportAnnotationsCSV } from '../export/annotations.js';
 import {
   buildEvidenceModel,
@@ -42,7 +41,6 @@ import {
   UI_I18N,
   normalizeLang,
   getChannelRoleLabelText,
-  getConversionStatusLabelText,
   getLowerModeMeta,
   formatPassCountLabelText
 } from '../i18n/translations.js';
@@ -360,7 +358,6 @@ function applyStaticUiTranslations(lang) {
     syncSelectOptions('candFilterTier', tr.options.candFilterTier);
     syncSelectOptions('candFilterCh', tr.options.candFilterCh);
     syncSelectOptions('candFilterCat', tr.options.candFilterCat);
-    syncSelectOptions('exportScope', tr.options.exportScope);
     syncSelectOptions('roleCh1', tr.options.roleCh);
     syncSelectOptions('roleCh2', tr.options.roleCh);
     syncSelectOptions('scanModeSelect', tr.options.scanModeSelect);
@@ -1660,30 +1657,61 @@ async function stepClue(delta) {
 
 function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNumber = null) {
   if (!session) return;
-  inspectedNeighborhood = { frameIndex, startSampleIndex, count, peakSampleNumber };
+  const totalFrames = session.recording.frames.length;
+  const clampedFrame = Math.max(0, Math.min(totalFrames - 1, frameIndex));
+  const frameLen = Math.max(1, session.values[0][clampedFrame].length);
+  const bs = Math.max(1, session.blockSize);
+  const clampedStart = Math.max(0, Math.min(Math.max(0, frameLen - 1), startSampleIndex));
+  inspectedNeighborhood = { frameIndex: clampedFrame, startSampleIndex: clampedStart, count, peakSampleNumber };
+  if ($('frame')) $('frame').value = clampedFrame + 1;
 
-  const rows = session.getSampleNeighborhood(frameIndex, startSampleIndex, count);
+  const scroller = $('sampleInspectorScroll');
+  const prevScrollTop = scroller ? scroller.scrollTop : 0;
+
+  const rows = session.getSampleNeighborhood(clampedFrame, clampedStart, count);
   const onlyNotable = $('onlyNotableSamples').checked;
   const tbody = $('sampleInspectorTable').querySelector('tbody');
   tbody.replaceChildren();
 
   const isEn = appLang === 'en';
-  const sEnd = startSampleIndex + rows.length;
-  $('sampleInspectorTitle').textContent =
-    `${isEn ? 'Frame' : 'Kare'} ${frameIndex + 1} · ${isEn ? 'Samples' : 'Noktalar'} #${startSampleIndex + 1}–${sEnd}` +
-    (peakSampleNumber ? ` (${isEn ? 'Selected Sample' : 'Seçili Nokta'}: #${peakSampleNumber})` : '');
+  const totalBlocks = Math.max(1, Math.ceil(frameLen / bs));
+  const curBlock = Math.floor(clampedStart / bs) + 1;
+  const sEnd = clampedStart + rows.length;
+  $('sampleInspectorTitle').textContent = isEn
+    ? `Frame ${clampedFrame + 1}/${totalFrames} · Block ${curBlock}/${totalBlocks} · Samples #${clampedStart + 1}–${sEnd}` +
+      (peakSampleNumber ? ` (Peak #${peakSampleNumber})` : '')
+    : `Kare ${clampedFrame + 1}/${totalFrames} · Blok ${curBlock}/${totalBlocks} · Noktalar #${clampedStart + 1}–${sEnd}` +
+      (peakSampleNumber ? ` (Seçili #${peakSampleNumber})` : '');
+
+  let maxRes0 = 0;
+  let maxRes1 = 0;
+  let notableCnt = 0;
+  for (const r of rows) {
+    if (r.ch1ResMv !== null) maxRes0 = Math.max(maxRes0, Math.abs(r.ch1ResMv));
+    if (r.ch2ResMv !== null) maxRes1 = Math.max(maxRes1, Math.abs(r.ch2ResMv));
+    if (r.isNotable) notableCnt++;
+  }
+  const peakBadge = $('sampleInspectorPeakBadge');
+  if (peakBadge) {
+    peakBadge.className = notableCnt > 0 ? 'badge badge-warn' : 'badge badge-muted';
+    peakBadge.textContent = isEn
+      ? `CH1 Max ±${maxRes0.toFixed(0)} mV · CH2 Max ±${maxRes1.toFixed(0)} mV · ${notableCnt} high-dev`
+      : `CH1 Maks ±${maxRes0.toFixed(0)} mV · CH2 Maks ±${maxRes1.toFixed(0)} mV · ${notableCnt} sapmalı`;
+  }
 
   const filteredRows = onlyNotable ? rows.filter(r => r.isNotable || r.sampleNumber === peakSampleNumber) : rows;
   const fPref = isEn ? 'F' : 'K';
+  const rowTip = isEn ? 'Click row to open this sample on the Review waveform plot' : 'Bu örneği İnceleme grafiğinde açmak için satıra tıklayın';
 
   for (const r of filteredRows) {
+    const isCurA = Boolean(cursorA && cursorA.frameIndex === clampedFrame && cursorA.sampleIndex === r.sampleIndex);
+    const isCurB = Boolean(cursorB && cursorB.frameIndex === clampedFrame && cursorB.sampleIndex === r.sampleIndex);
     const tr = document.createElement('tr');
-    if (r.isNotable || r.sampleNumber === peakSampleNumber) {
-      tr.className = 'notable-sample';
-    }
-    if (r.sampleNumber === peakSampleNumber) {
-      tr.style.fontWeight = '700';
-    }
+    tr.className = 'sample-row';
+    if (r.isNotable) tr.classList.add('notable-sample');
+    if (r.sampleNumber === peakSampleNumber || isCurA || isCurB) tr.classList.add('selected-sample');
+    if (r.sampleNumber === peakSampleNumber) tr.style.fontWeight = '700';
+    tr.title = rowTip;
 
     tr.insertCell().textContent = `${fPref}${r.frameNumber} · #${r.sampleNumber}`;
     tr.insertCell().textContent = `${r.nominalTimeSec.toFixed(6)} s`;
@@ -1705,35 +1733,43 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
 
     const tdCur = tr.insertCell();
     const btnA = document.createElement('button');
-    btnA.className = 'sm';
+    btnA.className = 'sm' + (isCurA ? ' active-mode' : '');
+    btnA.type = 'button';
     btnA.textContent = 'A';
-    btnA.onclick = async () => {
+    btnA.title = isEn ? 'Place Cursor A without leaving tab' : 'Sekmeden çıkmadan A imlecini koy';
+    btnA.onclick = async e => {
+      e.stopPropagation();
       const chToUse = visibleChannels[1] ? 1 : 0;
-      cursorA = session.inspectPoint(chToUse, frameIndex, r.sampleIndex);
+      cursorA = session.inspectPoint(chToUse, clampedFrame, r.sampleIndex);
       updateCursorReadout();
-      if (activeTab === 'review') {
-        await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
-      } else {
-        plotDirty = true;
-      }
+      plotDirty = true;
+      renderSampleInspector(clampedFrame, clampedStart, count, peakSampleNumber);
     };
 
     const btnB = document.createElement('button');
-    btnB.className = 'sm';
+    btnB.className = 'sm' + (isCurB ? ' active-mode' : '');
+    btnB.type = 'button';
     btnB.style.marginLeft = '4px';
     btnB.textContent = 'B';
-    btnB.onclick = async () => {
+    btnB.title = isEn ? 'Place Cursor B without leaving tab' : 'Sekmeden çıkmadan B imlecini koy';
+    btnB.onclick = async e => {
+      e.stopPropagation();
       const chToUse = visibleChannels[1] ? 1 : 0;
-      cursorB = session.inspectPoint(chToUse, frameIndex, r.sampleIndex);
+      cursorB = session.inspectPoint(chToUse, clampedFrame, r.sampleIndex);
       updateCursorReadout();
-      if (activeTab === 'review') {
-        await Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() });
-      } else {
-        plotDirty = true;
-      }
+      plotDirty = true;
+      renderSampleInspector(clampedFrame, clampedStart, count, peakSampleNumber);
     };
 
     tdCur.append(btnA, btnB);
+    tr.onclick = async () => {
+      const w = session.windows[clampedFrame];
+      const blkStart = Math.floor(r.sampleIndex / bs) * bs;
+      const blkEnd = Math.min(frameLen - 1, blkStart + bs - 1);
+      const startX = w.start + ((w.end - w.start) * blkStart) / frameLen;
+      const endX = w.start + ((w.end - w.start) * (blkEnd + 1)) / frameLen;
+      await zoomToBlock(clampedFrame + 1, blkStart + 1, blkEnd + 1, startX, endX, undefined, r.sampleNumber);
+    };
     tbody.append(tr);
   }
 
@@ -1741,24 +1777,93 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
     const tr = tbody.insertRow();
     const td = tr.insertCell();
     td.colSpan = 11;
-    td.textContent = appLang === 'en' ? 'No samples match filter in this block.' : 'Bu blokta filtreye uyan örnek yok.';
+    td.textContent = appLang === 'en'
+      ? 'No high-deviation samples in this block. Click "Notable ▶" or uncheck filter.'
+      : 'Bu blokta yüksek sapmalı örnek yok. "Sapmalı ▶" tuşuyla doğrudan sapmalı bloka geçebilirsiniz.';
   }
+  if (scroller) scroller.scrollTop = prevScrollTop;
 }
 
-function updateConversionStatusSummary() {
-  if (!session || !$('calStatusSummary')) return;
-  const isEn = appLang === 'en';
-  const f = session.recording.frames && session.recording.frames[0];
-  const params = session.frameConversionParams && session.frameConversionParams[0] && session.frameConversionParams[0][0];
-  if (!f || session.recording.kind === 'CSV' || !params || params.step === null) {
-    $('calStatusSummary').textContent = isEn
-      ? 'CSV recordings store direct physical voltage values; raw ADC code conversion is not applied.'
-      : 'CSV kaydı doğrudan fiziksel gerilim değerleri içerir; ham ADC kodu dönüşümü uygulanmaz.';
-    return;
+function inspectFrameInTab3(frameIdx) {
+  if (!session) return;
+  const idx = Math.max(0, Math.min(session.recording.frames.length - 1, frameIdx));
+  renderSampleInspector(idx, 0, session.blockSize, null);
+}
+
+function stepBlockInTab3(delta) {
+  if (!session) return;
+  const frames = session.recording.frames;
+  const totalFrames = frames.length;
+  const bs = Math.max(1, session.blockSize);
+  let fi = Math.max(0, Math.min(totalFrames - 1, inspectedNeighborhood.frameIndex));
+  let frameLen = Math.max(1, session.values[0][fi].length);
+  let si = Math.floor(Math.max(0, Math.min(frameLen - 1, inspectedNeighborhood.startSampleIndex)) / bs) * bs;
+
+  if (delta >= 0) {
+    if (si + bs < frameLen) {
+      si += bs;
+    } else if (fi + 1 < totalFrames) {
+      fi += 1;
+      si = 0;
+    } else {
+      fi = 0;
+      si = 0;
+    }
+  } else if (si - bs >= 0) {
+    si -= bs;
+  } else if (fi > 0) {
+    fi -= 1;
+    frameLen = Math.max(1, session.values[0][fi].length);
+    si = Math.max(0, Math.floor((frameLen - 1) / bs) * bs);
+  } else {
+    fi = totalFrames - 1;
+    frameLen = Math.max(1, session.values[0][fi].length);
+    si = Math.max(0, Math.floor((frameLen - 1) / bs) * bs);
   }
-  $('calStatusSummary').textContent = isEn
-    ? `Active REC scale conversion: 1 step = ${params.step} mV (${getConversionStatusLabelText(params.status, 'en')})`
-    : `Aktif REC ölçek dönüşümü: 1 adım = ${params.step} mV (${getConversionStatusLabelText(params.status, 'tr')})`;
+  renderSampleInspector(fi, si, bs, null);
+}
+
+function stepNotableBlockInTab3(delta) {
+  if (!session) return;
+  const blocks0 = session.blockMetrics && session.blockMetrics[0];
+  const blocks1 = session.blockMetrics && session.blockMetrics[1];
+  const totalBlocks = blocks0 ? blocks0.length : 0;
+  if (!totalBlocks) return;
+
+  const bs = Math.max(1, session.blockSize);
+  const curFi = inspectedNeighborhood.frameIndex;
+  const curSi = Math.floor(inspectedNeighborhood.startSampleIndex / bs) * bs;
+  let curIdx = blocks0.findIndex(b => b.frameIndex === curFi && Math.abs(b.startSampleIndex - curSi) < bs);
+  if (curIdx < 0) curIdx = 0;
+
+  const ch0Base = session.candidateScan?.channelBaselines?.[0];
+  const ch1Base = session.candidateScan?.channelBaselines?.[1];
+  const thr0 = Math.max(ch0Base?.typicalStepMv ? ch0Base.typicalStepMv * 2.2 : 100, 50);
+  const thr1 = Math.max(ch1Base?.typicalStepMv ? ch1Base.typicalStepMv * 2.2 : 100, 50);
+
+  for (let step = 1; step <= totalBlocks; step++) {
+    const idx = (curIdx + delta * step + totalBlocks * 2) % totalBlocks;
+    const b0 = blocks0[idx];
+    const b1 = blocks1 ? blocks1[idx] : null;
+    if ((b0 && b0.maxAbsQuadResMv < thr0 && (!b1 || b1.maxAbsQuadResMv < thr1))) {
+      continue;
+    }
+    const rows = session.getSampleNeighborhood(b0.frameIndex, b0.startSampleIndex, bs);
+    let peakRow = null;
+    let peakScore = -1;
+    for (const r of rows) {
+      if (!r.isNotable) continue;
+      const sc = Math.max(Math.abs(r.ch1ResMv || 0), Math.abs(r.ch2ResMv || 0));
+      if (sc > peakScore) {
+        peakScore = sc;
+        peakRow = r;
+      }
+    }
+    if (peakRow) {
+      renderSampleInspector(b0.frameIndex, b0.startSampleIndex, bs, peakRow.sampleNumber);
+      return;
+    }
+  }
 }
 
 function updateMetadataAndHeader() {
@@ -1777,19 +1882,6 @@ function updateMetadataAndHeader() {
     srcBadge.textContent = tr.badgeWork;
   }
 
-  const convBadge = $('convBadge');
-  convBadge.style.display = 'inline-flex';
-  const fPref = isEn ? 'F' : 'K';
-  if (rec.kind === 'CSV') {
-    convBadge.textContent = `${tr.convPrefix}: csv_voltage`;
-  } else if (session.calibrationOverrides.size > 0) {
-    convBadge.textContent = `${tr.convPrefix}: manual_unverified`;
-  } else if (session.crossCheckReport && session.crossCheckReport.verified) {
-    convBadge.textContent = `${tr.convPrefix}: ${tr.convCsvVerified} (${fPref}${session.crossCheckReport.matchedFrameNumber})`;
-  } else {
-    convBadge.textContent = `${tr.convPrefix}: file_metadata_inferred`;
-  }
-
   const counts = session.candidateScan.priorityCounts || { high: 0, medium: 0, low: 0, total: 0 };
   const prioCount = counts.high + counts.medium;
   const totalNavCount = prioCount + marks.length;
@@ -1798,24 +1890,6 @@ function updateMetadataAndHeader() {
     $('tabBtnFindings').title = isEn
       ? `${prioCount} prioritized / ${counts.total} total findings · ${marks.length} manual marks`
       : `${prioCount} öncelikli / ${counts.total} toplam bulgu · ${marks.length} manuel işaret`;
-  }
-
-  const ccEl = $('crossCheckInfo');
-  if (session.crossCheckReport) {
-    const r = session.crossCheckReport;
-    if (r.verified) {
-      ccEl.style.color = '#166534';
-      ccEl.textContent = isEn
-        ? `✓ CSV Cross-Check: All ${r.totalPointCount.toLocaleString(loc)} samples in Frame ${r.matchedFrameNumber} match CSV identically (max diff: ${r.maxAbsDiffV.toExponential(2)} V ≤ 1e-9 V).`
-        : `✓ CSV Çapraz Doğrulama: Kare ${r.matchedFrameNumber} içindeki ${r.totalPointCount.toLocaleString(loc)} değerin tamamı CSV ile eşleşti (maks. fark: ${r.maxAbsDiffV.toExponential(2)} V ≤ 1e-9 V).`;
-    } else {
-      ccEl.style.color = '#9a3412';
-      ccEl.textContent = isEn
-        ? `⚠ Loaded CSV did not match this REC within 1e-9 V (closest: Frame ${r.bestFrameNumber}, max diff: ${r.maxAbsDiffV.toFixed(4)} V).`
-        : `⚠ Yüklenen CSV bu REC kaydıyla 1e-9 V toleransta tam eşleşmedi (en yakın: Kare ${r.bestFrameNumber}, maks. fark: ${r.maxAbsDiffV.toFixed(4)} V).`;
-    }
-  } else {
-    ccEl.textContent = '';
   }
 
   const metaEl = $('meta');
@@ -2556,39 +2630,6 @@ function renderFindingsTab() {
   }
 }
 
-function renderFlagsTable() {
-  if (!session) return;
-  const isEn = appLang === 'en';
-  const tb = $('flags').querySelector('tbody');
-  tb.replaceChildren();
-
-  for (const f of session.flags) {
-    const tr = document.createElement('tr');
-    for (const val of [`${f.fromFrameNumber} → ${f.toFrameNumber}`, `${f.t.toFixed(3)} s`, f.notes.join(' · ')]) {
-      const td = document.createElement('td');
-      td.textContent = val;
-      tr.append(td);
-    }
-    const td = document.createElement('td');
-    const b = document.createElement('button');
-    b.className = 'sm';
-    b.textContent = isEn ? 'Jump to Boundary' : 'Geçişe Git';
-    b.onclick = () => zoomFrame(f.i, true);
-    td.append(b);
-    tr.append(td);
-    tb.append(tr);
-  }
-
-  if (!session.flags.length) {
-    const tr = tb.insertRow();
-    const td = tr.insertCell();
-    td.colSpan = 4;
-    td.textContent = isEn
-      ? 'No vertical scale (V/div), offset, or timestamp gap changes detected between frames.'
-      : 'Kareler arasında dikey ölçek (V/div), ofset veya zaman sayacı boşluğu saptanmadı.';
-  }
-}
-
 function refreshPlotOrMarkDirty() {
   if (activeTab === 'review') {
     void runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
@@ -3275,9 +3316,7 @@ async function loadRecording(recording) {
   $('roleCh1').value = 'auto';
   $('roleCh2').value = 'auto';
 
-  updateConversionStatusSummary();
   updateMetadataAndHeader();
-  renderFlagsTable();
   renderFindingsTab();
   updateCursorReadout();
   if ($('hoverReadout')) {
@@ -3375,9 +3414,7 @@ export async function initApp() {
           marks.find(m => m.id === selectedCandidate.id) ||
           selectedCandidate;
       }
-      updateConversionStatusSummary();
       updateMetadataAndHeader();
-      renderFlagsTable();
       renderFindingsTab();
       updateCursorReadout();
       showCandidateCard(selectedCandidate);
@@ -3492,7 +3529,6 @@ export async function initApp() {
       $('roleCh1').value = 'auto';
       $('roleCh2').value = 'auto';
       await applyAllSettingsFromModal();
-      updateConversionStatusSummary();
     }
     await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, syncHelp: true, force: true });
   };
@@ -3801,7 +3837,7 @@ export async function initApp() {
     }
   };
 
-  // Scope Navigation Controls
+  // Tab 3 Local Sample Inspector Controls (strictly stay inside Tab 3; row click navigates to Review plot)
   $('reset').onclick = async () => {
     if (!session) return;
     showCandidateCard(null);
@@ -3809,11 +3845,21 @@ export async function initApp() {
     await zoomX(session.extent[0], session.extent[1], null);
     await fitY();
   };
-  $('goto').onclick = () => zoomFrame(Number($('frame').value) - 1);
-  $('prevFrame').onclick = () => zoomFrame(Number($('frame').value) - 2);
-  $('nextFrame').onclick = () => zoomFrame(Number($('frame').value));
-  $('prevBlock').onclick = () => stepBlock(-1);
-  $('nextBlock').onclick = () => stepBlock(1);
+  $('goto').onclick = () => inspectFrameInTab3(Number($('frame').value) - 1);
+  if ($('frame')) {
+    $('frame').addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        inspectFrameInTab3(Number($('frame').value) - 1);
+      }
+    });
+  }
+  $('prevFrame').onclick = () => inspectFrameInTab3(inspectedNeighborhood.frameIndex - 1);
+  $('nextFrame').onclick = () => inspectFrameInTab3(inspectedNeighborhood.frameIndex + 1);
+  $('prevBlock').onclick = () => stepBlockInTab3(-1);
+  $('nextBlock').onclick = () => stepBlockInTab3(1);
+  if ($('prevNotableBlockBtn')) $('prevNotableBlockBtn').onclick = () => stepNotableBlockInTab3(-1);
+  if ($('nextNotableBlockBtn')) $('nextNotableBlockBtn').onclick = () => stepNotableBlockInTab3(1);
   $('prevClue').onclick = () => stepClue(-1);
   $('nextClue').onclick = () => stepClue(1);
 
@@ -3906,24 +3952,6 @@ export async function initApp() {
     await runWithPlotLock(() =>
       Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
     );
-  };
-
-  // Companion CSV Cross-Check Input in Tab 3
-  $('csvCheckFile').onchange = async e => {
-    const f = e.target.files[0];
-    if (!f || !session) return;
-    try {
-      $('err').textContent = '';
-      const csvRec = parseCSV(await f.text(), f.name, { isDemo: false });
-      session.setCompanionCSV(csvRec);
-      updateConversionStatusSummary();
-      updateMetadataAndHeader();
-      renderFindingsTab();
-      await refreshPlotPreservingViewport();
-    } catch (err) {
-      $('err').textContent =
-        appLang === 'en' ? `CSV validation error: ${err.message}` : `CSV doğrulama hatası: ${err.message}`;
-    }
   };
 
   // Unified Marking & Annotations (Point if 1 cursor, Interval if A&B, Visible View if none; syncs plot + report + list)
@@ -4102,23 +4130,7 @@ export async function initApp() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  $('export').onclick = triggerNotesExport;
   $('exportNotesBtn').onclick = triggerNotesExport;
-
-  $('rawExport').onclick = () => {
-    if (!session) return;
-    const scope = $('exportScope').value;
-    const csvContent = exportMeasurementsCSV(session, {
-      nominalRange: scope === 'visible' ? view : null
-    });
-    const suffix = scope === 'visible' ? '_gorunur_aralik_measurements.csv' : '_measurements.csv';
-    const url = URL.createObjectURL(new Blob([csvContent], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = session.recording.name.replace(/\.[^.]+$/, '') + suffix;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
 
   // Tab 1 Compact Evidence Export Dropdown (Visible PNG, Selected PNG, Full PNG, Selected 1-Page PDF)
   const exportMenuBtn = $('exportMenuBtn');

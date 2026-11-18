@@ -1083,10 +1083,9 @@ input[type="number"] {
   margin-top: 2px;
 }
 
-.two-col-panels {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.sample-inspector-scroll {
+  max-height: calc(100vh - 280px);
+  min-height: 260px;
 }
 
 table {
@@ -1125,8 +1124,24 @@ tr.finding-detail-row {
   background: #f8fafc;
 }
 
+tr.sample-row {
+  cursor: pointer;
+}
+
+tr.sample-row:hover {
+  background: #f1f5f9;
+}
+
 tr.notable-sample {
   background: #fffbeb;
+}
+
+tr.notable-sample:hover {
+  background: #fef3c7;
+}
+
+tr.selected-sample {
+  background: #eff6ff;
 }
 
 .table-scroll {
@@ -1749,12 +1764,6 @@ summary {
   }
   .readout-strip {
     font-size: 11px;
-  }
-}
-
-@media (max-width: 1100px) {
-  .two-col-panels {
-    grid-template-columns: 1fr;
   }
 }
 

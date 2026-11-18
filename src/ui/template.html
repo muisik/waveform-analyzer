@@ -6,7 +6,6 @@
         <div class="brand-group">
           <span class="brand-title">Waveform Analyzer</span>
           <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
-          <span id="convBadge" class="badge badge-status" style="display:none">Dönüşüm: —</span>
         </div>
 
         <span id="demoWrap" class="ctrl-inline"><span data-i18n="demoLabel">Örnek:</span>
@@ -364,78 +363,40 @@
     </section>
 
     <!-- ================================================================ -->
-    <!-- SEKME 3 — KAYIT BİLGİLERİ (Teknik Tanılama, Doğrulama, Dışa Aktarma) -->
+    <!-- SEKME 3 — KAYIT BİLGİLERİ (Özet Metrikler ve Ham Örnek Denetçisi) -->
     <!-- ================================================================ -->
     <section id="tabInfo" class="tab-pane" role="tabpanel" aria-labelledby="tabBtnInfo">
       <div class="info-shell">
         <div id="warn" class="warn"></div>
         <div class="metrics" id="meta"></div>
 
-        <!-- Dönüşüm Durumu, Çapraz Doğrulama ve Dışa Aktarma -->
-        <div class="two-col-panels">
-          <div class="panel">
-            <strong data-i18n="flagsHeading">Kare Sınırları, Ölçek Değişiklikleri ve Zaman Sayacı Farkları</strong>
-            <div class="table-scroll" style="max-height:220px">
-              <table id="flags">
-                <thead>
-                  <tr>
-                    <th data-i18n="thFlagTrans">Kare geçişi</th>
-                    <th data-i18n="thFlagTime">REC zaman damgası</th>
-                    <th data-i18n="thFlagFinding">Bulgu</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="panel">
-            <strong data-i18n="calVerifyHeading">Gerilim Dönüşümü Doğrulaması ve Dışa Aktarma</strong>
-            <div id="calStatusSummary" class="hint" style="margin-top:6px"></div>
-            <div class="row" style="margin-top:8px">
-              <label><span data-i18n="csvCrossLabel">Eşlikçi CSV Çapraz Doğrulaması</span>
-                <input id="csvCheckFile" type="file" accept=".CSV,.csv">
-              </label>
-            </div>
-            <div id="crossCheckInfo" class="hint" style="font-weight:600;color:#166534;margin-top:4px"></div>
-
-            <div class="row" style="margin-top:12px;padding-top:10px;border-top:1px solid #e2e8f0">
-              <label class="inline-field"><span data-i18n="exportScopeLabel">Kapsam</span>
-                <select id="exportScope">
-                  <option value="all">Tüm kayıt</option>
-                  <option value="visible">Görünür aralık</option>
-                </select>
-              </label>
-              <button id="rawExport" class="accent sm" data-i18n="rawExportBtn">⬇ Ham Kod + Gerilim CSV İndir</button>
-              <button id="export" class="sm" data-i18n="exportNotesTab3Btn">⬇ İnceleme Notları CSV İndir</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Mikro-Örnek ve ADC Çift Denetçisi -->
-        <div class="panel">
+        <!-- Ham Örnek ve ADC Denetçisi (Yerel gezinme sekmede kalır; satır tıklama grafiğe odaklanır) -->
+        <div class="panel sample-inspector-panel">
           <div class="row-between">
-            <div class="row">
-              <strong data-i18n="sampleInspHeading">Ham Örnek ve ADC Çift Denetçisi</strong>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <strong data-i18n="sampleInspHeading">Ham Örnek ve ADC Denetçisi</strong>
               <span id="sampleInspectorTitle" class="badge badge-status">Kare 1 · Noktalar #1–64</span>
+              <span id="sampleInspectorPeakBadge" class="badge badge-muted"></span>
             </div>
-            <div class="row">
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <button id="prevFrame" class="sm" type="button" data-i18n="prevFrameBtn">◀ Kare</button>
               <label class="inline-field"><span data-i18n="frameLabel">Kare</span>
-                <input id="frame" type="number" min="1" value="1" style="width:64px">
+                <input id="frame" type="number" min="1" value="1" style="width:56px">
               </label>
-              <button id="prevFrame" class="sm" data-i18n="prevFrameBtn">◀ Kare</button>
-              <button id="goto" class="sm" data-i18n="gotoFrameBtn">Kareye Git</button>
-              <button id="nextFrame" class="sm" data-i18n="nextFrameBtn">Kare ▶</button>
-              <button id="prevBlock" class="sm" data-i18n="prevBlockBtn">◀ Blok</button>
-              <button id="nextBlock" class="sm" data-i18n="nextBlockBtn">Blok ▶</button>
+              <button id="goto" class="sm" type="button" data-i18n="gotoFrameBtn">Git</button>
+              <button id="nextFrame" class="sm" type="button" data-i18n="nextFrameBtn">Kare ▶</button>
+              <span class="subbar-sep"></span>
+              <button id="prevBlock" class="sm" type="button" data-i18n="prevBlockBtn">◀ Blok</button>
+              <button id="nextBlock" class="sm" type="button" data-i18n="nextBlockBtn">Blok ▶</button>
+              <button id="prevNotableBlockBtn" class="sm" type="button" data-i18n="prevNotableBlockBtn" data-i18n-title="prevNotableBlockTitle" title="Bu sekmeden çıkmadan önceki yüksek sapmalı bloka git">◀ Sapmalı</button>
+              <button id="nextNotableBlockBtn" class="sm" type="button" data-i18n="nextNotableBlockBtn" data-i18n-title="nextNotableBlockTitle" title="Bu sekmeden çıkmadan sonraki yüksek sapmalı bloka git">Sapmalı ▶</button>
               <label class="inline-check">
                 <input id="onlyNotableSamples" type="checkbox"><span data-i18n="onlyNotableLabel">Yalnızca yüksek sapmalı örnekler</span>
               </label>
             </div>
           </div>
-          <p class="hint" data-i18n="pairOrderDisclaimer">UNI-T .REC kayıtlarındaki ardışık çiftlerin min/max zarfı olup olmadığı kesinleşmediğinden ham sıra olduğu gibi korunur.</p>
-          <div class="table-scroll" style="max-height:260px">
+          <p class="hint" data-i18n="sampleInspectorHint">Kare, Blok ve Sapmalı tuşları bu sekmede gezinir; bir satıra tıkladığınızda o örneği İnceleme grafiğinde açar. A / B tuşları sekmeden çıkmadan imleç bırakır.</p>
+          <div id="sampleInspectorScroll" class="table-scroll sample-inspector-scroll">
             <table id="sampleInspectorTable">
               <thead>
                 <tr>

@@ -990,7 +990,8 @@ button:hover:not(:disabled) {
   background: #f1f5f9;
 }
 
-button.active-mode {
+button.active-mode,
+button.active-mode:hover:not(:disabled) {
   background: #2563eb;
   border-color: #1d4ed8;
   color: #ffffff;

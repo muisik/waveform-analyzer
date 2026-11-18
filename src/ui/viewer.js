@@ -3236,6 +3236,10 @@ async function loadRecording(recording) {
   renderFlagsTable();
   renderFindingsTab();
   updateCursorReadout();
+  if ($('hoverReadout')) {
+    delete $('hoverReadout').dataset.hasData;
+    $('hoverReadout').textContent = t().hoverDefault;
+  }
 
   $('frame').max = recording.frames.length;
   $('frame').value = 1;

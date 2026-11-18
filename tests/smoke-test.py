@@ -112,7 +112,7 @@ def run_browser_smoke_tests():
                 leftBtnHeightsAligned: Math.max(...hBtns) - Math.min(...hBtns) <= 1.5,
                 tabNavInSubbar: Boolean(tabNav && tabNav.closest('.scope-subbar')),
                 tabsRightSide: tabNav ? tabNav.getBoundingClientRect().right >= window.innerWidth - 30 : false,
-                settingsInTopRight: Boolean(topRight && topRight.querySelector('#openSettingsBtn') && topRight.querySelector('#openHelpBtn') && topRight.querySelector('#fullscreen')),
+                settingsInTopRight: Boolean(topRight && topRight.querySelector('#file') && topRight.querySelector('#openSettingsBtn') && topRight.querySelector('#openHelpBtn') && topRight.querySelector('#fullscreen')),
                 noVerticalOverflow: document.documentElement.scrollHeight <= document.documentElement.clientHeight + 2,
                 modebarBtnCount: document.querySelectorAll('#plot .modebar-btn').length,
                 hasY3: Boolean(p.layout && p.layout.yaxis3),
@@ -187,14 +187,16 @@ def run_browser_smoke_tests():
         assert "Noise Kanalı" in legend_txt and "Cetvel Çıkışı" in legend_txt, f"Legend missing explicit roles: {legend_txt}"
         print("  [PASS] Three-tab UI, role legend & compact channel strip verified")
 
-        # 2. Switch fixtures & upload working file
+        # 2. Switch fixtures & upload working file (verify stale hoverReadout resets cleanly on file load)
         Select(driver.find_element(By.ID, "demo")).select_by_value("SAMPLE_CLEAN")
         time.sleep(0.7)
         assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
+        driver.execute_script("const hr=document.getElementById('hoverReadout'); hr.textContent='STALE_HOVER'; hr.dataset.hasData='1';")
 
         driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_NOISY.rec"))
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
+        assert "STALE_HOVER" not in driver.find_element(By.ID, "hoverReadout").text, "New file load must reset stale hoverReadout"
         assert "Ham blok P5–P95 med 120 / P95 200 mV · Ham blok maks P-P 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
 
         # 3. Strok (mm) & Tol (mV) 3-state Set/Committed workflow + Dynamic Tolerance threshold + Auto Wiper %/mm + Unified Point Mark

@@ -1,6 +1,6 @@
 <main id="dropZone">
   <div id="scopeShell">
-    <!-- Üst Çubuk: Marka + Dosya/Ölçüm Girdileri (Sol) | Ayarlar, Kılavuz, Dil, Tam Ekran (Sağ Üst) -->
+    <!-- Üst Çubuk: Marka + Örnek Seçimi (Sol) | Dosya Aç, Ayarlar, Kılavuz, Dil, Tam Ekran (Sağ Üst) -->
     <header class="scope-topbar">
       <div class="topbar-left">
         <div class="brand-group">
@@ -8,11 +8,6 @@
           <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
           <span id="convBadge" class="badge badge-status" style="display:none">Dönüşüm: —</span>
         </div>
-
-        <label class="file-btn-label" data-i18n-title="openFileTitle" title="Bilgisayardan .REC veya .CSV osiloskop kaydı aç (Sürükle-bırak destekli)">
-          <span data-i18n="openFileBtn">📂 Dosya Aç</span>
-          <input id="file" type="file" accept=".REC,.rec,.CSV,.csv">
-        </label>
 
         <span id="demoWrap" class="ctrl-inline"><span data-i18n="demoLabel">Örnek:</span>
           <select id="demo" data-i18n-title="demoTitle" title="Örnek kayıt seçimi">
@@ -25,6 +20,10 @@
       </div>
 
       <div class="topbar-right">
+        <label class="file-btn-label" data-i18n-title="openFileTitle" title="Bilgisayardan .REC veya .CSV osiloskop kaydı aç (Sürükle-bırak destekli)">
+          <span data-i18n="openFileBtn">📂 Dosya Aç</span>
+          <input id="file" type="file" accept=".REC,.rec,.CSV,.csv">
+        </label>
         <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Kanal rolleri ve sağlam referans profilleri">
           ⚙ Ayarlar
         </button>

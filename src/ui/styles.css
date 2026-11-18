@@ -37,20 +37,34 @@ main {
 #scopeShell {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
 }
 
-/* Global Single-Window Top Bar + 3 Tabs */
+/* Global Single-Window Top Bar */
 .scope-topbar {
   background: var(--header-bg);
   color: var(--header-text);
-  padding: 6px 12px;
+  padding: 5px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
   border-bottom: 1px solid #1e3a8a;
+  flex-shrink: 0;
+}
+
+.topbar-left,
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.topbar-right {
+  margin-left: auto;
 }
 
 .brand-group {
@@ -67,23 +81,24 @@ main {
 }
 
 .main-tabs {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  background: #1e293b;
-  padding: 3px;
-  border-radius: 7px;
-  border: 1px solid #334155;
+  gap: 3px;
+  background: #f1f5f9;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  margin-left: auto;
 }
 
 .tab-btn {
-  font: 12.5px system-ui, sans-serif;
+  font: 12px system-ui, sans-serif;
   font-weight: 600;
-  padding: 5px 12px;
+  padding: 4px 10px;
   border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
-  color: #cbd5e1;
+  color: #334155;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -92,14 +107,14 @@ main {
 }
 
 .tab-btn:hover {
-  background: #334155;
-  color: #ffffff;
+  background: #e2e8f0;
+  color: #0f172a;
 }
 
 .tab-btn.active {
   background: #2563eb;
   color: #ffffff;
-  border-color: #60a5fa;
+  border-color: #1d4ed8;
 }
 
 .topbar-controls {
@@ -143,7 +158,8 @@ main {
 
 .scope-topbar select,
 .scope-topbar input,
-.topbar-controls button {
+.topbar-right button,
+.topbar-left button {
   font: 12px system-ui, sans-serif;
   padding: 4px 8px;
   border-radius: 5px;
@@ -152,40 +168,42 @@ main {
   color: #f8fafc;
 }
 
-.topbar-controls button:hover:not(:disabled) {
+.topbar-right button:hover:not(:disabled),
+.topbar-left button:hover:not(:disabled) {
   background: #334155;
 }
 
-.topbar-controls button.settings-btn {
+.topbar-right button.settings-btn {
   background: #0f766e;
   border-color: #14b8a6;
   font-weight: 600;
 }
 
-.topbar-controls button.settings-btn:hover {
+.topbar-right button.settings-btn:hover {
   background: #115e59;
 }
 
-.topbar-controls button.help-btn {
+.topbar-right button.help-btn {
   background: #1e40af;
   border-color: #3b82f6;
   font-weight: 600;
 }
 
-.topbar-controls button.help-btn:hover {
+.topbar-right button.help-btn:hover {
   background: #1d4ed8;
 }
 
-/* Secondary Action Bar inside Tab 1 */
+/* Secondary Action Bar */
 .scope-subbar {
   background: #ffffff;
   border-bottom: 1px solid var(--border-color);
-  padding: 5px 10px;
+  padding: 4px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .subbar-sep {
@@ -267,11 +285,17 @@ main {
 .tab-pane {
   display: none;
   flex: 1;
+  min-height: 0;
   flex-direction: column;
 }
 
 .tab-pane.active {
   display: flex;
+  overflow-y: auto;
+}
+
+#tabReview.active {
+  overflow: hidden;
 }
 
 /* Fullscreen support preserving active tab & controls */
@@ -295,13 +319,13 @@ main {
 #scopeShell:fullscreen #plotWrap,
 #scopeShell.scope-expanded #plotWrap {
   flex: 1;
-  min-height: 360px;
+  min-height: 220px;
 }
 
 #scopeShell:fullscreen #plot,
 #scopeShell.scope-expanded #plot {
   height: 100% !important;
-  min-height: 360px;
+  min-height: 220px;
 }
 
 .drop-active {
@@ -418,39 +442,65 @@ main {
   background: #ffffff;
   border: 1px solid var(--border-color);
   border-radius: 8px;
-  margin: 6px 10px 8px;
+  margin: 4px 10px 6px;
   padding: 4px;
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 520px;
+  min-height: 220px;
+  overflow: hidden;
 }
 
 .plot-legend-toggles {
   position: absolute;
-  top: 6px;
-  right: 12px;
+  top: 22px;
+  right: 18px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 14px;
 }
 
-.plot-toggle-pill {
-  padding: 2px 8px;
-  font-size: 11.5px;
-  border-radius: 999px;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #475569;
+#plotWrap button.plot-legend-toggle,
+#plotWrap button.plot-legend-toggle.active-mode,
+#plotWrap button.plot-legend-toggle:hover:not(:disabled) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #2a3f5f;
+  font: 400 12px "Open Sans", verdana, arial, sans-serif;
   cursor: pointer;
+  user-select: none;
+  box-shadow: none;
+  transition: opacity 0.12s ease;
 }
 
-.plot-toggle-pill.active-mode {
-  background: #eff6ff;
-  border-color: #3b82f6;
-  color: #1d4ed8;
-  font-weight: 600;
+#plotWrap button.plot-legend-toggle:hover:not(:disabled) {
+  color: #0f172a;
+}
+
+#plotWrap button.plot-legend-toggle[aria-pressed="false"] {
+  opacity: 0.36;
+}
+
+.legend-swatch-band {
+  width: 20px;
+  height: 10px;
+  background: rgba(220, 38, 38, 0.16);
+  border-left: 2px solid rgba(220, 38, 38, 0.72);
+  border-right: 2px solid rgba(220, 38, 38, 0.72);
+  display: inline-block;
+}
+
+.legend-swatch-dotted {
+  width: 22px;
+  height: 0;
+  border-top: 1.5px dotted rgba(71, 85, 105, 0.9);
+  display: inline-block;
 }
 
 .segmented-switch {
@@ -482,15 +532,52 @@ main {
 }
 
 .compact-top-num {
-  width: 60px;
+  width: 58px;
   padding: 4px 6px !important;
   text-align: right;
+  border-color: #64748b !important;
+}
+
+.compact-top-num::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+.compact-top-num.no-spin::-webkit-outer-spin-button,
+.compact-top-num.no-spin::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.tiny-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0 !important;
+  border-radius: 4px;
+  background: #16a34a !important;
+  border: 1px solid #15803d !important;
+  color: #ffffff !important;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tiny-confirm-btn:hover {
+  background: #15803d !important;
+}
+
+.tiny-confirm-btn[hidden] {
+  display: none !important;
 }
 
 #plot {
+  flex: 1;
   width: 100%;
-  height: calc(100vh - 165px);
-  min-height: 520px;
+  height: 100%;
+  min-height: 220px;
   user-select: none;
 }
 

@@ -777,10 +777,11 @@ export const UI_I18N = Object.freeze({
     demoTitle: 'Örnek kayıt seçimi',
     demoWorkOpt: '— Çalışma Dosyası —',
     prodQuickLabel: 'Strok:',
-    prodQuickTitle: 'Etkin strok ve çıkış gerilimi ön seçimi (eşdeğer mm hesabı yalnızca Cetvel Çıkışı kanalına uygulanır)',
-    strokeQuickTitle: 'Etkin ölçüm stroku L (mm)',
+    strokeQuickTitle: 'Etkin ölçüm stroku L (mm) — değiştirdikten sonra ✓ ile onaylayın',
+    strokeConfirmTitle: 'Strok değerini onayla (Enter)',
     tolQuickLabel: 'Tol:',
-    tolQuickTitle: 'İsteğe bağlı teknik tolerans (mV — Katman C)',
+    tolQuickTitle: 'İsteğe bağlı teknik tolerans (mV — Katman C) — değiştirdikten sonra ✓ ile onaylayın',
+    tolConfirmTitle: 'Tolerans değerini onayla (Enter)',
     openSettingsBtn: '⚙ Ayarlar',
     openSettingsTitle: 'Görünüm, kanal rolleri, ürün profili, adaptif tarama ve kalibrasyon ayarları',
     openHelpBtn: '📖 Kılavuz / Help',
@@ -805,12 +806,10 @@ export const UI_I18N = Object.freeze({
     lowerModeSwitchTitle: 'Alt grafik modu: Yerel Dalgalanma veya Anlık Sıçrama Farkı',
     lowerModeVarBtn: 'Dalgalanma',
     lowerModeOutBtn: 'Sıçrama',
-    toggleCluePinsBtn: '🎯 Şüpheliler',
+    toggleCluePinsBtn: 'Şüpheliler',
     toggleCluePinsTitle: 'Şüpheli bölge bant ve işaretçilerini göster/gizle',
-    toggleBoundsBtn: '┆ Kare Sınırları',
+    toggleBoundsBtn: 'Kare Sınırları',
     toggleBoundsTitle: 'Kare sınır çizgilerini göster/gizle',
-    quickPngBtn: '🖼 PNG',
-    quickPngTitle: 'Görünür grafik aralığını anlık PNG olarak kaydet',
     cursorABtn: 'İmleç A',
     cursorATitle: 'Grafik üzerinde tıklanan noktaya A imlecini koy (Shift+Tık)',
     cursorBBtn: 'İmleç B',
@@ -956,17 +955,6 @@ export const UI_I18N = Object.freeze({
 
     // Options
     options: {
-      prodPresetQuick: {
-        custom: 'Özel / Belirtilmedi',
-        std_50_10v: '50 mm (0–10 V)',
-        std_100_10v: '100 mm (0–10 V)',
-        std_100_5v: '100 mm (0–5 V)',
-        std_100_24v: '100 mm (0–24 V)',
-        std_200_10v: '200 mm (0–10 V)',
-        std_300_10v: '300 mm (0–10 V)',
-        std_500_10v: '500 mm (0–10 V)',
-        std_1000_10v: '1000 mm (0–10 V)'
-      },
       candFilterTier: {
         priority: 'Öncelikli Bulgular (Yüksek + Orta)',
         high: 'Yalnızca Yüksek Öncelikli',
@@ -993,17 +981,6 @@ export const UI_I18N = Object.freeze({
       exportScope: {
         all: 'Tüm kayıt',
         visible: 'Görünür aralık'
-      },
-      lowerMode: {
-        variation: '1. Yerel Dalgalanma (P5–P95 & Min–Max mV)',
-        outlier: '2. Anlık Sıçrama Farkı (Min–Max − P5–P95 mV)',
-        pair_spread: '3. Çift-İçi Fark & Adım (|V[2k]−V[2k+1]| mV)',
-        sample_residual: '4. Nokta Bazlı Trend Sapması (Residual r_j mV)',
-        velocity: '5. Nominal Gerilim Eğimi (dV/dt V/nom.s)'
-      },
-      viewDivCount: {
-        '8': '8 div',
-        '10': '10 div'
       },
       roleCh: {
         auto: 'Otomatik Öneri',
@@ -1049,10 +1026,11 @@ export const UI_I18N = Object.freeze({
     demoTitle: 'Sample fixture selection',
     demoWorkOpt: '— Working File —',
     prodQuickLabel: 'Stroke:',
-    prodQuickTitle: 'Effective stroke & voltage preset (equivalent mm applies strictly to Position Output)',
-    strokeQuickTitle: 'Effective stroke length L (mm)',
+    strokeQuickTitle: 'Effective stroke length L (mm) — click ✓ to confirm after editing',
+    strokeConfirmTitle: 'Confirm stroke value (Enter)',
     tolQuickLabel: 'Tol:',
-    tolQuickTitle: 'Optional technical tolerance (mV — Layer C)',
+    tolQuickTitle: 'Optional technical tolerance (mV — Layer C) — click ✓ to confirm after editing',
+    tolConfirmTitle: 'Confirm tolerance value (Enter)',
     openSettingsBtn: '⚙ Settings',
     openSettingsTitle: 'View, channel roles, product profile, adaptive scanning, and calibration settings',
     openHelpBtn: '📖 Manual / Help',
@@ -1077,12 +1055,10 @@ export const UI_I18N = Object.freeze({
     lowerModeSwitchTitle: 'Lower plot mode: Local Fluctuation vs Impulse Outlier Diff',
     lowerModeVarBtn: 'Fluctuation',
     lowerModeOutBtn: 'Outliers',
-    toggleCluePinsBtn: '🎯 Suspected',
+    toggleCluePinsBtn: 'Suspected',
     toggleCluePinsTitle: 'Show/hide inspection bands and pins',
-    toggleBoundsBtn: '┆ Frame Bounds',
+    toggleBoundsBtn: 'Frame Bounds',
     toggleBoundsTitle: 'Show/hide frame boundary vertical lines',
-    quickPngBtn: '🖼 PNG',
-    quickPngTitle: 'Download visible plot range directly as PNG',
     cursorABtn: 'Cursor A',
     cursorATitle: 'Place Cursor A anywhere on plot (Shift+Click)',
     cursorBBtn: 'Cursor B',
@@ -1228,17 +1204,6 @@ export const UI_I18N = Object.freeze({
 
     // Options
     options: {
-      prodPresetQuick: {
-        custom: 'Custom / Unspecified',
-        std_50_10v: '50 mm (0–10 V)',
-        std_100_10v: '100 mm (0–10 V)',
-        std_100_5v: '100 mm (0–5 V)',
-        std_100_24v: '100 mm (0–24 V)',
-        std_200_10v: '200 mm (0–10 V)',
-        std_300_10v: '300 mm (0–10 V)',
-        std_500_10v: '500 mm (0–10 V)',
-        std_1000_10v: '1000 mm (0–10 V)'
-      },
       candFilterTier: {
         priority: 'Prioritized Findings (High + Medium)',
         high: 'High Priority Only',
@@ -1265,17 +1230,6 @@ export const UI_I18N = Object.freeze({
       exportScope: {
         all: 'Full recording',
         visible: 'Visible range'
-      },
-      lowerMode: {
-        variation: '1. Local Fluctuation (P5–P95 & Min–Max mV)',
-        outlier: '2. Impulse Outlier Diff (Min–Max − P5–P95 mV)',
-        pair_spread: '3. Intra-Pair Spread (|V[2k]−V[2k+1]| mV)',
-        sample_residual: '4. Per-Sample Trend Residual (r_j mV)',
-        velocity: '5. Nominal Voltage Slope (dV/dt V/nom.s)'
-      },
-      viewDivCount: {
-        '8': '8 div',
-        '10': '10 div'
       },
       roleCh: {
         auto: 'Auto Suggest',

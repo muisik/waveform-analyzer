@@ -1,28 +1,14 @@
 <main id="dropZone">
   <div id="scopeShell">
-    <!-- Sade, Tek Pencere Üst Kontrol ve Sekme Çubuğu -->
+    <!-- Üst Çubuk: Marka + Dosya/Ölçüm Girdileri (Sol) | Ayarlar, Kılavuz, Dil, Tam Ekran (Sağ Üst) -->
     <header class="scope-topbar">
-      <div class="brand-group">
-        <span class="brand-title">Waveform Analyzer</span>
-        <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
-        <span id="convBadge" class="badge badge-status" style="display:none">Dönüşüm: —</span>
-      </div>
+      <div class="topbar-left">
+        <div class="brand-group">
+          <span class="brand-title">Waveform Analyzer</span>
+          <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
+          <span id="convBadge" class="badge badge-status" style="display:none">Dönüşüm: —</span>
+        </div>
 
-      <!-- 3 Sekmeli Ana Gezinti (Bölüm 3) -->
-      <nav class="main-tabs" role="tablist" aria-label="Ana çalışma sekmeleri">
-        <button id="tabBtnReview" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabReview" data-i18n="tabReview">
-          📊 İnceleme
-        </button>
-        <button id="tabBtnFindings" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFindings">
-          <span data-i18n="tabFindingsPrefix">🔎 Bulgular</span> <span id="clueCountBadge" class="badge badge-warn">0</span>
-        </button>
-        <button id="tabBtnInfo" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabInfo" data-i18n="tabInfo">
-          📋 Kayıt Bilgileri
-        </button>
-      </nav>
-
-      <!-- Temel Çubuk Kontrolleri -->
-      <div class="topbar-controls">
         <label class="file-btn-label" data-i18n-title="openFileTitle" title="Bilgisayardan .REC veya .CSV osiloskop kaydı aç (Sürükle-bırak destekli)">
           <span data-i18n="openFileBtn">📂 Dosya Aç</span>
           <input id="file" type="file" accept=".REC,.rec,.CSV,.csv">
@@ -37,26 +23,19 @@
           </select>
         </span>
 
-        <span class="ctrl-inline" data-i18n-title="prodQuickTitle" title="Etkin strok ve çıkış gerilimi ön seçimi (eşdeğer mm hesabı yalnızca Cetvel Çıkışı kanalına uygulanır)"><span data-i18n="prodQuickLabel">Strok:</span>
-          <select id="prodPresetQuick">
-            <option value="custom">Özel / Belirtilmedi</option>
-            <option value="std_50_10v">50 mm (0–10 V)</option>
-            <option value="std_100_10v">100 mm (0–10 V)</option>
-            <option value="std_100_5v">100 mm (0–5 V)</option>
-            <option value="std_100_24v">100 mm (0–24 V)</option>
-            <option value="std_200_10v">200 mm (0–10 V)</option>
-            <option value="std_300_10v">300 mm (0–10 V)</option>
-            <option value="std_500_10v">500 mm (0–10 V)</option>
-            <option value="std_1000_10v">1000 mm (0–10 V)</option>
-          </select>
-          <input id="prodStrokeMm" class="compact-top-num" type="number" min="1" step="any" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm)" placeholder="mm">
+        <span class="ctrl-inline" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm)"><span data-i18n="prodQuickLabel">Strok:</span>
+          <input id="prodStrokeMm" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mm">
+          <button id="confirmStrokeBtn" class="tiny-confirm-btn" type="button" hidden data-i18n-title="strokeConfirmTitle" title="Strok değerini onayla (Enter)">✓</button>
         </span>
 
         <span class="ctrl-inline" data-i18n-title="tolQuickTitle" title="İsteğe bağlı teknik tolerans (mV — Katman C)"><span data-i18n="tolQuickLabel">Tol:</span>
-          <input id="prodTolMv" class="compact-top-num" type="number" min="1" step="any" placeholder="mV">
+          <input id="prodTolMv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
+          <button id="confirmTolBtn" class="tiny-confirm-btn" type="button" hidden data-i18n-title="tolConfirmTitle" title="Tolerans değerini onayla (Enter)">✓</button>
         </span>
+      </div>
 
-        <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Görünüm, kanal rolleri, ürün profili, adaptif tarama ve kalibrasyon ayarları">
+      <div class="topbar-right">
+        <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Kanal rolleri, referans profili, adaptif tarama ve kalibrasyon ayarları">
           ⚙ Ayarlar
         </button>
         <button id="openHelpBtn" class="help-btn" data-i18n="openHelpBtn" data-i18n-title="openHelpTitle" title="Uygulama Kullanım ve Osiloskop Ölçüm Kılavuzu (TR / EN)">
@@ -70,72 +49,79 @@
       </div>
     </header>
 
+    <!-- Alt Satır: İnceleme Kontrolleri (Sol) | 3 Sekmeli Gezinti (Sağ) -->
+    <div class="scope-subbar">
+      <div id="reviewSubbarGroup" class="row">
+        <button id="reset" data-i18n="resetBtn" data-i18n-title="resetTitle" title="Tüm kayıt görünümüne dön (Kısayol: R)">⟲ Tüm Kayıt</button>
+        <button id="autoY" data-i18n="autoYBtn" data-i18n-title="autoYTitle" title="Görünür sinyale otomatik dikey sığdır (Kısayol: F)">↕ Oto Y</button>
+
+        <span class="subbar-sep"></span>
+
+        <span class="ctrl-inline-light">
+          <select id="viewDiv" data-i18n-title="viewDivTitle" title="Ekran dikey görüntü ölçeği (10 div · V/div — görünür sinyali otomatik ortalar, veriyi değiştirmez)">
+            <option value="2">2 V/div</option>
+            <option value="1" selected>1 V/div</option>
+            <option value="0.5">500 mV/div</option>
+            <option value="0.2">200 mV/div</option>
+            <option value="0.1">100 mV/div</option>
+            <option value="0.08">80 mV/div</option>
+            <option value="0.04">40 mV/div</option>
+            <option value="0.02">20 mV/div</option>
+            <option value="0.01">10 mV/div</option>
+            <option value="0.005">5 mV/div</option>
+          </select>
+        </span>
+
+        <div id="lowerModeSwitch" class="segmented-switch" role="group" data-i18n-title="lowerModeSwitchTitle" title="Alt grafik modu: Yerel Dalgalanma veya Anlık Sıçrama Farkı">
+          <button id="lowerModeVarBtn" class="sm active-mode" type="button" data-i18n="lowerModeVarBtn">Dalgalanma</button>
+          <button id="lowerModeOutBtn" class="sm" type="button" data-i18n="lowerModeOutBtn">Sıçrama</button>
+        </div>
+
+        <span class="subbar-sep"></span>
+
+        <button id="cursorABtn" data-i18n="cursorABtn" data-i18n-title="cursorATitle" title="Grafik üzerinde tıklanan noktaya A imlecini koy (Shift+Tık)">İmleç A</button>
+        <button id="cursorBBtn" data-i18n="cursorBBtn" data-i18n-title="cursorBTitle" title="Grafik üzerinde tıklanan noktaya B imlecini koy (Alt+Tık)">İmleç B</button>
+        <button id="cursorClearBtn" data-i18n-title="cursorClearTitle" title="A/B ölçüm imleçlerini temizle">✕</button>
+
+        <span class="subbar-sep"></span>
+
+        <button id="prevClue" data-i18n="prevClueBtn" data-i18n-title="prevClueTitle" title="Önceki öncelikli inceleme bölgesine git">◀ Bulgu</button>
+        <button id="nextClue" data-i18n="nextClueBtn" data-i18n-title="nextClueTitle" title="Sonraki öncelikli inceleme bölgesine git">Bulgu ▶</button>
+        <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Görünür aralığı inceleme notu olarak işaretle">📌 İşaretle</button>
+
+        <div class="export-dropdown-wrap">
+          <button id="exportMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="exportMenuBtn" data-i18n-title="exportMenuTitle" title="Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar">📤 Dışa Aktar ▾</button>
+          <div id="exportMenuPopover" class="export-popover" role="menu">
+            <button id="exportVisiblePngBtn" type="button" role="menuitem" data-i18n="exportVisiblePngBtn">🖼 Görünür Aralığı PNG Kaydet</button>
+            <button id="exportSelectedPngBtn" type="button" role="menuitem" data-i18n="exportSelectedPngBtn">🖼 Seçili Bölgeyi PNG Kaydet</button>
+            <button id="exportFullPngBtn" type="button" role="menuitem" data-i18n="exportFullPngBtn">🖼 Tüm Kaydı PNG Kaydet</button>
+            <button id="exportSelectedPdfBtn" type="button" role="menuitem" data-i18n="exportSelectedPdfBtn">📄 Seçili Bölgeyi PDF Kaydet</button>
+            <hr style="margin:3px 0;border:none;border-top:1px solid #e2e8f0">
+            <button id="addVisibleFromMenuBtn" type="button" role="menuitem" data-i18n="addVisibleFromMenuBtn">➕ Görünür Aralığı Rapora Ekle</button>
+            <button id="openReportFromMenuBtn" type="button" role="menuitem" data-i18n="openReportFromMenuBtn">📑 Rapor Hazırla...</button>
+          </div>
+        </div>
+      </div>
+
+      <nav class="main-tabs" role="tablist" aria-label="Ana çalışma sekmeleri">
+        <button id="tabBtnReview" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabReview" data-i18n="tabReview">
+          📊 İnceleme
+        </button>
+        <button id="tabBtnFindings" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFindings">
+          <span data-i18n="tabFindingsPrefix">🔎 Bulgular</span> <span id="clueCountBadge" class="badge badge-warn">0</span>
+        </button>
+        <button id="tabBtnInfo" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabInfo" data-i18n="tabInfo">
+          📋 Kayıt Bilgileri
+        </button>
+      </nav>
+    </div>
+
     <div id="err" role="alert"></div>
 
     <!-- ================================================================ -->
     <!-- SEKME 1 — İNCELEME (Varsayılan açılış ekranı)                    -->
     <!-- ================================================================ -->
     <section id="tabReview" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnReview">
-      <!-- İnceleme Alt Kontrol Şeridi -->
-      <div class="scope-subbar">
-        <div class="row">
-          <button id="reset" data-i18n="resetBtn" data-i18n-title="resetTitle" title="Tüm kayıt görünümüne dön (Kısayol: R)">⟲ Tüm Kayıt</button>
-          <button id="autoY" data-i18n="autoYBtn" data-i18n-title="autoYTitle" title="Görünür sinyale otomatik dikey sığdır (Kısayol: F)">↕ Oto Y</button>
-
-          <span class="subbar-sep"></span>
-
-          <span class="ctrl-inline-light">
-            <select id="viewDiv" data-i18n-title="viewDivTitle" title="Ekran dikey görüntü ölçeği (10 div · V/div — görünür sinyali otomatik ortalar, veriyi değiştirmez)">
-              <option value="2">2 V/div</option>
-              <option value="1" selected>1 V/div</option>
-              <option value="0.5">500 mV/div</option>
-              <option value="0.2">200 mV/div</option>
-              <option value="0.1">100 mV/div</option>
-              <option value="0.08">80 mV/div</option>
-              <option value="0.04">40 mV/div</option>
-              <option value="0.02">20 mV/div</option>
-              <option value="0.01">10 mV/div</option>
-              <option value="0.005">5 mV/div</option>
-            </select>
-          </span>
-
-          <div id="lowerModeSwitch" class="segmented-switch" role="group" data-i18n-title="lowerModeSwitchTitle" title="Alt grafik modu: Yerel Dalgalanma veya Anlık Sıçrama Farkı">
-            <button id="lowerModeVarBtn" class="sm active-mode" type="button" data-i18n="lowerModeVarBtn">Dalgalanma</button>
-            <button id="lowerModeOutBtn" class="sm" type="button" data-i18n="lowerModeOutBtn">Sıçrama</button>
-          </div>
-
-          <span class="subbar-sep"></span>
-
-          <button id="cursorABtn" data-i18n="cursorABtn" data-i18n-title="cursorATitle" title="Grafik üzerinde tıklanan noktaya A imlecini koy (Shift+Tık)">İmleç A</button>
-          <button id="cursorBBtn" data-i18n="cursorBBtn" data-i18n-title="cursorBTitle" title="Grafik üzerinde tıklanan noktaya B imlecini koy (Alt+Tık)">İmleç B</button>
-          <button id="cursorClearBtn" data-i18n-title="cursorClearTitle" title="A/B ölçüm imleçlerini temizle">✕</button>
-
-          <span class="subbar-sep"></span>
-
-          <button id="prevClue" data-i18n="prevClueBtn" data-i18n-title="prevClueTitle" title="Önceki öncelikli inceleme bölgesine git">◀ Bulgu</button>
-          <button id="nextClue" data-i18n="nextClueBtn" data-i18n-title="nextClueTitle" title="Sonraki öncelikli inceleme bölgesine git">Bulgu ▶</button>
-          <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Görünür aralığı inceleme notu olarak işaretle">📌 İşaretle</button>
-          <button id="quickPngBtn" class="sm" type="button" data-i18n="quickPngBtn" data-i18n-title="quickPngTitle" title="Görünür grafik aralığını anlık PNG olarak kaydet">🖼 PNG</button>
-
-          <div class="export-dropdown-wrap">
-            <button id="exportMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="exportMenuBtn" data-i18n-title="exportMenuTitle" title="Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar">📤 Dışa Aktar ▾</button>
-            <div id="exportMenuPopover" class="export-popover" role="menu">
-              <button id="exportVisiblePngBtn" type="button" role="menuitem" data-i18n="exportVisiblePngBtn">🖼 Görünür Aralığı PNG Kaydet</button>
-              <button id="exportSelectedPngBtn" type="button" role="menuitem" data-i18n="exportSelectedPngBtn">🖼 Seçili Bölgeyi PNG Kaydet</button>
-              <button id="exportFullPngBtn" type="button" role="menuitem" data-i18n="exportFullPngBtn">🖼 Tüm Kaydı PNG Kaydet</button>
-              <button id="exportSelectedPdfBtn" type="button" role="menuitem" data-i18n="exportSelectedPdfBtn">📄 Seçili Bölgeyi PDF Kaydet</button>
-              <hr style="margin:3px 0;border:none;border-top:1px solid #e2e8f0">
-              <button id="addVisibleFromMenuBtn" type="button" role="menuitem" data-i18n="addVisibleFromMenuBtn">➕ Görünür Aralığı Rapora Ekle</button>
-              <button id="openReportFromMenuBtn" type="button" role="menuitem" data-i18n="openReportFromMenuBtn">📑 Rapor Hazırla...</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="mouse-hint" data-i18n="mouseHint" data-i18n-title="mouseHintTitle" title="Fare kısayolları: Tekerlek=X+Y imleç merkezli zoom · Shift+Tekerlek=Sadece X · Ctrl+Tekerlek=Sadece Y · Orta tuş sürükle=Gezinme (Pan) · Sol sürükle=Kutu Zoom · Çift tık=Otomatik Ölçek">
-          Tekerlek: X/Y Zoom · Shift: X · Ctrl: Y · Orta Tuş: Pan · Sol: Kutu
-        </div>
-      </div>
-
       <!-- Hızlı Not Ekleme Satırı (Yalnızca İşaretle butonuna basınca açılır) -->
       <div id="markForm" class="mark-form">
         <label><span data-i18n="markVerdictLabel">Değerlendirme</span>
@@ -160,6 +146,7 @@
         <div class="live-readouts">
           <span id="hoverReadout">Fareyle sinyal üzerinde gezerek örnek değerini okuyun.</span>
           <span id="cursorReadout"><strong>A/B İmleç:</strong> Shift+Tık (A) · Alt+Tık (B)</span>
+          <span class="mouse-hint" data-i18n="mouseHint" data-i18n-title="mouseHintTitle" title="Fare kısayolları: Tekerlek=X+Y imleç merkezli zoom · Shift+Tekerlek=Sadece X · Ctrl+Tekerlek=Sadece Y · Orta tuş sürükle=Gezinme (Pan) · Sol sürükle=Kutu Zoom · Çift tık=Otomatik Ölçek">Tekerlek: X/Y Zoom · Shift: X · Ctrl: Y · Orta Tuş: Pan · Sol: Kutu</span>
         </div>
       </div>
 
@@ -177,8 +164,14 @@
       <!-- Ekranın En Büyük Bölümünü Kaplayan Senkronize Üst/Alt Grafik -->
       <div id="plotWrap">
         <div class="plot-legend-toggles">
-          <button id="toggleCluePinsBtn" class="sm plot-toggle-pill active-mode" type="button" aria-pressed="true" data-i18n="toggleCluePinsBtn" data-i18n-title="toggleCluePinsTitle" title="Şüpheli bölge bant ve işaretçilerini göster/gizle">🎯 Şüpheliler</button>
-          <button id="toggleBoundsBtn" class="sm plot-toggle-pill active-mode" type="button" aria-pressed="true" data-i18n="toggleBoundsBtn" data-i18n-title="toggleBoundsTitle" title="Kare sınır çizgilerini göster/gizle">┆ Kare Sınırları</button>
+          <button id="toggleCluePinsBtn" class="plot-legend-toggle" type="button" aria-pressed="true" data-i18n-title="toggleCluePinsTitle" title="Şüpheli bölge bant ve işaretçilerini göster/gizle">
+            <span class="legend-swatch-band" aria-hidden="true"></span>
+            <span data-i18n="toggleCluePinsBtn">Şüpheliler</span>
+          </button>
+          <button id="toggleBoundsBtn" class="plot-legend-toggle" type="button" aria-pressed="true" data-i18n-title="toggleBoundsTitle" title="Kare sınır çizgilerini göster/gizle">
+            <span class="legend-swatch-dotted" aria-hidden="true"></span>
+            <span data-i18n="toggleBoundsBtn">Kare Sınırları</span>
+          </button>
         </div>
         <div id="plot"></div>
       </div>

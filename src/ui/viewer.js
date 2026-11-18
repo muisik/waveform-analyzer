@@ -21,8 +21,6 @@ import {
   SENSITIVITY_PRESETS
 } from '../analysis/events.js';
 import {
-  PRODUCT_PRESETS,
-  getProductPresetById,
   buildReferenceProfileFromSession,
   exportReferenceProfileJson,
   parseImportedReferenceProfile
@@ -67,7 +65,6 @@ const FACTORY_DEFAULTS = Object.freeze({
   scanDropoutMv: 210,
   scanInstabMv: 140,
   scanSustainedMv: 140,
-  prodPresetId: 'custom',
   prodStrokeMm: null,
   prodStrokeReversed: false,
   prodTolMv: null,
@@ -89,6 +86,8 @@ let yrange = [0, 10];
 let y2range = null; // Independent Y range for lower fluctuation plot
 let marks = [];
 let lowerMode = 'variation'; // 'variation' | 'outlier'
+let committedStrokeRaw = '';
+let committedTolRaw = '';
 let showFrameBounds = true;
 let showCluePins = true;
 let changingPlotDepth = 0;
@@ -134,6 +133,60 @@ async function runWithPlotLock(fn) {
   } finally {
     changingPlotDepth = Math.max(0, changingPlotDepth - 1);
   }
+}
+
+function parseOptionalPositiveNum(raw) {
+  const normalized = String(raw || '').trim().replace(',', '.');
+  if (!normalized) return null;
+  const n = Number(normalized);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function syncProdConfirmButtons() {
+  if ($('confirmStrokeBtn') && $('prodStrokeMm')) {
+    $('confirmStrokeBtn').hidden = $('prodStrokeMm').value.trim() === committedStrokeRaw;
+  }
+  if ($('confirmTolBtn') && $('prodTolMv')) {
+    $('confirmTolBtn').hidden = $('prodTolMv').value.trim() === committedTolRaw;
+  }
+}
+
+function computePlotTargetHeight() {
+  const wrap = $('plotWrap');
+  if (wrap && wrap.clientHeight > 140) {
+    return Math.max(220, wrap.clientHeight - 8);
+  }
+  return Math.max(260, window.innerHeight - 170);
+}
+
+let resizeFrame = 0;
+function resizeScope() {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    const p = $('plot');
+    const wrap = $('plotWrap');
+    if (!p || !p._fullLayout || activeTab !== 'review') return;
+    const targetH = computePlotTargetHeight();
+    const targetW = wrap ? wrap.clientWidth : 0;
+    const curH = p._fullLayout.height || 0;
+    const curW = p._fullLayout.width || 0;
+    if (Math.abs(curH - targetH) <= 2 && (!targetW || Math.abs(curW - targetW) <= 2)) {
+      return;
+    }
+    const rel = {
+      height: targetH,
+      autosize: true,
+      'xaxis.range': view,
+      'yaxis.range': yrange
+    };
+    if (y2range) {
+      rel['yaxis2.range'] = y2range;
+      rel['yaxis2.autorange'] = false;
+    }
+    void runWithPlotLock(() =>
+      Plotly.relayout(p, rel).then(() => Plotly.Plots.resize(p))
+    ).catch(console.warn);
+  });
 }
 
 function syncSelectOptions(selectId, map) {
@@ -205,7 +258,6 @@ function applyStaticUiTranslations(lang) {
 
   // Select options
   if (tr.options) {
-    syncSelectOptions('prodPresetQuick', tr.options.prodPresetQuick);
     syncSelectOptions('candFilterTier', tr.options.candFilterTier);
     syncSelectOptions('candFilterCh', tr.options.candFilterCh);
     syncSelectOptions('candFilterCat', tr.options.candFilterCat);
@@ -275,10 +327,9 @@ function persistSettings() {
       scanDropoutMv: Number($('scanDropoutMv').value) || 210,
       scanInstabMv: Number($('scanInstabMv').value) || 140,
       scanSustainedMv: Number($('scanSustainedMv').value) || 140,
-      prodPresetId: $('prodPresetQuick').value || 'custom',
-      prodStrokeMm: Number($('prodStrokeMm').value) || null,
+      prodStrokeMm: parseOptionalPositiveNum(committedStrokeRaw),
       prodStrokeReversed: Boolean($('prodStrokeReversed').checked),
-      prodTolMv: Number($('prodTolMv').value) || null,
+      prodTolMv: parseOptionalPositiveNum(committedTolRaw),
       selectedRefProfileId: $('refProfileSelect').value || '',
       referenceProfiles: savedRefProfiles
     };
@@ -300,10 +351,12 @@ function applySettingsToDom(cfg) {
   $('scanDropoutMv').value = String(cfg.scanDropoutMv || 210);
   $('scanInstabMv').value = String(cfg.scanInstabMv || 140);
   $('scanSustainedMv').value = String(cfg.scanSustainedMv || 140);
-  $('prodPresetQuick').value = cfg.prodPresetId || 'custom';
   $('prodStrokeMm').value = cfg.prodStrokeMm ? String(cfg.prodStrokeMm) : '';
   $('prodStrokeReversed').checked = Boolean(cfg.prodStrokeReversed);
   $('prodTolMv').value = cfg.prodTolMv ? String(cfg.prodTolMv) : '';
+  committedStrokeRaw = $('prodStrokeMm').value.trim();
+  committedTolRaw = $('prodTolMv').value.trim();
+  syncProdConfirmButtons();
   savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
   applyStaticUiTranslations(appLang);
   syncPlotOverlayUiButtons();
@@ -464,6 +517,7 @@ function showCandidateCard(cand) {
   const content = $('selectedCandidateContent');
   if (!cand) {
     card.classList.remove('open');
+    resizeScope();
     return;
   }
 
@@ -496,6 +550,7 @@ function showCandidateCard(cand) {
     `<span class="candidate-card-item"><strong>${isEn ? 'Traceability:' : 'Kayıt İzlenebilirliği:'}</strong> ${isEn ? 'Frame' : 'Kare'} ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
 
   card.classList.add('open');
+  resizeScope();
 }
 
 function updateCursorReadout() {
@@ -856,10 +911,12 @@ function buildPlotLayout() {
   const lowerMeta = getLowerModeDescription();
 
   const layout = {
+    height: computePlotTargetHeight(),
+    autosize: true,
     paper_bgcolor: '#ffffff',
     plot_bgcolor: '#ffffff',
     margin: { l: 62, r: 16, t: 32, b: 40 },
-    legend: { orientation: 'h', y: 1.06, x: 0, groupclick: 'togglegroup' },
+    legend: { orientation: 'h', y: 1.07, x: 0, groupclick: 'togglegroup' },
     hovermode: 'closest',
     dragmode: 'zoom', // Left button drag = box zoom by default
     xaxis: {
@@ -2137,6 +2194,10 @@ async function switchTab(tabName) {
   if (tabName === activeTab) return;
   activeTab = tabName;
 
+  if ($('reviewSubbarGroup')) {
+    $('reviewSubbarGroup').style.display = tabName === 'review' ? '' : 'none';
+  }
+
   $('tabBtnReview').classList.toggle('active', tabName === 'review');
   $('tabBtnReview').setAttribute('aria-selected', String(tabName === 'review'));
   $('tabReview').classList.toggle('active', tabName === 'review');
@@ -2149,16 +2210,20 @@ async function switchTab(tabName) {
   $('tabBtnInfo').setAttribute('aria-selected', String(tabName === 'info'));
   $('tabInfo').classList.toggle('active', tabName === 'info');
 
-  if (tabName === 'review' && session) {
+  if (tabName === 'review') {
     await new Promise(r => requestAnimationFrame(r));
-    if (plotDirty) {
+    if (!session) {
+      resizeScope();
+    } else if (plotDirty) {
       await refreshPlotPreservingViewport();
     } else {
       const p = $('plot');
       if (p && p._fullLayout) {
+        const targetH = computePlotTargetHeight();
         await runWithPlotLock(async () => {
-          await Plotly.Plots.resize(p);
           const rel = {
+            height: targetH,
+            autosize: true,
             'xaxis.range': view,
             'xaxis.autorange': false,
             'yaxis.range': yrange,
@@ -2169,6 +2234,7 @@ async function switchTab(tabName) {
             rel['yaxis2.autorange'] = false;
           }
           await Plotly.relayout(p, rel);
+          await Plotly.Plots.resize(p);
         });
       }
     }
@@ -2533,6 +2599,8 @@ function formatEmptyPlotLayout() {
   const lm = getLowerModeMeta(lowerMode, appLang);
   const isEn = appLang === 'en';
   return {
+    height: computePlotTargetHeight(),
+    autosize: true,
     paper_bgcolor: '#ffffff',
     plot_bgcolor: '#ffffff',
     margin: { l: 62, r: 16, t: 32, b: 40 },
@@ -2711,25 +2779,20 @@ function ensurePlotListeners() {
 }
 
 function getCurrentProductConfigFromDom() {
-  const presetId = $('prodPresetQuick') ? $('prodPresetQuick').value || 'custom' : 'custom';
-  const preset = getProductPresetById(presetId);
-  const vMinV = preset && preset.id !== 'custom' && Number.isFinite(Number(preset.vMinV)) ? Number(preset.vMinV) : null;
-  const vMaxV = preset && preset.id !== 'custom' && Number.isFinite(Number(preset.vMaxV)) ? Number(preset.vMaxV) : null;
-  const fullScaleV = vMinV !== null && vMaxV !== null && vMaxV > vMinV ? vMaxV - vMinV : null;
   const rawSerial = $('reportSerialInput') ? $('reportSerialInput').value.trim() : '';
   const defaultSerial = session && session.recording ? session.recording.name.replace(/\.[^.]+$/, '') : '';
   return {
-    presetId,
+    presetId: 'custom',
     family: 'Genel',
     productModel: '',
     serialNumber: rawSerial || defaultSerial,
-    strokeMm: Number($('prodStrokeMm').value) || null,
-    vMinV,
-    vMaxV,
-    fullScaleV,
+    strokeMm: parseOptionalPositiveNum(committedStrokeRaw),
+    vMinV: null,
+    vMaxV: null,
+    fullScaleV: null,
     strokeReversed: Boolean($('prodStrokeReversed') && $('prodStrokeReversed').checked),
     resistanceKOhm: null,
-    toleranceMv: Number($('prodTolMv').value) || null
+    toleranceMv: parseOptionalPositiveNum(committedTolRaw)
   };
 }
 
@@ -2811,6 +2874,7 @@ async function loadRecording(recording) {
 
   ensurePlotListeners();
   updateCompactSummaryStrip();
+  resizeScope();
 
   const topCand = session.candidateScan.findings[0];
   if (topCand) {
@@ -3002,20 +3066,40 @@ export async function initApp() {
     persistSettings();
   }
 
-  $('prodPresetQuick').onchange = async () => {
-    const preset = getProductPresetById($('prodPresetQuick').value);
-    if (preset.id !== 'custom') {
-      $('prodStrokeMm').value = preset.strokeMm ? String(preset.strokeMm) : '';
-      $('prodStrokeReversed').checked = Boolean(preset.strokeReversed);
-    } else {
-      $('prodStrokeMm').value = '';
-      $('prodStrokeReversed').checked = false;
-    }
+  const commitStrokeInput = async () => {
+    const parsed = parseOptionalPositiveNum($('prodStrokeMm').value);
+    committedStrokeRaw = parsed !== null ? String(parsed) : '';
+    $('prodStrokeMm').value = committedStrokeRaw;
+    syncProdConfirmButtons();
     await applyProductConfigQuickUpdate();
   };
 
-  $('prodStrokeMm').onchange = () => void applyProductConfigQuickUpdate();
-  $('prodTolMv').onchange = () => void applyProductConfigQuickUpdate();
+  const commitTolInput = async () => {
+    const parsed = parseOptionalPositiveNum($('prodTolMv').value);
+    committedTolRaw = parsed !== null ? String(parsed) : '';
+    $('prodTolMv').value = committedTolRaw;
+    syncProdConfirmButtons();
+    await applyProductConfigQuickUpdate();
+  };
+
+  $('prodStrokeMm').addEventListener('input', syncProdConfirmButtons);
+  $('prodStrokeMm').addEventListener('change', syncProdConfirmButtons);
+  $('prodTolMv').addEventListener('input', syncProdConfirmButtons);
+  $('prodTolMv').addEventListener('change', syncProdConfirmButtons);
+  $('confirmStrokeBtn').onclick = () => void commitStrokeInput();
+  $('confirmTolBtn').onclick = () => void commitTolInput();
+  $('prodStrokeMm').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commitStrokeInput();
+    }
+  });
+  $('prodTolMv').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void commitTolInput();
+    }
+  });
 
   // Named Healthy Reference Profile Manager (Create / Import JSON|REC|CSV / Export / Delete)
   $('createRefProfileBtn').onclick = async () => {
@@ -3469,7 +3553,6 @@ export async function initApp() {
     }
   }
 
-  $('quickPngBtn').onclick = () => runEvidenceExport('visible', 'png');
   $('exportVisiblePngBtn').onclick = () => runEvidenceExport('visible', 'png');
   $('exportSelectedPngBtn').onclick = () => runEvidenceExport('selected', 'png');
   $('exportFullPngBtn').onclick = () => runEvidenceExport('full', 'png');
@@ -3756,25 +3839,6 @@ export async function initApp() {
   function scopeExpanded() {
     return document.fullscreenElement === scopeShell || scopeShell.classList.contains('scope-expanded');
   }
-  let resizeFrame = 0;
-  function resizeScope() {
-    cancelAnimationFrame(resizeFrame);
-    resizeFrame = requestAnimationFrame(() => {
-      const p = $('plot');
-      if (!p || !p._fullLayout || activeTab !== 'review') return;
-      const targetH = scopeExpanded()
-        ? Math.max(360, p.parentElement.clientHeight)
-        : Math.max(520, window.innerHeight - 165);
-      void runWithPlotLock(() =>
-        Plotly.relayout(p, {
-          height: targetH,
-          autosize: true,
-          'xaxis.range': view,
-          'yaxis.range': yrange
-        }).then(() => Plotly.Plots.resize(p))
-      ).catch(console.warn);
-    });
-  }
   function updateScopeFullscreenState() {
     const on = scopeExpanded();
     fullscreenButton.textContent = on ? t().fullscreenOn : t().fullscreenOff;
@@ -3812,9 +3876,9 @@ export async function initApp() {
   });
   window.addEventListener('resize', resizeScope);
   if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(() => {
-      if (scopeExpanded()) resizeScope();
-    }).observe(scopeShell);
+    const ro = new ResizeObserver(() => resizeScope());
+    ro.observe(scopeShell);
+    if ($('plotWrap')) ro.observe($('plotWrap'));
   }
 
   // WebView2 Safe File Transfer Listener

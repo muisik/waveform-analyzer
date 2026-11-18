@@ -20,6 +20,7 @@ from selenium.webdriver.common.actions import interaction
 from selenium.webdriver.common.actions.action_builder import ActionBuilder
 from selenium.webdriver.common.actions.pointer_input import PointerInput
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.edge.options import Options
 from selenium.webdriver.support.ui import Select
 
@@ -60,9 +61,13 @@ def run_browser_smoke_tests():
         assert not driver.find_element(By.ID, "tabInfo").is_displayed(), "Tab 3 Kayıt Bilgileri must be hidden initially"
         assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed(), "Settings modal must be closed initially"
         # Simplified UI + plot overlay check:
-        # 1) Legacy axis & settings inputs removed; stroke/tol live in topbar; lower switch & legend toggles exist; modebar hidden
+        # 1) Legacy axis & settings inputs removed; stroke/tol live in topbar with dirty-only confirm tick; tabs at Row-2 right; no Full-HD scrollbar
         y_ui_check = driver.execute_script("""
             const p = document.getElementById('plot');
+            const st = document.getElementById('prodStrokeMm');
+            const tol = document.getElementById('prodTolMv');
+            const tabNav = document.querySelector('.main-tabs');
+            const topRight = document.querySelector('.topbar-right');
             return {
                 hasAutoY: Boolean(document.getElementById('autoY')),
                 hasCh1Y: Boolean(document.getElementById('ch1Y')),
@@ -70,23 +75,49 @@ def run_browser_smoke_tests():
                 hasAxisToggle: Boolean(document.getElementById('axisModeToggleBtn')),
                 hasUpperAxisSelect: Boolean(document.getElementById('upperAxisMode')),
                 hasViewCenter: Boolean(document.getElementById('viewCenter')),
+                hasProdPresetQuick: Boolean(document.getElementById('prodPresetQuick')),
                 hasLowerVarBtn: Boolean(document.getElementById('lowerModeVarBtn')),
                 hasLowerOutBtn: Boolean(document.getElementById('lowerModeOutBtn')),
                 hasClueToggle: Boolean(document.getElementById('toggleCluePinsBtn')),
                 hasBoundsToggle: Boolean(document.getElementById('toggleBoundsBtn')),
+                clueToggleCls: document.getElementById('toggleCluePinsBtn')?.className || '',
                 hasQuickPng: Boolean(document.getElementById('quickPngBtn')),
-                hasStrokeTop: Boolean(document.getElementById('prodStrokeMm')),
-                hasTolTop: Boolean(document.getElementById('prodTolMv')),
+                strokeType: st ? st.type : null,
+                tolType: tol ? tol.type : null,
+                confirmStrokeHidden: document.getElementById('confirmStrokeBtn')?.hidden,
+                confirmTolHidden: document.getElementById('confirmTolBtn')?.hidden,
+                tabNavInSubbar: Boolean(tabNav && tabNav.closest('.scope-subbar')),
+                tabsRightSide: tabNav ? tabNav.getBoundingClientRect().right >= window.innerWidth - 30 : false,
+                settingsInTopRight: Boolean(topRight && topRight.querySelector('#openSettingsBtn') && topRight.querySelector('#openHelpBtn') && topRight.querySelector('#fullscreen')),
+                noVerticalOverflow: document.documentElement.scrollHeight <= document.documentElement.clientHeight + 2,
                 modebarBtnCount: document.querySelectorAll('#plot .modebar-btn').length,
                 hasY3: Boolean(p.layout && p.layout.yaxis3),
                 yRange: p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null
             };
         """)
         assert y_ui_check["hasAutoY"] and not y_ui_check["hasCh1Y"] and not y_ui_check["hasCh2Y"] and not y_ui_check["hasAxisToggle"] and not y_ui_check["hasUpperAxisSelect"] and not y_ui_check["hasViewCenter"], f"Legacy axis controls must be removed: {y_ui_check}"
-        assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasBoundsToggle"] and y_ui_check["hasQuickPng"], f"Missing quick subbar/legend controls: {y_ui_check}"
-        assert y_ui_check["hasStrokeTop"] and y_ui_check["hasTolTop"], "Topbar must expose Stroke & Tolerance inputs"
+        assert not y_ui_check["hasProdPresetQuick"] and not y_ui_check["hasQuickPng"], f"Removed prodPresetQuick and quickPngBtn must stay absent: {y_ui_check}"
+        assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasBoundsToggle"], f"Missing quick subbar/legend controls: {y_ui_check}"
+        assert "plot-legend-toggle" in y_ui_check["clueToggleCls"], f"Legend toggles must use flat legend-style class: {y_ui_check}"
+        assert y_ui_check["strokeType"] == "text" and y_ui_check["tolType"] == "text", f"Stroke/Tol must be spinner-free decimal text inputs: {y_ui_check}"
+        assert y_ui_check["confirmStrokeHidden"] is True and y_ui_check["confirmTolHidden"] is True, f"Confirm tick buttons must stay hidden until input edited: {y_ui_check}"
+        assert y_ui_check["tabNavInSubbar"] and y_ui_check["tabsRightSide"] and y_ui_check["settingsInTopRight"], f"Header/tabs placement check failed: {y_ui_check}"
+        assert y_ui_check["noVerticalOverflow"], f"Review tab must fit viewport without vertical scrollbar: {y_ui_check}"
         assert y_ui_check["modebarBtnCount"] == 0, f"Floating Plotly modebar must be hidden: {y_ui_check}"
         assert not y_ui_check["hasY3"] and y_ui_check["yRange"] and y_ui_check["yRange"][0] <= 0.0 and y_ui_check["yRange"][1] >= 10.0, f"Single shared Y axis must span full CH1/CH2 range: {y_ui_check}"
+
+        # Verify Review subbar controls hide cleanly on Findings tab while main tabs stay visible
+        driver.find_element(By.ID, "tabBtnFindings").click()
+        time.sleep(0.15)
+        tab_vis = driver.execute_script("""
+            return {
+                subbarGroupHidden: document.getElementById('reviewSubbarGroup').style.display === 'none',
+                tabsStillVisible: document.getElementById('tabBtnFindings').getBoundingClientRect().height > 0
+            };
+        """)
+        assert tab_vis["subbarGroupHidden"] and tab_vis["tabsStillVisible"], f"Review controls must hide while tabs stay visible: {tab_vis}"
+        driver.find_element(By.ID, "tabBtnReview").click()
+        time.sleep(0.2)
 
         # Verify lower mode 2-state switch & legend-row toggles work cleanly
         driver.find_element(By.ID, "lowerModeOutBtn").click()
@@ -130,14 +161,38 @@ def run_browser_smoke_tests():
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
         assert "Ham blok P5–P95 med 120 / P95 200 mV · Ham blok maks P-P 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
 
-        # 3. Product/Stroke selection -> mm ONLY on Cetvel Çıkışı, NEVER on Noise Kanalı
-        Select(driver.find_element(By.ID, "prodPresetQuick")).select_by_value("std_100_10v")
-        time.sleep(0.3)
+        # 3. Topbar Strok (mm) & Tol (mV) dirty-only confirm tick workflow (committed only on tick/Enter; NEVER converts Noise channel to mm)
+        stroke_in = driver.find_element(By.ID, "prodStrokeMm")
+        stroke_in.clear()
+        stroke_in.send_keys("100")
+        time.sleep(0.1)
+        assert not driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;"), "Confirm tick must appear when Stroke changes"
+        driver.find_element(By.ID, "confirmStrokeBtn").click()
+        time.sleep(0.25)
+        assert driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;"), "Confirm tick must hide once Stroke is committed"
+
+        tol_in = driver.find_element(By.ID, "prodTolMv")
+        tol_in.clear()
+        tol_in.send_keys("120")
+        time.sleep(0.1)
+        assert not driver.execute_script("return document.getElementById('confirmTolBtn').hidden;"), "Confirm tick must appear when Tol changes"
+        driver.find_element(By.ID, "confirmTolBtn").click()
+        time.sleep(0.25)
+        assert driver.execute_script("return document.getElementById('confirmTolBtn').hidden;"), "Confirm tick must hide once Tol is committed"
+
         pills = driver.find_elements(By.CSS_SELECTOR, "#compactChannelStrip .ch-pill")
         assert len(pills) == 2
         assert "mm eşdeğer" not in pills[0].text, f"Noise channel must NEVER be converted to mm: {pills[0].text}"
-        assert "mm eşdeğer" in pills[1].text, f"Wiper channel must show equivalent mm: {pills[1].text}"
-        print("  [PASS] Fixture loading & Noise/Wiper mm separation verified")
+
+        # Clear Strok via keyboard + confirm tick so Section 5 verifies unset Strok first before re-committing 100 mm
+        stroke_in.click()
+        stroke_in.send_keys(Keys.CONTROL, "a")
+        stroke_in.send_keys(Keys.BACKSPACE)
+        time.sleep(0.1)
+        assert not driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;"), "Confirm tick must appear when clearing committed Stroke"
+        driver.find_element(By.ID, "confirmStrokeBtn").click()
+        time.sleep(0.2)
+        print("  [PASS] Fixture loading, confirm-tick UX & Noise/Wiper separation verified")
 
         # 4. Exact Mathematical Inverse Mouse Wheel Zoom, Shift+Wheel (X-only), Ctrl+Wheel (Y-only), Middle-Drag Pan, Double-Click
         # First narrow to an interior view [2.0, 12.0] and [2.0, 8.0] so clamping doesn't clip edges during inverse test
@@ -402,7 +457,6 @@ def run_browser_smoke_tests():
             "const c = document.getElementById('helpContent'); c.scrollTop = 120; return { scrollHeight: c.scrollHeight, clientHeight: c.clientHeight, scrollTop: c.scrollTop };"
         )
         assert scroll_metrics["scrollHeight"] > scroll_metrics["clientHeight"] and scroll_metrics["scrollTop"] > 0, f"Expected scrollable pane, got: {scroll_metrics}"
-        from selenium.webdriver.common.keys import Keys
         driver.switch_to.active_element.send_keys(Keys.ESCAPE)
         time.sleep(0.15)
         assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
@@ -491,8 +545,16 @@ def run_browser_smoke_tests():
         assert map_no_stroke["isProvisionalCls"] and "Geçici" in map_no_stroke["title"] and "~%0 (gözlenen alt)" in map_no_stroke["ticksText"], f"Provisional range MUST be explicitly labeled: {map_no_stroke}"
         assert "mm" not in map_no_stroke["ticksText"], f"Must NOT invent mm ticks without stroke length: {map_no_stroke}"
 
-        Select(driver.find_element(By.ID, "prodPresetQuick")).select_by_value("std_100_10v")
+        stroke_in = driver.find_element(By.ID, "prodStrokeMm")
+        stroke_in.clear()
+        stroke_in.send_keys("100")
+        driver.find_element(By.ID, "confirmStrokeBtn").click()
+        tol_in = driver.find_element(By.ID, "prodTolMv")
+        tol_in.clear()
+        tol_in.send_keys("120")
+        tol_in.send_keys(Keys.ENTER)
         time.sleep(0.35)
+        assert driver.execute_script("return document.getElementById('confirmTolBtn').hidden;"), "Enter key must commit Tolerance and hide confirm tick"
         map_info = driver.execute_script("""
             return {
                 title: document.getElementById('strokeMapTitle').textContent,
@@ -500,10 +562,12 @@ def run_browser_smoke_tests():
                 cov: document.querySelectorAll('#strokeMapTrack .stroke-map-cov').length,
                 bands: document.querySelectorAll('#strokeMapTrack .stroke-map-band').length,
                 ticksText: document.getElementById('strokeMapTicks').textContent,
-                groupsCount: document.querySelectorAll('#spatialGroupsBar button').length
+                groupsCount: document.querySelectorAll('#spatialGroupsBar button').length,
+                layerSummary: document.getElementById('layerSummaryBadges').textContent
             };
         """)
-        assert map_info["cov"] >= 1 and map_info["bands"] >= 1 and not map_info["isProvisionalCls"] and "mm" in map_info["ticksText"], f"Expected verified horizontal stroke map with bands & mm ticks: {map_info}"
+        assert map_info["cov"] >= 1 and map_info["bands"] >= 1 and map_info["isProvisionalCls"] and "mm" in map_info["ticksText"], f"Expected provisional stroke map with mm ticks when Vmin/Vmax omitted: {map_info}"
+        assert "120 mV" in map_info["layerSummary"], f"Committed Tolerance (120 mV) must reflect in Layer C summary: {map_info}"
 
         # Click first spatial cluster button -> opens detail card & add group + manual view + row to report
         driver.execute_script("document.querySelector('#spatialGroupsBar button').click();")

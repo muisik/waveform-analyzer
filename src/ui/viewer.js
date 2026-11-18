@@ -23,7 +23,9 @@ import {
 import {
   PRODUCT_PRESETS,
   getProductPresetById,
-  buildReferenceProfileFromSession
+  buildReferenceProfileFromSession,
+  exportReferenceProfileJson,
+  parseImportedReferenceProfile
 } from '../model/profiles.js';
 import { locateByNominalX } from '../time/nominal-axis.js';
 import { createRecordingSession } from '../model/recording.js';
@@ -49,19 +51,16 @@ import {
 
 const $ = id => document.getElementById(id);
 const COLORS = ['#2563eb', '#d97706']; // CH1 Blue, CH2 Amber/Orange
-const TREND_COLORS = ['#1e3a8a', '#92400e'];
 const ZOOM_IN_FACTOR = 1 / 1.2;
 const ZOOM_OUT_FACTOR = 1.2;
+const FIXED_DIV_COUNT = 10;
 const SETTINGS_STORAGE_KEY = 'wf_analyzer_settings_v2';
 
 const FACTORY_DEFAULTS = Object.freeze({
   lang: 'tr',
   lowerMode: 'variation',
-  viewDivCount: 8,
   bounds: true,
   showCluePins: true,
-  showMarkers: false,
-  showTrend: false,
   scanMode: 'balanced',
   blockSize: 64,
   scanSpikeMv: 165,
@@ -69,15 +68,8 @@ const FACTORY_DEFAULTS = Object.freeze({
   scanInstabMv: 140,
   scanSustainedMv: 140,
   prodPresetId: 'custom',
-  prodFamily: 'Genel',
-  prodModel: '',
-  prodSerial: '',
   prodStrokeMm: null,
-  prodVminV: null,
-  prodVmaxV: null,
-  prodFsV: null,
   prodStrokeReversed: false,
-  prodResKOhm: null,
   prodTolMv: null,
   selectedRefProfileId: '',
   referenceProfiles: []
@@ -85,10 +77,10 @@ const FACTORY_DEFAULTS = Object.freeze({
 
 const PLOTLY_CONFIG = {
   responsive: true,
+  displayModeBar: false,
   displaylogo: false,
   scrollZoom: false, // Replaced with deterministic cursor-centered exact-inverse wheel handler
-  doubleClick: false, // Replaced with deterministic auto-scale double-click handler
-  modeBarButtonsToRemove: ['select2d', 'lasso2d']
+  doubleClick: false // Replaced with deterministic auto-scale double-click handler
 };
 
 let session = null;
@@ -96,6 +88,9 @@ let view = [0, 1];
 let yrange = [0, 10];
 let y2range = null; // Independent Y range for lower fluctuation plot
 let marks = [];
+let lowerMode = 'variation'; // 'variation' | 'outlier'
+let showFrameBounds = true;
+let showCluePins = true;
 let changingPlotDepth = 0;
 let plotListenersAttached = false;
 let customMouseAttached = false;
@@ -153,6 +148,23 @@ function syncSelectOptions(selectId, map) {
   el.value = cur;
 }
 
+function syncPlotOverlayUiButtons() {
+  if ($('lowerModeVarBtn')) {
+    $('lowerModeVarBtn').classList.toggle('active-mode', lowerMode === 'variation');
+  }
+  if ($('lowerModeOutBtn')) {
+    $('lowerModeOutBtn').classList.toggle('active-mode', lowerMode === 'outlier');
+  }
+  if ($('toggleCluePinsBtn')) {
+    $('toggleCluePinsBtn').classList.toggle('active-mode', showCluePins);
+    $('toggleCluePinsBtn').setAttribute('aria-pressed', String(showCluePins));
+  }
+  if ($('toggleBoundsBtn')) {
+    $('toggleBoundsBtn').classList.toggle('active-mode', showFrameBounds);
+    $('toggleBoundsBtn').setAttribute('aria-pressed', String(showFrameBounds));
+  }
+}
+
 function applyStaticUiTranslations(lang) {
   const l = normalizeLang(lang);
   const tr = UI_I18N[l] || UI_I18N.tr;
@@ -177,17 +189,10 @@ function applyStaticUiTranslations(lang) {
     }
   }
 
-  // Settings numeric/text placeholders
-  if ($('prodFamily')) $('prodFamily').placeholder = l === 'en' ? 'e.g., LIN / POS' : 'Örn: LIN / POS';
-  if ($('prodModelInput')) $('prodModelInput').placeholder = l === 'en' ? 'e.g., LIN-100-S' : 'Örn: LIN-100-S';
-  if ($('prodSerialInput')) $('prodSerialInput').placeholder = l === 'en' ? 'e.g., SN-2026-0412' : 'Örn: SN-2026-0412';
-  if ($('prodStrokeMm')) $('prodStrokeMm').placeholder = l === 'en' ? 'e.g., 100' : 'Örn: 100';
-  if ($('prodVminV')) $('prodVminV').placeholder = l === 'en' ? 'e.g., 0' : 'Örn: 0';
-  if ($('prodVmaxV')) $('prodVmaxV').placeholder = l === 'en' ? 'e.g., 10' : 'Örn: 10';
-  if ($('prodResKOhm')) $('prodResKOhm').placeholder = l === 'en' ? 'e.g., 5' : 'Örn: 5';
-  if ($('prodTolMv')) $('prodTolMv').placeholder = l === 'en' ? 'Leave blank if unknown' : 'Bilinmiyorsa boş bırakın';
-  if ($('ymin')) $('ymin').title = l === 'en' ? 'Min Y (V)' : 'Alt Y (V)';
-  if ($('ymax')) $('ymax').title = l === 'en' ? 'Max Y (V)' : 'Üst Y (V)';
+  // Numeric/text placeholders
+  if ($('prodStrokeMm')) $('prodStrokeMm').placeholder = 'mm';
+  if ($('prodTolMv')) $('prodTolMv').placeholder = 'mV';
+  if ($('refProfileNameInput')) $('refProfileNameInput').placeholder = l === 'en' ? 'e.g., LIN-100 Healthy' : 'Örn: LIN-100 Sağlam';
   if ($('closeSettingsTopBtn')) $('closeSettingsTopBtn').title = l === 'en' ? 'Close settings (ESC)' : 'Ayarları kapat (ESC)';
   if ($('closeReportTopBtn')) $('closeReportTopBtn').title = l === 'en' ? 'Close (ESC)' : 'Kapat (ESC)';
 
@@ -205,8 +210,6 @@ function applyStaticUiTranslations(lang) {
     syncSelectOptions('candFilterCh', tr.options.candFilterCh);
     syncSelectOptions('candFilterCat', tr.options.candFilterCat);
     syncSelectOptions('exportScope', tr.options.exportScope);
-    syncSelectOptions('lowerMode', tr.options.lowerMode);
-    syncSelectOptions('viewDivCount', tr.options.viewDivCount);
     syncSelectOptions('roleCh1', tr.options.roleCh);
     syncSelectOptions('roleCh2', tr.options.roleCh);
     syncSelectOptions('scanModeSelect', tr.options.scanModeSelect);
@@ -263,12 +266,9 @@ function persistSettings() {
   try {
     const payload = {
       lang: appLang,
-      lowerMode: $('lowerMode').value,
-      viewDivCount: Number($('viewDivCount').value) || 8,
-      bounds: $('bounds').checked,
-      showCluePins: $('showCluePins').checked,
-      showMarkers: $('showMarkers').checked,
-      showTrend: $('showTrend').checked,
+      lowerMode,
+      bounds: showFrameBounds,
+      showCluePins,
       scanMode: $('scanModeSelect').value,
       blockSize: Number($('blockSizeSelect').value) || 64,
       scanSpikeMv: Number($('scanSpikeMv').value) || 165,
@@ -276,15 +276,8 @@ function persistSettings() {
       scanInstabMv: Number($('scanInstabMv').value) || 140,
       scanSustainedMv: Number($('scanSustainedMv').value) || 140,
       prodPresetId: $('prodPresetQuick').value || 'custom',
-      prodFamily: $('prodFamily').value || 'Genel',
-      prodModel: $('prodModelInput').value || '',
-      prodSerial: $('prodSerialInput').value || '',
       prodStrokeMm: Number($('prodStrokeMm').value) || null,
-      prodVminV: $('prodVminV').value !== '' ? Number($('prodVminV').value) : null,
-      prodVmaxV: $('prodVmaxV').value !== '' ? Number($('prodVmaxV').value) : null,
-      prodFsV: Number($('prodFsV').value) || null,
       prodStrokeReversed: Boolean($('prodStrokeReversed').checked),
-      prodResKOhm: Number($('prodResKOhm').value) || null,
       prodTolMv: Number($('prodTolMv').value) || null,
       selectedRefProfileId: $('refProfileSelect').value || '',
       referenceProfiles: savedRefProfiles
@@ -298,12 +291,9 @@ function persistSettings() {
 function applySettingsToDom(cfg) {
   appLang = normalizeLang(cfg.lang);
   reportModalLang = appLang;
-  $('lowerMode').value = cfg.lowerMode || 'variation';
-  $('viewDivCount').value = String(cfg.viewDivCount || 8);
-  $('bounds').checked = cfg.bounds !== false;
-  $('showCluePins').checked = cfg.showCluePins !== false;
-  $('showMarkers').checked = Boolean(cfg.showMarkers);
-  $('showTrend').checked = Boolean(cfg.showTrend);
+  lowerMode = cfg.lowerMode === 'outlier' ? 'outlier' : 'variation';
+  showFrameBounds = cfg.bounds !== false;
+  showCluePins = cfg.showCluePins !== false;
   $('scanModeSelect').value = cfg.scanMode || 'balanced';
   $('blockSizeSelect').value = String(cfg.blockSize || 64);
   $('scanSpikeMv').value = String(cfg.scanSpikeMv || 165);
@@ -311,18 +301,12 @@ function applySettingsToDom(cfg) {
   $('scanInstabMv').value = String(cfg.scanInstabMv || 140);
   $('scanSustainedMv').value = String(cfg.scanSustainedMv || 140);
   $('prodPresetQuick').value = cfg.prodPresetId || 'custom';
-  $('prodFamily').value = cfg.prodFamily || 'Genel';
-  $('prodModelInput').value = cfg.prodModel || '';
-  $('prodSerialInput').value = cfg.prodSerial || '';
   $('prodStrokeMm').value = cfg.prodStrokeMm ? String(cfg.prodStrokeMm) : '';
-  $('prodVminV').value = cfg.prodVminV !== null && cfg.prodVminV !== undefined ? String(cfg.prodVminV) : '';
-  $('prodVmaxV').value = cfg.prodVmaxV !== null && cfg.prodVmaxV !== undefined ? String(cfg.prodVmaxV) : '';
-  $('prodFsV').value = cfg.prodFsV ? String(cfg.prodFsV) : '';
   $('prodStrokeReversed').checked = Boolean(cfg.prodStrokeReversed);
-  $('prodResKOhm').value = cfg.prodResKOhm ? String(cfg.prodResKOhm) : '';
   $('prodTolMv').value = cfg.prodTolMv ? String(cfg.prodTolMv) : '';
   savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
   applyStaticUiTranslations(appLang);
+  syncPlotOverlayUiButtons();
   renderRefProfileOptions(cfg.selectedRefProfileId || '');
 }
 
@@ -337,16 +321,22 @@ function renderRefProfileOptions(selectedId = '') {
   for (const prof of savedRefProfiles) {
     const opt = document.createElement('option');
     opt.value = prof.id;
-    opt.textContent = prof.name;
+    opt.textContent = prof.strokeMm ? `${prof.name} (${prof.strokeMm} mm)` : prof.name;
     sel.append(opt);
   }
   sel.value = savedRefProfiles.some(p => p.id === selectedId) ? selectedId : '';
   const activeProf = savedRefProfiles.find(p => p.id === sel.value) || null;
+  if ($('exportRefProfileBtn')) $('exportRefProfileBtn').disabled = !activeProf;
+  if ($('deleteRefProfileBtn')) $('deleteRefProfileBtn').disabled = !activeProf;
+  const noiseTxt =
+    activeProf && activeProf.noiseStats && Number.isFinite(activeProf.noiseStats.medianP90Mv)
+      ? ` · Noise med ${activeProf.noiseStats.medianP90Mv.toFixed(0)} mV`
+      : '';
   $('refProfileDetail').textContent = activeProf
-    ? `${appLang === 'en' ? 'Source' : 'Kaynak'}: ${activeProf.sourceRecordingName} (${activeProf.family || (appLang === 'en' ? 'General' : 'Genel')}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${activeProf.resistanceKOhm ? ` · ${activeProf.resistanceKOhm} kΩ` : ''})`
+    ? `${appLang === 'en' ? 'Source' : 'Kaynak'}: ${activeProf.sourceRecordingName}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${noiseTxt}`
     : appLang === 'en'
-      ? 'Load a verified healthy reference recording and create a comparison profile here.'
-      : 'Doğrulanmış sağlam referans ölçümünü yükleyip buradan profil oluşturabilirsiniz.';
+      ? 'Save the current healthy recording, or import a saved .json / .REC / .CSV reference file per stroke length.'
+      : 'Aktif sağlam kaydı isimlendirip kaydedin veya boy bazlı .json / .REC / .CSV referans dosyası içe aktarın.';
 }
 
 async function decompressBase64Gzip(b64) {
@@ -554,12 +544,6 @@ function updateCursorReadout() {
 function buildTraces() {
   if (!session) return [];
   const out = [];
-  const showMarkers = $('showMarkers').checked;
-  const showTrend = $('showTrend').checked;
-  const showCluePins = $('showCluePins').checked;
-  const lowerMode = $('lowerMode').value;
-  const upperMode = showMarkers ? 'lines+markers' : 'lines';
-
   const isEn = appLang === 'en';
   const envWord = isEn ? 'Envelope' : 'Zarf';
   const frameWord = isEn ? 'Frame' : 'Kare';
@@ -576,9 +560,9 @@ function buildTraces() {
     const chShort = `CH${c + 1}`;
     const yAxisName = 'y';
 
-    const upperTrace = {
+    out.push({
       type: 'scatter',
-      mode: upperMode,
+      mode: 'lines',
       x: upper.x,
       y: upper.y,
       yaxis: yAxisName,
@@ -589,29 +573,7 @@ function buildTraces() {
       connectgaps: false,
       line: { color: COLORS[c], width: 1.15, simplify: false },
       hovertemplate: `%{y:.4f} V<br>Nominal: %{x:.5f} s<extra>${roleLegendName}</extra>`
-    };
-    if (showMarkers) {
-      upperTrace.marker = { color: COLORS[c], size: 4 };
-    }
-    out.push(upperTrace);
-
-    if (showTrend) {
-      const trend = session.buildDerivedTrendTrace(c);
-      out.push({
-        type: 'scatter',
-        mode: 'lines',
-        x: trend.x,
-        y: trend.y,
-        yaxis: yAxisName,
-        name: isEn ? `${chShort} derived local trend` : `${chShort} türetilmiş yerel trend`,
-        legendgroup: group,
-        showlegend: false,
-        visible: isVis,
-        connectgaps: false,
-        line: { color: TREND_COLORS[c], width: 1.35, dash: 'dot', simplify: false },
-        hoverinfo: 'skip'
-      });
-    }
+    });
 
     out.push({
       type: 'scatter',
@@ -624,7 +586,7 @@ function buildTraces() {
       showlegend: false,
       visible: isVis,
       name: `${chShort} ${lower.lineLabel}`,
-      line: { color: COLORS[c], width: lowerMode === 'sample_residual' ? 1.0 : 1.35, simplify: false },
+      line: { color: COLORS[c], width: 1.35, simplify: false },
       connectgaps: false,
       hovertemplate:
         `<b>%{y:.1f}</b> (${lower.lineLabel})<br>` +
@@ -725,7 +687,7 @@ function buildShapes() {
   const s = [];
   const windows = session.windows;
 
-  if ($('bounds').checked) {
+  if (showFrameBounds) {
     for (let i = 1; i < windows.length; i++) {
       s.push({
         type: 'line',
@@ -742,7 +704,7 @@ function buildShapes() {
   }
 
   // Translucent suspected-region bands spanning BOTH upper & lower synchronized plots
-  if ($('showCluePins').checked && activeBandList.length > 0) {
+  if (showCluePins && activeBandList.length > 0) {
     for (const b of activeBandList) {
       const isSelected = selectedCandidate && selectedCandidate.id === b.id;
       const fill = isSelected
@@ -839,7 +801,7 @@ function buildShapes() {
 }
 
 function getLowerModeDescription() {
-  return getLowerModeMeta($('lowerMode').value, appLang);
+  return getLowerModeMeta(lowerMode, appLang);
 }
 
 function buildAnnotations() {
@@ -896,8 +858,8 @@ function buildPlotLayout() {
   const layout = {
     paper_bgcolor: '#ffffff',
     plot_bgcolor: '#ffffff',
-    margin: { l: 62, r: 16, t: 26, b: 40 },
-    legend: { orientation: 'h', y: 1.05, x: 0, groupclick: 'togglegroup' },
+    margin: { l: 62, r: 16, t: 32, b: 40 },
+    legend: { orientation: 'h', y: 1.06, x: 0, groupclick: 'togglegroup' },
     hovermode: 'closest',
     dragmode: 'zoom', // Left button drag = box zoom by default
     xaxis: {
@@ -921,10 +883,7 @@ function buildPlotLayout() {
       title: lowerMeta.yAxisTitle,
       range: y2range || undefined,
       autorange: y2range ? false : true,
-      rangemode:
-        $('lowerMode').value === 'sample_residual' || $('lowerMode').value === 'velocity'
-          ? 'normal'
-          : 'tozero',
+      rangemode: 'tozero',
       gridcolor: '#e2e8f0',
       fixedrange: false
     },
@@ -1044,8 +1003,6 @@ function updateProductSummary() {
 
 async function setY(range, tickOpts = null) {
   yrange = [range[0], range[1]];
-  $('ymin').value = yrange[0].toFixed(4);
-  $('ymax').value = yrange[1].toFixed(4);
 
   const update = {
     'yaxis.range': yrange,
@@ -1068,10 +1025,20 @@ async function applyDisplayScale() {
     while (scaleApplyQueued) {
       scaleApplyQueued = false;
       const div = Number($('viewDiv').value);
-      const center = Number($('viewCenter').value);
-      const divCount = Number($('viewDivCount').value) || 8;
-      if (!Number.isFinite(div) || div <= 0 || !Number.isFinite(center) || !(divCount > 0)) continue;
-      const halfSpan = (divCount / 2) * div;
+      if (!Number.isFinite(div) || div <= 0) continue;
+
+      const vis = [0, 1].filter(c => visibleChannels[c]);
+      const chs = vis.length > 0 ? vis : [0, 1];
+      const statsList = chs.map(c => session.computeVisibleStats(c, view, false)).filter(Boolean);
+      let center = (yrange[0] + yrange[1]) * 0.5;
+      if (statsList.length > 0) {
+        const lo = Math.min(...statsList.map(s => s.min));
+        const hi = Math.max(...statsList.map(s => s.max));
+        center = (lo + hi) * 0.5;
+      }
+      if (!Number.isFinite(center)) center = 5;
+
+      const halfSpan = (FIXED_DIV_COUNT / 2) * div;
       await setY([center - halfSpan, center + halfSpan], {
         tickmode: 'linear',
         dtick: div,
@@ -2312,8 +2279,6 @@ function attachCustomPlotMouseInteractions(plotEl) {
           relayoutPayload['yaxis2.autorange'] = false;
         } else {
           yrange = scaleRangeAtFraction(yrange, geo.uy, factor, null, 1e-4);
-          $('ymin').value = yrange[0].toFixed(4);
-          $('ymax').value = yrange[1].toFixed(4);
           relayoutPayload['yaxis.range'] = yrange;
           relayoutPayload['yaxis.autorange'] = false;
           relayoutPayload['yaxis.tickmode'] = 'auto';
@@ -2323,7 +2288,7 @@ function attachCustomPlotMouseInteractions(plotEl) {
 
       await runWithPlotLock(() => Plotly.relayout(plotEl, relayoutPayload));
 
-      if (doX && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
+      if (doX && session.totalSamplesPerChannel > 150000) {
         await refreshPlotPreservingViewport();
       } else {
         updateCompactSummaryStrip();
@@ -2367,8 +2332,6 @@ function attachCustomPlotMouseInteractions(plotEl) {
       update['yaxis2.autorange'] = false;
     } else {
       yrange = [ny0, ny1];
-      $('ymin').value = yrange[0].toFixed(4);
-      $('ymax').value = yrange[1].toFixed(4);
       update['yaxis.range'] = yrange;
       update['yaxis.autorange'] = false;
     }
@@ -2480,7 +2443,7 @@ function attachCustomPlotMouseInteractions(plotEl) {
         }
         await applyPanAtClient(finalPos.x, finalPos.y);
         clearMiddlePanState();
-        if (session && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
+        if (session && session.totalSamplesPerChannel > 150000) {
           await refreshPlotPreservingViewport();
         } else {
           updateCompactSummaryStrip();
@@ -2492,20 +2455,60 @@ function attachCustomPlotMouseInteractions(plotEl) {
 
   window.addEventListener('blur', clearMiddlePanState);
 
-  // Clicking anywhere inside a translucent suspected-region band zooms right to that band
+  // Easy click-anywhere A/B cursor placement + translucent band click-to-zoom
   plotEl.addEventListener('click', async e => {
-    if (!session || e.button !== 0 || cursorMode || e.shiftKey || e.altKey || e.ctrlKey) return;
+    if (!session || e.button !== 0) return;
     if (Date.now() < suppressPlotClickUntil) return;
     if (leftDragStart) {
       const dist = Math.hypot(e.clientX - leftDragStart.x, e.clientY - leftDragStart.y);
       leftDragStart = null;
       if (dist > 5) return; // was a drag/box-zoom
     }
-    if (!$('showCluePins').checked || !activeBandList.length) return;
 
     const geo = getPlotSubplotGeometry(plotEl, e.clientX, e.clientY);
     if (!geo || !geo.inX) return;
 
+    let targetCursor = cursorMode;
+    if (!targetCursor) {
+      if (e.shiftKey) targetCursor = 'A';
+      else if (e.altKey || e.ctrlKey) targetCursor = 'B';
+    }
+
+    if (targetCursor === 'A' || targetCursor === 'B') {
+      const clickX = view[0] + geo.ux * (view[1] - view[0]);
+      const loc = locateByNominalX(session.windows, clickX);
+      if (!loc) return;
+      const vis = [0, 1].filter(c => visibleChannels[c]);
+      const candidates = (vis.length > 0 ? vis : [0, 1])
+        .map(c => session.inspectPoint(c, loc.frameIndex, loc.sampleIndex))
+        .filter(Boolean);
+      if (!candidates.length) return;
+
+      let chosen = candidates[0];
+      if (candidates.length > 1 && geo.targetPanel === 'upper' && geo.activeYa && Array.isArray(geo.activeYa.range)) {
+        const [ry0, ry1] = geo.activeYa.range;
+        const clickY = ry0 + geo.uy * (ry1 - ry0);
+        candidates.sort((p1, p2) => Math.abs(p1.voltageV - clickY) - Math.abs(p2.voltageV - clickY));
+        chosen = candidates[0];
+      }
+
+      suppressPlotClickUntil = Date.now() + 200;
+      if (targetCursor === 'A') {
+        cursorA = chosen;
+        $('cursorABtn').classList.remove('active-mode');
+      } else {
+        cursorB = chosen;
+        $('cursorBBtn').classList.remove('active-mode');
+      }
+      cursorMode = null;
+      updateCursorReadout();
+      await runWithPlotLock(() =>
+        Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
+      );
+      return;
+    }
+
+    if (!showCluePins || !activeBandList.length) return;
     const clickX = view[0] + geo.ux * (view[1] - view[0]);
     const tolX = (view[1] - view[0]) * 0.006;
     const matchedBand = activeBandList.find(b => clickX >= b.startX - tolX && clickX <= b.endX + tolX);
@@ -2527,12 +2530,12 @@ function attachCustomPlotMouseInteractions(plotEl) {
 
 function formatEmptyPlotLayout() {
   const tr = t();
-  const lm = getLowerModeMeta($('lowerMode') ? $('lowerMode').value : 'variation', appLang);
+  const lm = getLowerModeMeta(lowerMode, appLang);
   const isEn = appLang === 'en';
   return {
     paper_bgcolor: '#ffffff',
     plot_bgcolor: '#ffffff',
-    margin: { l: 62, r: 16, t: 26, b: 40 },
+    margin: { l: 62, r: 16, t: 32, b: 40 },
     xaxis: { title: isEn ? 'Nominal recording time (s)' : 'Nominal kayıt süresi (s)', range: [0, 1], gridcolor: '#e2e8f0' },
     yaxis: { domain: [0.32, 1], title: isEn ? 'Voltage (V)' : 'Gerilim (V)', range: [0, 10], gridcolor: '#e2e8f0' },
     yaxis2: { domain: [0, 0.24], title: lm.yAxisTitle, range: [0, 200], gridcolor: '#e2e8f0' },
@@ -2597,12 +2600,8 @@ function ensurePlotListeners() {
 
     if (e['yaxis.range[0]'] !== undefined && e['yaxis.range[1]'] !== undefined) {
       yrange = [Number(e['yaxis.range[0]']), Number(e['yaxis.range[1]'])];
-      $('ymin').value = yrange[0].toFixed(4);
-      $('ymax').value = yrange[1].toFixed(4);
     } else if (Array.isArray(e['yaxis.range'])) {
       yrange = [Number(e['yaxis.range'][0]), Number(e['yaxis.range'][1])];
-      $('ymin').value = yrange[0].toFixed(4);
-      $('ymax').value = yrange[1].toFixed(4);
     }
 
     if (e['yaxis2.autorange']) {
@@ -2613,7 +2612,7 @@ function ensurePlotListeners() {
       y2range = [Number(e['yaxis2.range[0]']), Number(e['yaxis2.range[1]'])];
     }
 
-    if (xChanged && (session.totalSamplesPerChannel > 150000 || $('lowerMode').value === 'sample_residual')) {
+    if (xChanged && session.totalSamplesPerChannel > 150000) {
       await refreshPlotPreservingViewport();
     } else {
       updateCompactSummaryStrip();
@@ -2676,6 +2675,9 @@ function ensurePlotListeners() {
 
   plotEl.on('plotly_click', async e => {
     if (!session || !e.points || !e.points.length) return;
+    if (Date.now() < suppressPlotClickUntil) return;
+    const evt = e.event || {};
+    if (cursorMode || evt.shiftKey || evt.altKey || evt.ctrlKey) return;
     const pt = e.points[0];
     const chIdx = pt.data.legendgroup === 'ch1' ? 1 : 0;
 
@@ -2697,37 +2699,11 @@ function ensurePlotListeners() {
       const sampleIdx = pt.customdata % 10000;
       const info = session.inspectPoint(chIdx, frameIdx, sampleIdx);
       if (!info) return;
-
-      const evt = e.event || {};
-      let targetCursor = cursorMode;
-      if (!targetCursor) {
-        if (evt.shiftKey) targetCursor = 'A';
-        else if (evt.altKey || evt.ctrlKey) targetCursor = 'B';
-      }
-
-      if (targetCursor === 'A') {
-        cursorA = info;
-        cursorMode = null;
-        $('cursorABtn').classList.remove('active-mode');
-        updateCursorReadout();
-        await runWithPlotLock(() =>
-          Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
-        );
-      } else if (targetCursor === 'B') {
-        cursorB = info;
-        cursorMode = null;
-        $('cursorBBtn').classList.remove('active-mode');
-        updateCursorReadout();
-        await runWithPlotLock(() =>
-          Plotly.relayout('plot', { shapes: buildShapes(), annotations: buildAnnotations() })
-        );
-      } else {
-        $('hoverReadout').dataset.hasData = '1';
-        $('hoverReadout').innerHTML = formatPointInspectorHtml(info);
-        const bSize = session.blockSize;
-        const blockStart = Math.floor(sampleIdx / bSize) * bSize;
-        renderSampleInspector(frameIdx, blockStart, bSize, sampleIdx + 1);
-      }
+      $('hoverReadout').dataset.hasData = '1';
+      $('hoverReadout').innerHTML = formatPointInspectorHtml(info);
+      const bSize = session.blockSize;
+      const blockStart = Math.floor(sampleIdx / bSize) * bSize;
+      renderSampleInspector(frameIdx, blockStart, bSize, sampleIdx + 1);
     }
   });
 
@@ -2735,26 +2711,24 @@ function ensurePlotListeners() {
 }
 
 function getCurrentProductConfigFromDom() {
-  const vminRaw = $('prodVminV').value.trim();
-  const vmaxRaw = $('prodVmaxV').value.trim();
-  const vMinV = vminRaw !== '' && Number.isFinite(Number(vminRaw)) ? Number(vminRaw) : null;
-  const vMaxV = vmaxRaw !== '' && Number.isFinite(Number(vmaxRaw)) ? Number(vmaxRaw) : null;
-  let fullScaleV = Number($('prodFsV').value) || null;
-  if (vMinV !== null && vMaxV !== null && vMaxV > vMinV) {
-    fullScaleV = vMaxV - vMinV;
-    $('prodFsV').value = String(fullScaleV);
-  }
+  const presetId = $('prodPresetQuick') ? $('prodPresetQuick').value || 'custom' : 'custom';
+  const preset = getProductPresetById(presetId);
+  const vMinV = preset && preset.id !== 'custom' && Number.isFinite(Number(preset.vMinV)) ? Number(preset.vMinV) : null;
+  const vMaxV = preset && preset.id !== 'custom' && Number.isFinite(Number(preset.vMaxV)) ? Number(preset.vMaxV) : null;
+  const fullScaleV = vMinV !== null && vMaxV !== null && vMaxV > vMinV ? vMaxV - vMinV : null;
+  const rawSerial = $('reportSerialInput') ? $('reportSerialInput').value.trim() : '';
+  const defaultSerial = session && session.recording ? session.recording.name.replace(/\.[^.]+$/, '') : '';
   return {
-    presetId: $('prodPresetQuick').value || 'custom',
-    family: $('prodFamily').value.trim() || 'Genel',
-    productModel: $('prodModelInput').value.trim(),
-    serialNumber: $('prodSerialInput').value.trim(),
+    presetId,
+    family: 'Genel',
+    productModel: '',
+    serialNumber: rawSerial || defaultSerial,
     strokeMm: Number($('prodStrokeMm').value) || null,
     vMinV,
     vMaxV,
     fullScaleV,
-    strokeReversed: Boolean($('prodStrokeReversed').checked),
-    resistanceKOhm: Number($('prodResKOhm').value) || null,
+    strokeReversed: Boolean($('prodStrokeReversed') && $('prodStrokeReversed').checked),
+    resistanceKOhm: null,
     toleranceMv: Number($('prodTolMv').value) || null
   };
 }
@@ -2779,6 +2753,10 @@ async function loadRecording(recording) {
 
   const chosenBlockSize = Number($('blockSizeSelect').value) || 64;
   const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
+
+  if ($('reportSerialInput')) {
+    $('reportSerialInput').value = recording.name.replace(/\.[^.]+$/, '');
+  }
 
   session = createRecordingSession(recording, {
     companionCsvRecording: companion,
@@ -2823,9 +2801,6 @@ async function loadRecording(recording) {
   const hi = Math.max(s0 ? s0.max : 10, s1 ? s1.max : 10);
   const pad = Math.max((hi - lo) * 0.06, 0.04);
   yrange = [lo - pad, hi + pad];
-
-  $('ymin').value = yrange[0].toFixed(4);
-  $('ymax').value = yrange[1].toFixed(4);
 
   if (activeTab === 'review') {
     await runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
@@ -3011,26 +2986,8 @@ export async function initApp() {
     await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, syncHelp: true, force: true });
   };
 
-  // Topbar Product / Stroke Quick Selector
-  $('prodPresetQuick').onchange = async () => {
-    const preset = getProductPresetById($('prodPresetQuick').value);
-    if (preset.id !== 'custom') {
-      $('prodFamily').value = preset.family;
-      $('prodStrokeMm').value = preset.strokeMm ? String(preset.strokeMm) : '';
-      $('prodVminV').value = preset.vMinV !== null && preset.vMinV !== undefined ? String(preset.vMinV) : '';
-      $('prodVmaxV').value = preset.vMaxV !== null && preset.vMaxV !== undefined ? String(preset.vMaxV) : '';
-      $('prodFsV').value = preset.fullScaleV ? String(preset.fullScaleV) : '';
-      $('prodStrokeReversed').checked = Boolean(preset.strokeReversed);
-      if (preset.resistanceKOhm) $('prodResKOhm').value = String(preset.resistanceKOhm);
-    } else {
-      $('prodFamily').value = 'Genel';
-      $('prodStrokeMm').value = '';
-      $('prodVminV').value = '';
-      $('prodVmaxV').value = '';
-      $('prodFsV').value = '';
-      $('prodStrokeReversed').checked = false;
-      $('prodResKOhm').value = '';
-    }
+  // Topbar Product / Stroke / Tolerance Live Controls
+  async function applyProductConfigQuickUpdate() {
     if (session) {
       session.setProductConfig(getCurrentProductConfigFromDom());
       updateMetadataAndHeader();
@@ -3043,18 +3000,103 @@ export async function initApp() {
       await refreshPlotPreservingViewport();
     }
     persistSettings();
+  }
+
+  $('prodPresetQuick').onchange = async () => {
+    const preset = getProductPresetById($('prodPresetQuick').value);
+    if (preset.id !== 'custom') {
+      $('prodStrokeMm').value = preset.strokeMm ? String(preset.strokeMm) : '';
+      $('prodStrokeReversed').checked = Boolean(preset.strokeReversed);
+    } else {
+      $('prodStrokeMm').value = '';
+      $('prodStrokeReversed').checked = false;
+    }
+    await applyProductConfigQuickUpdate();
   };
 
-  // Reference Profile Creation & Deletion (Layer B)
+  $('prodStrokeMm').onchange = () => void applyProductConfigQuickUpdate();
+  $('prodTolMv').onchange = () => void applyProductConfigQuickUpdate();
+
+  // Named Healthy Reference Profile Manager (Create / Import JSON|REC|CSV / Export / Delete)
   $('createRefProfileBtn').onclick = async () => {
     if (!session) return;
-    const prof = buildReferenceProfileFromSession(session, getCurrentProductConfigFromDom());
+    const cfg = getCurrentProductConfigFromDom();
+    const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
+    const prof = buildReferenceProfileFromSession(session, {
+      ...cfg,
+      name: customName || undefined
+    });
     savedRefProfiles.push(prof);
+    if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
     renderRefProfileOptions(prof.id);
     session.setReferenceProfile(prof);
     persistSettings();
     renderFindingsTab();
     updateMetadataAndHeader();
+  };
+
+  $('importRefProfileBtn').onclick = () => {
+    if ($('importRefFileInput')) $('importRefFileInput').click();
+  };
+
+  $('importRefFileInput').onchange = async e => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      $('err').textContent = '';
+      const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
+      let prof = null;
+      if (/\.json$/i.test(f.name)) {
+        prof = parseImportedReferenceProfile(await f.text(), customName, appLang);
+      } else if (/\.rec$/i.test(f.name) || /\.csv$/i.test(f.name)) {
+        const isRec = /\.rec$/i.test(f.name);
+        const rec = isRec
+          ? parseREC(await f.arrayBuffer(), f.name, { isDemo: false })
+          : parseCSV(await f.text(), f.name, { isDemo: false });
+        const cfg = getCurrentProductConfigFromDom();
+        const tmpSession = createRecordingSession(rec, {
+          blockSize: Number($('blockSizeSelect').value) || 64,
+          scannerOptions: getCurrentScannerOptionsFromDom(),
+          productConfig: cfg,
+          lang: appLang
+        });
+        prof = buildReferenceProfileFromSession(tmpSession, {
+          ...cfg,
+          name: customName || undefined
+        });
+      } else {
+        throw new Error(
+          appLang === 'en'
+            ? `Unsupported reference file ("${f.name}"). Use .json, .REC, or .CSV.`
+            : `Desteklenmeyen referans dosyası ("${f.name}"). Yalnızca .json, .REC veya .CSV seçin.`
+        );
+      }
+      savedRefProfiles.push(prof);
+      if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
+      renderRefProfileOptions(prof.id);
+      if (session) {
+        session.setReferenceProfile(prof);
+        renderFindingsTab();
+        updateMetadataAndHeader();
+      }
+      persistSettings();
+    } catch (err) {
+      $('err').textContent = err.message || String(err);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  $('exportRefProfileBtn').onclick = () => {
+    const selId = $('refProfileSelect').value;
+    const prof = savedRefProfiles.find(p => p.id === selId);
+    if (!prof) return;
+    const slug = (prof.name || 'wf_reference')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 64) || 'wf_reference';
+    const blob = new Blob([exportReferenceProfileJson(prof)], { type: 'application/json;charset=utf-8' });
+    triggerBlobDownload(blob, `${slug}.wfref.json`);
   };
 
   $('deleteRefProfileBtn').onclick = async () => {
@@ -3170,28 +3212,24 @@ export async function initApp() {
   $('nextClue').onclick = () => stepClue(1);
 
   $('autoY').onclick = () => fitY();
-  $('applyY').onclick = () => {
-    const a = Number($('ymin').value);
-    const b = Number($('ymax').value);
-    if (Number.isFinite(a) && Number.isFinite(b) && b > a) {
-      setY([a, b]);
-    }
-  };
-
-  $('applyDiv').onclick = applyDisplayScale;
   $('viewDiv').onchange = applyDisplayScale;
-  $('viewDivCount').onchange = () => {
-    persistSettings();
-    return applyDisplayScale();
-  };
 
-  // Instant Setting Live Updates
-  $('lowerMode').onchange = () => {
+  // Compact Lower Mode 2-State Switch + Plot Legend-Row Overlay Toggles
+  const setLowerMode = mode => {
+    const next = mode === 'outlier' ? 'outlier' : 'variation';
+    if (next === lowerMode) return;
+    lowerMode = next;
     y2range = null;
-    refreshPlotPreservingViewport();
+    syncPlotOverlayUiButtons();
+    void refreshPlotPreservingViewport();
     persistSettings();
   };
-  $('bounds').onchange = () => {
+  $('lowerModeVarBtn').onclick = () => setLowerMode('variation');
+  $('lowerModeOutBtn').onclick = () => setLowerMode('outlier');
+
+  $('toggleBoundsBtn').onclick = () => {
+    showFrameBounds = !showFrameBounds;
+    syncPlotOverlayUiButtons();
     if (activeTab === 'review') {
       void runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
     } else {
@@ -3199,16 +3237,11 @@ export async function initApp() {
     }
     persistSettings();
   };
-  $('showCluePins').onchange = () => {
-    refreshPlotPreservingViewport();
-    persistSettings();
-  };
-  $('showMarkers').onchange = () => {
-    refreshPlotPreservingViewport();
-    persistSettings();
-  };
-  $('showTrend').onchange = () => {
-    refreshPlotPreservingViewport();
+
+  $('toggleCluePinsBtn').onclick = () => {
+    showCluePins = !showCluePins;
+    syncPlotOverlayUiButtons();
+    void refreshPlotPreservingViewport();
     persistSettings();
   };
   $('onlyNotableSamples').onchange = () =>
@@ -3413,7 +3446,7 @@ export async function initApp() {
         scope,
         selectedFinding: scope === 'selected' ? selectedCandidate : null,
         visibleRange: view.slice(),
-        lowerMode: $('lowerMode').value,
+        lowerMode,
         cursorA,
         cursorB,
         userNote: selMark ? `${selMark.verdict}: ${selMark.note}` : '',
@@ -3436,6 +3469,7 @@ export async function initApp() {
     }
   }
 
+  $('quickPngBtn').onclick = () => runEvidenceExport('visible', 'png');
   $('exportVisiblePngBtn').onclick = () => runEvidenceExport('visible', 'png');
   $('exportSelectedPngBtn').onclick = () => runEvidenceExport('selected', 'png');
   $('exportFullPngBtn').onclick = () => runEvidenceExport('full', 'png');
@@ -3574,7 +3608,7 @@ export async function initApp() {
         technicianNote: $('reportTechNoteInput').value
       });
       const blob = await generateInspectionReportPdfBlob(Plotly, session, model, {
-        lowerMode: $('lowerMode').value
+        lowerMode
       });
       const base = session.recording.name.replace(/\.[^.]+$/, '');
       const langSuffix = reportModalLang === 'en' ? 'inspection_report_en' : 'teknik_rapor_tr';
@@ -3587,15 +3621,14 @@ export async function initApp() {
     }
   };
 
-  const syncSpanFromMinMax = () => {
-    const vmin = Number($('prodVminV').value);
-    const vmax = Number($('prodVmaxV').value);
-    if ($('prodVminV').value !== '' && $('prodVmaxV').value !== '' && Number.isFinite(vmin) && Number.isFinite(vmax) && vmax > vmin) {
-      $('prodFsV').value = String(Number((vmax - vmin).toFixed(4)));
-    }
-  };
-  $('prodVminV').addEventListener('input', syncSpanFromMinMax);
-  $('prodVmaxV').addEventListener('input', syncSpanFromMinMax);
+  if ($('reportSerialInput')) {
+    $('reportSerialInput').oninput = () => {
+      if (session) {
+        session.setProductConfig(getCurrentProductConfigFromDom());
+        if (reportBackdrop.classList.contains('open')) renderReportModalContent();
+      }
+    };
+  }
 
   // Expose verification helper cleanly without unsafe eval
   window.__WF_TEST_HOOKS__ = {
@@ -3608,7 +3641,7 @@ export async function initApp() {
         scope,
         selectedFinding: scope === 'selected' ? selectedCandidate : null,
         visibleRange: view.slice(),
-        lowerMode: $('lowerMode').value,
+        lowerMode,
         cursorA,
         cursorB,
         lang
@@ -3621,7 +3654,7 @@ export async function initApp() {
         scope: 'selected',
         selectedFinding: selectedCandidate,
         visibleRange: view.slice(),
-        lowerMode: $('lowerMode').value,
+        lowerMode,
         cursorA,
         cursorB,
         lang
@@ -3638,7 +3671,7 @@ export async function initApp() {
         scope,
         selectedFinding: scope === 'selected' ? selectedCandidate : null,
         visibleRange: view.slice(),
-        lowerMode: $('lowerMode').value,
+        lowerMode,
         cursorA,
         cursorB,
         lang
@@ -3661,7 +3694,7 @@ export async function initApp() {
         technicianName: $('reportTechnicianInput').value || '',
         technicianNote: $('reportTechNoteInput').value || ''
       });
-      return await generateInspectionReportPdfBlob(Plotly, session, model, { lowerMode: $('lowerMode').value });
+      return await generateInspectionReportPdfBlob(Plotly, session, model, { lowerMode });
     }
   };
 

@@ -889,10 +889,10 @@ namespace WaveformAnalyzer
                             const tabReviewActive = document.getElementById('tabReview').classList.contains('active');
                             const modalClosedInitially = !document.getElementById('settingsModalBackdrop').classList.contains('open');
 
-                            // Interaction 1: Compact V/div display scale & wheel inverse zoom
-                            document.getElementById('viewDiv').value = '0.5';
-                            document.getElementById('viewCenter').value = '5';
-                            document.getElementById('applyDiv').click();
+                            // Interaction 1: Compact V/div display scale (10 div auto-centered) & wheel inverse zoom
+                            const vdInit = document.getElementById('viewDiv');
+                            vdInit.value = '0.5';
+                            vdInit.dispatchEvent(new Event('change', { bubbles: true }));
                             await wait(200);
                             const yRangeAfterDiv = p && p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null;
 
@@ -1022,24 +1022,21 @@ namespace WaveformAnalyzer
                                 middlePanOnlyOk = zoomBoxDuringMiddle === 0 && afterPanX[0] > beforePanX[0] + 0.05 && Math.abs(spanAfter - spanBefore) < 0.05;
                             }
 
-                            // Interaction 4: Rapid consecutive V/div switches ending at 2 V/div
+                            // Interaction 4: Rapid consecutive V/div switches ending at 2 V/div (10 div auto-centered -> span 20V)
                             let rapidVdivFinalOk = false;
                             let rapidVdivRange = null;
                             if (p && p.data && p.data.length > 0) {
-                                document.getElementById('viewCenter').value = '5';
                                 const seq = ['1', '0.5', '0.2', '0.1', '0.08', '0.04', '0.02', '0.01', '0.005', '1', '0.5', '2'];
                                 const vd = document.getElementById('viewDiv');
                                 for (const v of seq) {
                                     vd.value = v;
                                     vd.dispatchEvent(new Event('change', { bubbles: true }));
-                                    document.getElementById('applyDiv').click();
-                                    await wait(10);
+                                    await wait(12);
                                 }
-                                await wait(240);
+                                await wait(260);
                                 rapidVdivRange = p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null;
                                 rapidVdivFinalOk = Array.isArray(rapidVdivRange) &&
-                                    Math.abs(rapidVdivRange[0] - (-3)) < 0.05 &&
-                                    Math.abs(rapidVdivRange[1] - 13) < 0.05 &&
+                                    Math.abs((rapidVdivRange[1] - rapidVdivRange[0]) - 20.0) < 0.1 &&
                                     Number(p.layout.yaxis.dtick) === 2;
                             }
 

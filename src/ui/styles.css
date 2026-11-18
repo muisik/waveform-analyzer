@@ -414,6 +414,7 @@ main {
 
 /* Synchronized Dual Plot Container */
 #plotWrap {
+  position: relative;
   background: #ffffff;
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -423,6 +424,67 @@ main {
   display: flex;
   flex-direction: column;
   min-height: 520px;
+}
+
+.plot-legend-toggles {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.plot-toggle-pill {
+  padding: 2px 8px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+}
+
+.plot-toggle-pill.active-mode {
+  background: #eff6ff;
+  border-color: #3b82f6;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.segmented-switch {
+  display: inline-flex;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+.segmented-switch button {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: #334155;
+  cursor: pointer;
+}
+
+.segmented-switch button + button {
+  border-left: 1px solid #cbd5e1;
+}
+
+.segmented-switch button.active-mode {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.compact-top-num {
+  width: 60px;
+  padding: 4px 6px !important;
+  text-align: right;
 }
 
 #plot {

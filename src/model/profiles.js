@@ -347,7 +347,7 @@ export function buildReferenceProfileFromSession(session, meta = {}) {
   return {
     schemaVersion: 1,
     id: meta.id || `ref_${rec.fingerprint}_${Date.now()}`,
-    name: meta.name || `${meta.family || 'Linear'} ${meta.strokeMm ? meta.strokeMm + 'mm' : ''} Referans (${rec.name})`.trim(),
+    name: meta.name || `${rec.name.replace(/\.[^.]+$/, '')}${meta.strokeMm ? ' · ' + meta.strokeMm + ' mm' : ''}`.trim(),
     family: meta.family || session.productConfig?.family || 'Genel',
     strokeMm: Number.isFinite(Number(meta.strokeMm)) ? Number(meta.strokeMm) : session.productConfig?.strokeMm || null,
     fullScaleV: Number.isFinite(Number(meta.fullScaleV)) ? Number(meta.fullScaleV) : session.productConfig?.fullScaleV || null,
@@ -358,6 +358,67 @@ export function buildReferenceProfileFromSession(session, meta = {}) {
     createdAt: new Date().toISOString(),
     noiseStats,
     wiperStats
+  };
+}
+
+/**
+ * Serialize a Healthy Reference Profile to portable JSON for archiving/sharing across benches.
+ */
+export function exportReferenceProfileJson(profile) {
+  if (!profile || typeof profile !== 'object') {
+    throw new Error('Reference profile object is required.');
+  }
+  return JSON.stringify(
+    {
+      wfReferenceProfile: 1,
+      ...profile
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Validate and import a Healthy Reference Profile from exported JSON text.
+ */
+export function parseImportedReferenceProfile(jsonText, overrideName = '', lang = 'tr') {
+  const l = normalizeLang(lang);
+  let parsed;
+  try {
+    parsed = JSON.parse(String(jsonText || ''));
+  } catch (err) {
+    throw new Error(l === 'en' ? `Invalid reference JSON file: ${err.message}` : `Geçersiz referans JSON dosyası: ${err.message}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(l === 'en' ? 'Reference JSON must be an object.' : 'Referans JSON bir nesne olmalıdır.');
+  }
+  const hasStats =
+    (parsed.noiseStats && typeof parsed.noiseStats === 'object') ||
+    (parsed.wiperStats && typeof parsed.wiperStats === 'object');
+  if (!hasStats) {
+    throw new Error(
+      l === 'en'
+        ? 'Reference profile JSON does not contain channel baseline statistics (noiseStats / wiperStats).'
+        : 'Referans profili JSON içinde kanal referans istatistikleri (noiseStats / wiperStats) bulunamadı.'
+    );
+  }
+  const cleanName = String(overrideName || parsed.name || '').trim() || (l === 'en' ? 'Imported Reference' : 'İçe Aktarılan Referans');
+  const strokeNum = Number(parsed.strokeMm);
+  const fsNum = Number(parsed.fullScaleV);
+  return {
+    schemaVersion: 1,
+    id: `ref_imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: cleanName,
+    family: typeof parsed.family === 'string' && parsed.family.trim() ? parsed.family.trim() : 'Genel',
+    strokeMm: Number.isFinite(strokeNum) && strokeNum > 0 ? strokeNum : null,
+    fullScaleV: Number.isFinite(fsNum) && fsNum > 0 ? fsNum : null,
+    resistanceKOhm: null,
+    testProfile: typeof parsed.testProfile === 'string' ? parsed.testProfile : '',
+    sourceRecordingName: typeof parsed.sourceRecordingName === 'string' ? parsed.sourceRecordingName : cleanName,
+    sourceFingerprint: typeof parsed.sourceFingerprint === 'string' ? parsed.sourceFingerprint : 'imported',
+    createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
+    noiseStats: parsed.noiseStats || null,
+    wiperStats: parsed.wiperStats || null
   };
 }
 

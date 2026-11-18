@@ -59,7 +59,8 @@ def run_browser_smoke_tests():
         assert not driver.find_element(By.ID, "tabFindings").is_displayed(), "Tab 2 Bulgular must be hidden initially"
         assert not driver.find_element(By.ID, "tabInfo").is_displayed(), "Tab 3 Kayıt Bilgileri must be hidden initially"
         assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed(), "Settings modal must be closed initially"
-        # Simplified single shared Y axis check (no CH1 Y / CH2 Y / Dual-Shared toggles; Fit Y covers widest visible range)
+        # Simplified UI + plot overlay check:
+        # 1) Legacy axis & settings inputs removed; stroke/tol live in topbar; lower switch & legend toggles exist; modebar hidden
         y_ui_check = driver.execute_script("""
             const p = document.getElementById('plot');
             return {
@@ -68,12 +69,39 @@ def run_browser_smoke_tests():
                 hasCh2Y: Boolean(document.getElementById('ch2Y')),
                 hasAxisToggle: Boolean(document.getElementById('axisModeToggleBtn')),
                 hasUpperAxisSelect: Boolean(document.getElementById('upperAxisMode')),
+                hasViewCenter: Boolean(document.getElementById('viewCenter')),
+                hasLowerVarBtn: Boolean(document.getElementById('lowerModeVarBtn')),
+                hasLowerOutBtn: Boolean(document.getElementById('lowerModeOutBtn')),
+                hasClueToggle: Boolean(document.getElementById('toggleCluePinsBtn')),
+                hasBoundsToggle: Boolean(document.getElementById('toggleBoundsBtn')),
+                hasQuickPng: Boolean(document.getElementById('quickPngBtn')),
+                hasStrokeTop: Boolean(document.getElementById('prodStrokeMm')),
+                hasTolTop: Boolean(document.getElementById('prodTolMv')),
+                modebarBtnCount: document.querySelectorAll('#plot .modebar-btn').length,
                 hasY3: Boolean(p.layout && p.layout.yaxis3),
                 yRange: p.layout && p.layout.yaxis ? p.layout.yaxis.range.slice() : null
             };
         """)
-        assert y_ui_check["hasAutoY"] and not y_ui_check["hasCh1Y"] and not y_ui_check["hasCh2Y"] and not y_ui_check["hasAxisToggle"] and not y_ui_check["hasUpperAxisSelect"], f"Legacy axis controls must be removed: {y_ui_check}"
+        assert y_ui_check["hasAutoY"] and not y_ui_check["hasCh1Y"] and not y_ui_check["hasCh2Y"] and not y_ui_check["hasAxisToggle"] and not y_ui_check["hasUpperAxisSelect"] and not y_ui_check["hasViewCenter"], f"Legacy axis controls must be removed: {y_ui_check}"
+        assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasBoundsToggle"] and y_ui_check["hasQuickPng"], f"Missing quick subbar/legend controls: {y_ui_check}"
+        assert y_ui_check["hasStrokeTop"] and y_ui_check["hasTolTop"], "Topbar must expose Stroke & Tolerance inputs"
+        assert y_ui_check["modebarBtnCount"] == 0, f"Floating Plotly modebar must be hidden: {y_ui_check}"
         assert not y_ui_check["hasY3"] and y_ui_check["yRange"] and y_ui_check["yRange"][0] <= 0.0 and y_ui_check["yRange"][1] >= 10.0, f"Single shared Y axis must span full CH1/CH2 range: {y_ui_check}"
+
+        # Verify lower mode 2-state switch & legend-row toggles work cleanly
+        driver.find_element(By.ID, "lowerModeOutBtn").click()
+        time.sleep(0.2)
+        y2_out_title = driver.execute_script("const ya2 = document.getElementById('plot').layout.yaxis2; return (typeof ya2.title === 'string' ? ya2.title : ya2.title?.text) || '';")
+        assert "Sıçrama" in y2_out_title, f"Lower mode switch to Outlier failed: {y2_out_title}"
+        driver.find_element(By.ID, "lowerModeVarBtn").click()
+        time.sleep(0.2)
+
+        driver.find_element(By.ID, "toggleBoundsBtn").click()
+        time.sleep(0.15)
+        assert driver.find_element(By.ID, "toggleBoundsBtn").get_attribute("aria-pressed") == "false"
+        driver.find_element(By.ID, "toggleBoundsBtn").click()
+        time.sleep(0.15)
+        assert driver.find_element(By.ID, "toggleBoundsBtn").get_attribute("aria-pressed") == "true"
         bad_hover_tags = driver.execute_script("""
             const p = document.getElementById('plot');
             const bad = [];
@@ -215,18 +243,34 @@ def run_browser_smoke_tests():
         x_after_left_box = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         assert (x_after_left_box[1] - x_after_left_box[0]) < span_before_pan * 0.7, f"Left drag must perform box zoom: {x_after_left_box}"
 
-        # Rapid consecutive V/div switches ending in 2 V/div -> verify coalescing & stability
-        driver.find_element(By.ID, "viewCenter").clear()
-        driver.find_element(By.ID, "viewCenter").send_keys("5")
+        # Rapid consecutive V/div switches ending in 2 V/div on fixed 10-div auto-centered display (span = 20V)
         vdiv_sel = Select(driver.find_element(By.ID, "viewDiv"))
         for v_opt in ["1", "0.5", "0.2", "0.1", "0.08", "0.04", "0.02", "0.01", "0.005", "1", "0.5", "2"]:
             vdiv_sel.select_by_value(v_opt)
-            driver.find_element(By.ID, "applyDiv").click()
             time.sleep(0.02)
         time.sleep(0.25)
         rapid_vdiv = driver.execute_script("const ya = document.getElementById('plot').layout.yaxis; return { r: ya.range.slice(), dtick: ya.dtick, err: document.getElementById('err').textContent };")
-        assert abs(rapid_vdiv["r"][0] - (-3)) < 0.05 and abs(rapid_vdiv["r"][1] - 13) < 0.05 and float(rapid_vdiv["dtick"]) == 2.0, f"Rapid V/div -> 2 V/div mismatch: {rapid_vdiv}"
+        assert abs((rapid_vdiv["r"][1] - rapid_vdiv["r"][0]) - 20.0) < 0.1 and float(rapid_vdiv["dtick"]) == 2.0, f"Rapid V/div -> 2 V/div (10 div) mismatch: {rapid_vdiv}"
         assert rapid_vdiv["err"] == ""
+
+        # Easy click-anywhere A/B Cursor check (clicking empty background places Cursor A & B)
+        driver.find_element(By.ID, "cursorABtn").click()
+        mouse_cur = PointerInput(interaction.POINTER_MOUSE, "mouse")
+        act_ca = ActionBuilder(driver, mouse=mouse_cur)
+        act_ca.pointer_action.move_to_location(drag_pt["x"] - 100, drag_pt["y"] - 80)
+        act_ca.pointer_action.click()
+        act_ca.perform()
+        time.sleep(0.15)
+        driver.find_element(By.ID, "cursorBBtn").click()
+        act_cb = ActionBuilder(driver, mouse=mouse_cur)
+        act_cb.pointer_action.move_to_location(drag_pt["x"] + 80, drag_pt["y"] - 80)
+        act_cb.pointer_action.click()
+        act_cb.perform()
+        time.sleep(0.15)
+        cur_txt = driver.find_element(By.ID, "cursorReadout").text
+        assert "ΔV:" in cur_txt and "Δt:" in cur_txt, f"Easy click-anywhere A/B cursors must compute ΔV & Δt: {cur_txt}"
+        driver.find_element(By.ID, "cursorClearBtn").click()
+        time.sleep(0.1)
 
         # Double-click auto-scale resets back to full extent [0, 18.0]
         driver.execute_script("""
@@ -310,6 +354,14 @@ def run_browser_smoke_tests():
 
         driver.find_element(By.ID, "openSettingsBtn").click()
         time.sleep(0.15)
+        driver.find_element(By.ID, "refProfileNameInput").send_keys("Test 100mm Ref")
+        driver.find_element(By.ID, "createRefProfileBtn").click()
+        time.sleep(0.2)
+        sel_ref_txt = Select(driver.find_element(By.ID, "refProfileSelect")).first_selected_option.text
+        assert "Test 100mm Ref" in sel_ref_txt, f"Named reference profile not created/selected: {sel_ref_txt}"
+        assert driver.find_element(By.ID, "exportRefProfileBtn").is_enabled()
+        driver.find_element(By.ID, "deleteRefProfileBtn").click()
+        time.sleep(0.1)
         driver.find_element(By.ID, "settingsFactoryResetBtn").click()
         time.sleep(0.3)
         assert driver.find_element(By.ID, "scanModeSelect").get_attribute("value") == "balanced"
@@ -466,6 +518,7 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "openReportModalBtn").click()
         time.sleep(0.15)
         assert driver.execute_script("return document.getElementById('reportModalBackdrop').classList.contains('open');")
+        assert driver.find_element(By.ID, "reportSerialInput").get_attribute("value") == "SAMPLE_NOISY", "Report serial must default to filename base"
         assert driver.find_element(By.ID, "reportAssessmentSelect").get_attribute("value") == "not_evaluated", "Report assessment MUST default to not_evaluated"
         Select(driver.find_element(By.ID, "reportAssessmentSelect")).select_by_value("further_inspection")
         driver.find_element(By.ID, "reportLangEnBtn").click()

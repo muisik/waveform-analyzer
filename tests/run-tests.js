@@ -22,7 +22,12 @@ import {
 import { computeBlockResidual } from '../src/analysis/local-variation.js';
 import { CHANNEL_ROLES, SENSITIVITY_PRESETS } from '../src/analysis/events.js';
 import { createRecordingSession, computeEquivalentPosition } from '../src/model/recording.js';
-import { buildReferenceProfileFromSession, estimateStrokePosition } from '../src/model/profiles.js';
+import {
+  buildReferenceProfileFromSession,
+  estimateStrokePosition,
+  exportReferenceProfileJson,
+  parseImportedReferenceProfile
+} from '../src/model/profiles.js';
 import {
   POSITION_RELIABILITY,
   inferProvisionalWiperRange,
@@ -855,6 +860,21 @@ test('Session language switching (TR <-> EN) relocalizes roles, findings, groups
   assert.equal(getChannelRoleLabelText(sLang.effectiveRoles[1], 'tr'), 'Cetvel Çıkışı');
   assert.ok(sLang.candidateScan.layerEval.layerC.label.includes('Katman C'));
   assert.equal(sLang.candidateScan.findings[0].measuredDeviationMv, trFirstDev);
+});
+
+test('Named reference profile JSON export/import roundtrip & validation', () => {
+  const sBase = createRecordingSession(rec1, {
+    productConfig: { presetId: 'std_100_10v', strokeMm: 100, vMinV: 0, vMaxV: 10 }
+  });
+  const ref = buildReferenceProfileFromSession(sBase, { name: 'LIN-100 Healthy', strokeMm: 100 });
+  assert.equal(ref.name, 'LIN-100 Healthy');
+  const jsonText = exportReferenceProfileJson(ref);
+  const parsed = parseImportedReferenceProfile(jsonText, 'Renamed Ref 100mm', 'en');
+  assert.equal(parsed.name, 'Renamed Ref 100mm');
+  assert.equal(parsed.strokeMm, 100);
+  assert.ok(parsed.noiseStats && Math.abs(parsed.noiseStats.medianP90Mv - ref.noiseStats.medianP90Mv) < 1e-9);
+  assert.throws(() => parseImportedReferenceProfile('{"foo":1}', '', 'en'), /channel baseline/);
+  assert.throws(() => parseImportedReferenceProfile('{bad json', '', 'tr'), /Geçersiz referans JSON/);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

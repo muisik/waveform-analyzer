@@ -164,7 +164,7 @@ def main():
         assert res_full["middlePanOnlyOk"] is True, "Middle-mouse drag must pan ONLY without Plotly zoombox in WebView2"
         assert res_full["rapidVdivFinalOk"] is True, f"Rapid V/div switches -> 2 V/div failed in WebView2: {res_full.get('rapidVdivRange')}"
         assert res_full["wheelInverseOk"] is True, "Exact inverse wheel zoom failed inside real WebView2"
-        assert res_full["yRangeAfterDiv"] == [3, 7]
+        assert res_full["yRangeAfterDiv"] is not None and abs((res_full["yRangeAfterDiv"][1] - res_full["yRangeAfterDiv"][0]) - 5.0) < 0.05, f"Expected 10-div * 0.5V = 5V span, got {res_full['yRangeAfterDiv']}"
         assert res_full["cardOpen"] is True and res_full["cardHasDeviation"] is True
         assert res_full["devToolsEnabled"] is False, "DevTools must be disabled by default for end users"
         assert res_full["defaultContextMenusEnabled"] is False, "Default context menus must be disabled by default"

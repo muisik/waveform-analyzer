@@ -37,7 +37,7 @@
           </select>
         </span>
 
-        <span class="ctrl-inline" data-i18n-title="prodQuickTitle" title="Ürün ailesi ve etkin strok seçimi (eşdeğer mm hesabı yalnızca Cetvel Çıkışı kanalına uygulanır)"><span data-i18n="prodQuickLabel">Ürün/Strok:</span>
+        <span class="ctrl-inline" data-i18n-title="prodQuickTitle" title="Etkin strok ve çıkış gerilimi ön seçimi (eşdeğer mm hesabı yalnızca Cetvel Çıkışı kanalına uygulanır)"><span data-i18n="prodQuickLabel">Strok:</span>
           <select id="prodPresetQuick">
             <option value="custom">Özel / Belirtilmedi</option>
             <option value="std_50_10v">50 mm (0–10 V)</option>
@@ -49,6 +49,11 @@
             <option value="std_500_10v">500 mm (0–10 V)</option>
             <option value="std_1000_10v">1000 mm (0–10 V)</option>
           </select>
+          <input id="prodStrokeMm" class="compact-top-num" type="number" min="1" step="any" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm)" placeholder="mm">
+        </span>
+
+        <span class="ctrl-inline" data-i18n-title="tolQuickTitle" title="İsteğe bağlı teknik tolerans (mV — Katman C)"><span data-i18n="tolQuickLabel">Tol:</span>
+          <input id="prodTolMv" class="compact-top-num" type="number" min="1" step="any" placeholder="mV">
         </span>
 
         <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Görünüm, kanal rolleri, ürün profili, adaptif tarama ve kalibrasyon ayarları">
@@ -80,7 +85,7 @@
           <span class="subbar-sep"></span>
 
           <span class="ctrl-inline-light">
-            <select id="viewDiv" data-i18n-title="viewDivTitle" title="Ekran dikey görüntü ölçeği (V/div — ölçüm verisini değiştirmez)">
+            <select id="viewDiv" data-i18n-title="viewDivTitle" title="Ekran dikey görüntü ölçeği (10 div · V/div — görünür sinyali otomatik ortalar, veriyi değiştirmez)">
               <option value="2">2 V/div</option>
               <option value="1" selected>1 V/div</option>
               <option value="0.5">500 mV/div</option>
@@ -92,15 +97,17 @@
               <option value="0.01">10 mV/div</option>
               <option value="0.005">5 mV/div</option>
             </select>
-            <span data-i18n="viewCenterLabel">Merkez:</span>
-            <input id="viewCenter" type="number" step="any" value="5" data-i18n-title="viewCenterTitle" title="Dikey merkez gerilimi (V)">
-            <button id="applyDiv" data-i18n="applyDivBtn" data-i18n-title="applyDivTitle" title="V/div ve merkez gerilimini ekrana uygula">Uygula</button>
           </span>
+
+          <div id="lowerModeSwitch" class="segmented-switch" role="group" data-i18n-title="lowerModeSwitchTitle" title="Alt grafik modu: Yerel Dalgalanma veya Anlık Sıçrama Farkı">
+            <button id="lowerModeVarBtn" class="sm active-mode" type="button" data-i18n="lowerModeVarBtn">Dalgalanma</button>
+            <button id="lowerModeOutBtn" class="sm" type="button" data-i18n="lowerModeOutBtn">Sıçrama</button>
+          </div>
 
           <span class="subbar-sep"></span>
 
-          <button id="cursorABtn" data-i18n="cursorABtn" data-i18n-title="cursorATitle" title="Üst grafikte tıklanan noktaya A imlecini koy (Shift+Tık)">İmleç A</button>
-          <button id="cursorBBtn" data-i18n="cursorBBtn" data-i18n-title="cursorBTitle" title="Üst grafikte tıklanan noktaya B imlecini koy (Alt+Tık)">İmleç B</button>
+          <button id="cursorABtn" data-i18n="cursorABtn" data-i18n-title="cursorATitle" title="Grafik üzerinde tıklanan noktaya A imlecini koy (Shift+Tık)">İmleç A</button>
+          <button id="cursorBBtn" data-i18n="cursorBBtn" data-i18n-title="cursorBTitle" title="Grafik üzerinde tıklanan noktaya B imlecini koy (Alt+Tık)">İmleç B</button>
           <button id="cursorClearBtn" data-i18n-title="cursorClearTitle" title="A/B ölçüm imleçlerini temizle">✕</button>
 
           <span class="subbar-sep"></span>
@@ -108,6 +115,7 @@
           <button id="prevClue" data-i18n="prevClueBtn" data-i18n-title="prevClueTitle" title="Önceki öncelikli inceleme bölgesine git">◀ Bulgu</button>
           <button id="nextClue" data-i18n="nextClueBtn" data-i18n-title="nextClueTitle" title="Sonraki öncelikli inceleme bölgesine git">Bulgu ▶</button>
           <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Görünür aralığı inceleme notu olarak işaretle">📌 İşaretle</button>
+          <button id="quickPngBtn" class="sm" type="button" data-i18n="quickPngBtn" data-i18n-title="quickPngTitle" title="Görünür grafik aralığını anlık PNG olarak kaydet">🖼 PNG</button>
 
           <div class="export-dropdown-wrap">
             <button id="exportMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="exportMenuBtn" data-i18n-title="exportMenuTitle" title="Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar">📤 Dışa Aktar ▾</button>
@@ -168,6 +176,10 @@
 
       <!-- Ekranın En Büyük Bölümünü Kaplayan Senkronize Üst/Alt Grafik -->
       <div id="plotWrap">
+        <div class="plot-legend-toggles">
+          <button id="toggleCluePinsBtn" class="sm plot-toggle-pill active-mode" type="button" aria-pressed="true" data-i18n="toggleCluePinsBtn" data-i18n-title="toggleCluePinsTitle" title="Şüpheli bölge bant ve işaretçilerini göster/gizle">🎯 Şüpheliler</button>
+          <button id="toggleBoundsBtn" class="sm plot-toggle-pill active-mode" type="button" aria-pressed="true" data-i18n="toggleBoundsBtn" data-i18n-title="toggleBoundsTitle" title="Kare sınır çizgilerini göster/gizle">┆ Kare Sınırları</button>
+        </div>
         <div id="plot"></div>
       </div>
     </section>
@@ -407,44 +419,9 @@
       </div>
 
       <div class="modal-body">
-        <!-- Grup 1: Genel ve Görünüm -->
+        <!-- Grup 1: Kanal Rolleri -->
         <fieldset class="settings-group">
-          <legend data-i18n="grp1Legend">1. Genel ve Görünüm</legend>
-          <div class="settings-grid">
-            <label><span data-i18n="lowerModeLabel">Alt Grafik Analiz Modu</span>
-              <select id="lowerMode">
-                <option value="variation" selected>1. Yerel Dalgalanma (P5–P95 &amp; Min–Max mV)</option>
-                <option value="outlier">2. Anlık Sıçrama Farkı (Min–Max − P5–P95 mV)</option>
-                <option value="pair_spread">3. Çift-İçi Fark &amp; Adım (|V[2k]−V[2k+1]| mV)</option>
-                <option value="sample_residual">4. Nokta Bazlı Trend Sapması (Residual r_j mV)</option>
-                <option value="velocity">5. Nominal Gerilim Eğimi (dV/dt V/nom.s)</option>
-              </select>
-            </label>
-            <label><span data-i18n="viewDivCountLabel">Osiloskop Dikey Bölme</span>
-              <select id="viewDivCount">
-                <option value="8" selected>8 div</option>
-                <option value="10">10 div</option>
-              </select>
-            </label>
-            <label><span data-i18n="manualYLabel">Manuel Y Alt / Üst Sınırı (V)</span>
-              <div class="row">
-                <input id="ymin" type="number" step="any" style="width:74px" title="Alt Y (V)">
-                <input id="ymax" type="number" step="any" style="width:74px" title="Üst Y (V)">
-                <button id="applyY" class="sm" data-i18n="applyYBtn">Y Uygula</button>
-              </div>
-            </label>
-          </div>
-          <div class="row" style="margin-top:8px">
-            <label class="inline-check"><input id="bounds" type="checkbox" checked><span data-i18n="boundsLabel">Kare sınır çizgilerini göster</span></label>
-            <label class="inline-check"><input id="showCluePins" type="checkbox" checked><span data-i18n="showCluePinsLabel">Şüpheli bölge bant ve işaretçilerini göster</span></label>
-            <label class="inline-check"><input id="showMarkers" type="checkbox"><span data-i18n="showMarkersLabel">Ham örnek noktalarını göster</span></label>
-            <label class="inline-check"><input id="showTrend" type="checkbox"><span data-i18n="showTrendLabel">Türetilmiş yerel trend çizgisi</span></label>
-          </div>
-        </fieldset>
-
-        <!-- Grup 2: Kanal Rolleri -->
-        <fieldset class="settings-group">
-          <legend data-i18n="grp2Legend">2. Kanal Rolleri (Noise / Cetvel Çıkışı)</legend>
+          <legend data-i18n="grpRoleLegend">1. Kanal Rolleri (Noise / Cetvel Çıkışı)</legend>
           <div class="settings-grid">
             <label><span data-i18n="roleCh1Label">CH1 Rolü</span>
               <select id="roleCh1">
@@ -466,60 +443,37 @@
           <div id="roleHint" class="hint" style="margin-top:6px"></div>
         </fieldset>
 
-        <!-- Grup 3: Ürün ve Strok Profilleri + Sağlam Referans (Katman B & C) -->
+        <!-- Grup 2: Strok Yönü ve Sağlam Referans Profilleri (Katman B) -->
         <fieldset class="settings-group">
-          <legend data-i18n="grp3Legend">3. Ürün, Strok ve Sağlam Referans Profilleri</legend>
-          <div class="settings-grid">
-            <label><span data-i18n="prodFamilyLabel">Ürün Ailesi</span>
-              <input id="prodFamily" type="text" placeholder="Örn: LIN / POS">
-            </label>
-            <label><span data-i18n="prodModelLabel">Ürün Modeli (Opsiyonel)</span>
-              <input id="prodModelInput" type="text" placeholder="Örn: LIN-100-S">
-            </label>
-            <label><span data-i18n="prodSerialLabel">Seri Numarası (Opsiyonel)</span>
-              <input id="prodSerialInput" type="text" placeholder="Örn: SN-2026-0412">
-            </label>
-            <label><span data-i18n="prodStrokeLabel">Etkin Ölçüm Stroku L (mm)</span>
-              <input id="prodStrokeMm" type="number" min="1" step="any" placeholder="Örn: 100">
-            </label>
-            <label><span data-i18n="prodVminLabel">Min. Çıkış Gerilimi Vmin (V)</span>
-              <input id="prodVminV" type="number" step="any" placeholder="Örn: 0">
-            </label>
-            <label><span data-i18n="prodVmaxLabel">Maks. Çıkış Gerilimi Vmax (V)</span>
-              <input id="prodVmaxV" type="number" step="any" placeholder="Örn: 10">
-            </label>
-            <label><span data-i18n="prodFsLabel">Nominal Aralık Vspan (V)</span>
-              <input id="prodFsV" type="number" min="0.1" step="any" placeholder="Vmax - Vmin">
-            </label>
-            <label><span data-i18n="prodResLabel">Direnç Değeri (kΩ - Bilgi)</span>
-              <input id="prodResKOhm" type="number" min="0.1" step="any" placeholder="Örn: 5">
-            </label>
-            <label><span data-i18n="prodTolLabel">İsteğe Bağlı Teknik Tolerans (mV — Katman C)</span>
-              <input id="prodTolMv" type="number" min="1" step="any" placeholder="Bilinmiyorsa boş bırakın">
-            </label>
-          </div>
-          <div class="row" style="margin-top:6px">
+          <legend data-i18n="grpRefLegend">2. Strok Yönü ve Sağlam Referans Profilleri (Katman B)</legend>
+          <div class="row" style="margin-bottom:8px">
             <label class="inline-check"><input id="prodStrokeReversed" type="checkbox"><span data-i18n="prodReversedLabel">Strok yönünü ters çevir (Vmax → %0 · Vmin → %100)</span></label>
           </div>
-          <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-top:6px"></div>
+          <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:8px"></div>
 
-          <div class="row-between" style="margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0">
-            <div class="row">
-              <label class="inline-field"><span data-i18n="refProfLabel">Sağlam Referans Profili (Katman B)</span>
-                <select id="refProfileSelect">
-                  <option value="">— Seçili Referans Yok —</option>
-                </select>
-              </label>
-              <button id="createRefProfileBtn" class="sm" data-i18n="createRefBtn">➕ Aktif Kaydı Sağlam Referans Yap</button>
-              <button id="deleteRefProfileBtn" class="sm" data-i18n="deleteRefBtn">Referansı Sil</button>
-            </div>
-            <div id="refProfileDetail" class="hint"></div>
+          <div class="settings-grid" style="margin-top:4px;padding-top:8px;border-top:1px solid #e2e8f0">
+            <label><span data-i18n="refProfNameLabel">Yeni / Seçili Profil Adı</span>
+              <input id="refProfileNameInput" type="text" placeholder="Örn: LIN-100 Sağlam">
+            </label>
+            <label><span data-i18n="refProfLabel">Sağlam Referans Profili</span>
+              <select id="refProfileSelect">
+                <option value="">— Seçili Referans Yok —</option>
+              </select>
+            </label>
           </div>
+          <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+            <button id="createRefProfileBtn" class="sm" type="button" data-i18n="createRefBtn">➕ Aktif Kaydı Kaydet</button>
+            <button id="importRefProfileBtn" class="sm" type="button" data-i18n="importRefBtn">📂 Dosyadan İçe Aktar</button>
+            <input id="importRefFileInput" type="file" accept=".json,.JSON,.REC,.rec,.CSV,.csv" style="display:none">
+            <button id="exportRefProfileBtn" class="sm" type="button" data-i18n="exportRefBtn">💾 Dışa Aktar (.json)</button>
+            <button id="deleteRefProfileBtn" class="sm" type="button" data-i18n="deleteRefBtn">🗑 Sil</button>
+          </div>
+          <div id="refProfileDetail" class="hint" style="margin-top:6px"></div>
         </fieldset>
 
-        <!-- Grup 4: Analiz ve Hassasiyet (Basit / İleri Ayrımı) -->
+        <!-- Grup 3: Analiz ve Hassasiyet (Basit / İleri Ayrımı) -->
         <fieldset class="settings-group">
-          <legend data-i18n="grp4Legend">4. Analiz ve Hassasiyet</legend>
+          <legend data-i18n="grpScanLegend">3. Analiz ve Hassasiyet</legend>
           <div class="row">
             <label><span data-i18n="scanModeLabel">Adaptif Tarama Profili (Varsayılan: Dengeli Adaptif)</span>
               <select id="scanModeSelect">
@@ -558,9 +512,9 @@
           </details>
         </fieldset>
 
-        <!-- Grup 5: İleri Düzey Kalibrasyon -->
+        <!-- Grup 4: İleri Düzey Kalibrasyon -->
         <fieldset class="settings-group">
-          <legend data-i18n="grp5Legend">5. İleri Düzey Gerilim Kalibrasyonu (.REC Grup Override)</legend>
+          <legend data-i18n="grpCalLegend">4. İleri Düzey Gerilim Kalibrasyonu (.REC Grup Override)</legend>
           <div class="row">
             <label><span data-i18n="calGroupLabel">Kanal ve Ayar Grubu</span>
               <select id="calGroup"></select>
@@ -643,6 +597,9 @@
               <option value="not_suitable">Uygun değil</option>
               <option value="further_inspection">Ek inceleme gerekli</option>
             </select>
+          </label>
+          <label><span data-i18n="reportSerialLabel">Seri / Kayıt No (Opsiyonel)</span>
+            <input id="reportSerialInput" type="text" data-i18n-placeholder="reportSerialPlaceholder" placeholder="Dosya adı (ör. SN-2026-0412)">
           </label>
           <label><span data-i18n="reportTechLabel">İnceleyen Personel Adı (Opsiyonel)</span>
             <input id="reportTechnicianInput" type="text" data-i18n-placeholder="reportTechPlaceholder" placeholder="Örn: Teknik Servis Müh.">

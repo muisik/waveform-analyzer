@@ -54,19 +54,15 @@ const ZOOM_OUT_FACTOR = 1.2;
 const FIXED_DIV_COUNT = 10;
 const SETTINGS_STORAGE_KEY = 'wf_analyzer_settings_v2';
 
+const FIXED_BLOCK_SIZE = 64;
+
 const FACTORY_DEFAULTS = Object.freeze({
   lang: 'tr',
   lowerMode: 'variation',
   bounds: true,
   showCluePins: true,
   scanMode: 'balanced',
-  blockSize: 64,
-  scanSpikeMv: 165,
-  scanDropoutMv: 210,
-  scanInstabMv: 140,
-  scanSustainedMv: 140,
   prodStrokeMm: null,
-  prodStrokeReversed: false,
   prodTolMv: null,
   selectedRefProfileId: '',
   referenceProfiles: []
@@ -109,6 +105,8 @@ let activeBandList = []; // Synced with shapes drawn on plot for click hit-testi
 let strokeClusterFilterIds = null; // Optional Set of finding ids when filtering by stroke cluster
 let activeSpatialGroupId = null;
 let reportItems = [];
+let findingAnnotations = new Map();
+let pendingMarkTarget = null;
 let appLang = 'tr';
 let reportModalLang = 'tr';
 let expandedDetailIds = new Set();
@@ -142,21 +140,50 @@ function parseOptionalPositiveNum(raw) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function syncProdConfirmButtons() {
-  if ($('confirmStrokeBtn') && $('prodStrokeMm')) {
-    $('confirmStrokeBtn').hidden = $('prodStrokeMm').value.trim() === committedStrokeRaw;
+function syncSingleInputSetUi(inp, btn, committedRaw, committedTitleKey, setTitleKey) {
+  if (!inp || !btn) return;
+  const cur = inp.value.trim();
+  const hasCommit = Boolean(committedRaw);
+  const isDirty = cur !== committedRaw;
+  if (isDirty) {
+    btn.hidden = false;
+    btn.dataset.state = 'dirty';
+    btn.textContent = 'Set';
+    btn.title = t()[setTitleKey] || 'Uygula (Enter)';
+    inp.classList.remove('is-committed');
+    inp.classList.add('is-dirty');
+  } else if (hasCommit) {
+    btn.hidden = false;
+    btn.dataset.state = 'committed';
+    btn.textContent = '✓';
+    btn.title = t()[committedTitleKey] || 'Aktif';
+    inp.classList.remove('is-dirty');
+    inp.classList.add('is-committed');
+  } else {
+    btn.hidden = true;
+    btn.dataset.state = 'empty';
+    inp.classList.remove('is-dirty', 'is-committed');
   }
-  if ($('confirmTolBtn') && $('prodTolMv')) {
-    $('confirmTolBtn').hidden = $('prodTolMv').value.trim() === committedTolRaw;
+}
+
+function syncProdConfirmButtons() {
+  syncSingleInputSetUi($('prodStrokeMm'), $('confirmStrokeBtn'), committedStrokeRaw, 'strokeCommittedTitle', 'strokeSetBtnTitle');
+  syncSingleInputSetUi($('prodTolMv'), $('confirmTolBtn'), committedTolRaw, 'tolCommittedTitle', 'tolSetBtnTitle');
+  const sel = $('scanModeSelect');
+  if (sel) {
+    const hasTol = parseOptionalPositiveNum(committedTolRaw) !== null;
+    sel.disabled = hasTol;
+    sel.classList.toggle('tol-overridden', hasTol);
+    sel.title = hasTol ? t().scanModeTolActiveTitle : t().scanModeAutoTitle;
   }
 }
 
 function computePlotTargetHeight() {
   const wrap = $('plotWrap');
   if (wrap && wrap.clientHeight > 140) {
-    return Math.max(220, wrap.clientHeight - 8);
+    return Math.max(180, wrap.clientHeight - 8);
   }
-  return Math.max(260, window.innerHeight - 170);
+  return Math.max(180, window.innerHeight - 170);
 }
 
 let resizeFrame = 0;
@@ -265,8 +292,8 @@ function applyStaticUiTranslations(lang) {
     syncSelectOptions('roleCh1', tr.options.roleCh);
     syncSelectOptions('roleCh2', tr.options.roleCh);
     syncSelectOptions('scanModeSelect', tr.options.scanModeSelect);
-    syncSelectOptions('blockSizeSelect', tr.options.blockSizeSelect);
     syncSelectOptions('markVerdict', tr.options.markVerdict);
+    syncSelectOptions('candCardVerdictSelect', tr.options.markVerdict);
     syncSelectOptions('reportAssessmentSelect', tr.options.reportAssessmentSelect);
   }
 
@@ -322,13 +349,7 @@ function persistSettings() {
       bounds: showFrameBounds,
       showCluePins,
       scanMode: $('scanModeSelect').value,
-      blockSize: Number($('blockSizeSelect').value) || 64,
-      scanSpikeMv: Number($('scanSpikeMv').value) || 165,
-      scanDropoutMv: Number($('scanDropoutMv').value) || 210,
-      scanInstabMv: Number($('scanInstabMv').value) || 140,
-      scanSustainedMv: Number($('scanSustainedMv').value) || 140,
       prodStrokeMm: parseOptionalPositiveNum(committedStrokeRaw),
-      prodStrokeReversed: Boolean($('prodStrokeReversed').checked),
       prodTolMv: parseOptionalPositiveNum(committedTolRaw),
       selectedRefProfileId: $('refProfileSelect').value || '',
       referenceProfiles: savedRefProfiles
@@ -346,13 +367,7 @@ function applySettingsToDom(cfg) {
   showFrameBounds = cfg.bounds !== false;
   showCluePins = cfg.showCluePins !== false;
   $('scanModeSelect').value = cfg.scanMode || 'balanced';
-  $('blockSizeSelect').value = String(cfg.blockSize || 64);
-  $('scanSpikeMv').value = String(cfg.scanSpikeMv || 165);
-  $('scanDropoutMv').value = String(cfg.scanDropoutMv || 210);
-  $('scanInstabMv').value = String(cfg.scanInstabMv || 140);
-  $('scanSustainedMv').value = String(cfg.scanSustainedMv || 140);
   $('prodStrokeMm').value = cfg.prodStrokeMm ? String(cfg.prodStrokeMm) : '';
-  $('prodStrokeReversed').checked = Boolean(cfg.prodStrokeReversed);
   $('prodTolMv').value = cfg.prodTolMv ? String(cfg.prodTolMv) : '';
   committedStrokeRaw = $('prodStrokeMm').value.trim();
   committedTolRaw = $('prodTolMv').value.trim();
@@ -379,6 +394,7 @@ function renderRefProfileOptions(selectedId = '') {
   }
   sel.value = savedRefProfiles.some(p => p.id === selectedId) ? selectedId : '';
   const activeProf = savedRefProfiles.find(p => p.id === sel.value) || null;
+  if ($('renameRefProfileBtn')) $('renameRefProfileBtn').disabled = !activeProf;
   if ($('exportRefProfileBtn')) $('exportRefProfileBtn').disabled = !activeProf;
   if ($('deleteRefProfileBtn')) $('deleteRefProfileBtn').disabled = !activeProf;
   const noiseTxt =
@@ -511,6 +527,176 @@ function formatPointInspectorHtml(pt) {
   );
 }
 
+function getItemReportKey(item) {
+  if (!item) return '';
+  return item.sourceKind === 'manual' ? `mark:${item.id}` : `f:${item.id}`;
+}
+
+function isItemInReport(item) {
+  const key = getItemReportKey(item);
+  return Boolean(key && reportItems.some(it => it.key === key));
+}
+
+function getItemNoteAndVerdict(item) {
+  if (!item) return { verdict: 'İnceleme Adayı', note: '' };
+  if (item.sourceKind === 'manual') {
+    return { verdict: item.verdict || 'İnceleme Adayı', note: item.note || '' };
+  }
+  const saved = findingAnnotations.get(item.id);
+  return {
+    verdict: (saved && saved.verdict) || 'İnceleme Adayı',
+    note: (saved && saved.note) || ''
+  };
+}
+
+function setItemNoteAndVerdict(item, verdict, note) {
+  if (!item) return;
+  if (item.sourceKind === 'manual') {
+    item.verdict = verdict;
+    item.note = note;
+  } else {
+    findingAnnotations.set(item.id, { verdict, note });
+  }
+  const key = getItemReportKey(item);
+  const queued = reportItems.find(it => it.key === key);
+  if (queued) {
+    queued.note = note ? `${verdict ? verdict + ': ' : ''}${note}` : '';
+  }
+  renderMarksPopover();
+  renderMarksTable();
+}
+
+function syncItemReportState(item, shouldInclude) {
+  if (!session || !item) return;
+  const key = getItemReportKey(item);
+  const idx = reportItems.findIndex(it => it.key === key);
+  const { verdict, note } = getItemNoteAndVerdict(item);
+  const noteStr = note ? (item.sourceKind === 'manual' ? `${verdict ? verdict + ': ' : ''}${note}` : note) : item.sourceKind === 'manual' ? verdict : '';
+  if (shouldInclude) {
+    if (idx === -1) {
+      if (item.sourceKind === 'manual') {
+        reportItems.push({
+          key,
+          kind: 'manual',
+          channelIndex: Number.isFinite(item.channelIndex) ? item.channelIndex : 0,
+          startX: item.a,
+          endX: item.b,
+          startFrame: Number(item.startFrame) || 1,
+          startSample: Number(item.startSample) || 1,
+          endFrame: Number(item.endFrame) || Number(item.startFrame) || 1,
+          endSample: Number(item.endSample) || Number(item.startSample) || 1,
+          title: verdict || (appLang === 'en' ? 'Manual Inspection Mark' : 'Manuel İnceleme İşareti'),
+          note: noteStr
+        });
+      } else {
+        addTemporalFindingToReport(item, noteStr);
+        return;
+      }
+    } else {
+      reportItems[idx].note = noteStr;
+    }
+  } else if (idx !== -1) {
+    reportItems.splice(idx, 1);
+  }
+  updateReportQueueButtons();
+  renderMarksPopover();
+}
+
+function deleteManualMarkById(markId) {
+  const idx = marks.findIndex(m => m.id === markId);
+  if (idx === -1) return;
+  marks.splice(idx, 1);
+  const rIdx = reportItems.findIndex(it => it.key === `mark:${markId}`);
+  if (rIdx !== -1) reportItems.splice(rIdx, 1);
+  updateReportQueueButtons();
+  renderMarksTable();
+  renderMarksPopover();
+  if (selectedCandidate && selectedCandidate.id === markId) {
+    showCandidateCard(null);
+  }
+  if (activeTab === 'review') {
+    void runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
+  } else {
+    plotDirty = true;
+  }
+}
+
+function renderMarksPopover() {
+  const badge = $('marksCountBadge');
+  if (badge) {
+    badge.textContent = String(marks.length);
+    badge.className = marks.length > 0 ? 'badge badge-mark' : 'badge badge-muted';
+  }
+  const list = $('marksPopoverList');
+  if (!list) return;
+  list.replaceChildren();
+  const isEn = appLang === 'en';
+  if (!marks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'hint';
+    empty.style.padding = '8px 4px';
+    empty.textContent = isEn
+      ? 'No manual marks yet. Place Cursor A/B or zoom to a region and click "📌 Mark".'
+      : 'Henüz manuel işaret yok. A/B imleci koyun veya bölgeye yaklaşıp "📌 İşaretle"ye tıklayın.';
+    list.append(empty);
+    return;
+  }
+
+  for (const m of marks) {
+    const row = document.createElement('div');
+    row.className = 'marks-pop-row';
+
+    const info = document.createElement('div');
+    info.className = 'marks-pop-info';
+    const rangeLabel = m.isPoint ? `${m.a.toFixed(4)} s` : `${m.a.toFixed(2)}–${m.b.toFixed(2)} s`;
+    info.title = `${m.verdict || ''}: ${m.note || ''}`;
+    info.innerHTML = `<span style="color:#ca8a04;font-weight:700">●</span> <strong>${rangeLabel}</strong> · ${m.note || m.verdict || '—'}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'marks-pop-actions';
+
+    const btnGo = document.createElement('button');
+    btnGo.className = 'sm';
+    btnGo.textContent = isEn ? 'Go' : 'Git';
+    btnGo.onclick = async e => {
+      e.stopPropagation();
+      showCandidateCard(m);
+      if (m.isPoint) {
+        const pad = Math.max(0.05, Math.min(0.4, (session.extent[1] - session.extent[0]) * 0.04));
+        await zoomX(Math.max(0, m.a - pad), Math.min(session.extent[1], m.a + pad), null);
+        await fitY();
+      } else {
+        await zoomX(m.a, m.b, null);
+        await fitY();
+      }
+      if ($('marksPopover')) $('marksPopover').classList.remove('open');
+    };
+
+    const inRpt = isItemInReport(m);
+    const btnRpt = document.createElement('button');
+    btnRpt.className = inRpt ? 'sm active-mode' : 'sm';
+    btnRpt.textContent = inRpt ? (isEn ? '✓ Rpt' : '✓ Rapor') : (isEn ? '+ Rpt' : '+ Rapor');
+    btnRpt.onclick = e => {
+      e.stopPropagation();
+      syncItemReportState(m, !isItemInReport(m));
+      if (selectedCandidate && selectedCandidate.id === m.id) showCandidateCard(m);
+    };
+
+    const btnDel = document.createElement('button');
+    btnDel.className = 'sm';
+    btnDel.textContent = '✕';
+    btnDel.title = isEn ? 'Delete mark' : 'İşareti sil';
+    btnDel.onclick = e => {
+      e.stopPropagation();
+      deleteManualMarkById(m.id);
+    };
+
+    actions.append(btnGo, btnRpt, btnDel);
+    row.append(info, actions);
+    list.append(row);
+  }
+}
+
 function showCandidateCard(cand) {
   selectedCandidate = cand;
   const card = $('selectedCandidateCard');
@@ -522,35 +708,97 @@ function showCandidateCard(cand) {
   }
 
   const isEn = appLang === 'en';
+  const isManual = cand.sourceKind === 'manual';
+  const isRef = cand.sourceKind === 'reference';
   const chClass = cand.channelIndex === 0 ? 'ch1-text' : 'ch2-text';
   const devMv = cand.measuredDeviationMv ?? cand.deltaMv ?? 0;
-  const lsbVal = cand.lsbEquivalent;
-  const eqText = formatEquivSuffix(devMv, cand.channelIndex);
-  const lsbText =
-    lsbVal !== null && Number.isFinite(lsbVal)
-      ? `${lsbVal.toFixed(1)} LSB (${cand.stepMv} mV/${isEn ? 'code' : 'kod'})`
-      : isEn
-        ? 'LSB unknown (CSV)'
-        : 'LSB bilinmiyor (CSV)';
-  const ratioText =
-    cand.baselineValueMv > 0
-      ? `${cand.baselineRatio.toFixed(2)}× ${isEn ? 'baseline' : 'taban'} (${cand.baselineValueMv.toFixed(0)} mV)`
-      : '—';
+
+  let badgeCls = 'badge-warn';
+  let badgeTxt = cand.priorityLabel || (isEn ? 'Inspection Zone' : 'İnceleme Bölgesi');
+  if (isManual) {
+    badgeCls = 'badge-mark';
+    badgeTxt = cand.isPoint ? (isEn ? 'Manual Point' : 'Manuel Nokta') : (isEn ? 'Manual Mark' : 'Manuel İşaret');
+  } else if (isRef) {
+    badgeCls = 'badge-ref';
+    badgeTxt = isEn ? 'Healthy Ref. Deviation' : 'Referans Sapması';
+  } else if (cand.priorityTier === 'high') {
+    badgeCls = 'badge-danger';
+  }
+
   const strokeText = cand.positionEst && cand.positionEst.displayText
     ? `${cand.positionEst.displayText} (${cand.positionEst.reliabilityLabel})`
     : cand.strokeRegionSummary || (isEn ? 'Undetermined' : 'Belirlenemedi');
 
-  content.innerHTML =
-    `<span class="badge ${cand.priorityTier === 'high' ? 'badge-danger' : 'badge-warn'}">${cand.priorityLabel || (isEn ? 'Inspection Zone' : 'İnceleme Bölgesi')}</span>` +
-    `<span class="candidate-card-item"><strong>${isEn ? 'Stroke Position:' : 'Strok Konumu:'}</strong> ${strokeText}</span>` +
-    `<span class="candidate-card-item"><strong>${isEn ? 'Channel:' : 'Kanal:'}</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${getChannelRoleLabelText(cand.channelRole, appLang, 'short')})</span>` +
-    `<span class="candidate-card-item"><strong>${isEn ? 'Measured Deviation:' : 'Ölçülen Sapma:'}</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
-    `<span class="candidate-card-item"><strong>${isEn ? 'Separation:' : 'Ayrışma:'}</strong> ${ratioText}</span>` +
-    `<span class="candidate-card-item"><strong>${isEn ? 'Type:' : 'Tür:'}</strong> ${cand.categoryLabel}</span>` +
-    `<span class="candidate-card-item"><strong>${isEn ? 'Traceability:' : 'Kayıt İzlenebilirliği:'}</strong> ${isEn ? 'Frame' : 'Kare'} ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
+  if (isManual) {
+    const spanTxt = cand.isPoint
+      ? `${cand.a.toFixed(4)} s (${isEn ? 'Frame' : 'Kare'} ${cand.startFrame || '—'} #${cand.startSample || '—'})`
+      : `${cand.a.toFixed(3)}–${cand.b.toFixed(3)} s (${isEn ? 'Frame' : 'Kare'} ${cand.startFrame || '—'}→${cand.endFrame || '—'})`;
+    content.innerHTML =
+      `<span class="badge ${badgeCls}">${badgeTxt}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Stroke:' : 'Strok:'}</strong> ${strokeText}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Channel:' : 'Kanal:'}</strong> ${cand.channel || 'CH1+CH2'}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Span:' : 'Aralık:'}</strong> ${spanTxt}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Local Span:' : 'Yerel Salınım:'}</strong> ${devMv.toFixed(0)} mV</span>`;
+  } else {
+    const lsbVal = cand.lsbEquivalent;
+    const eqText = formatEquivSuffix(devMv, cand.channelIndex);
+    const lsbText =
+      lsbVal !== null && Number.isFinite(lsbVal)
+        ? `${lsbVal.toFixed(1)} LSB (${cand.stepMv} mV/${isEn ? 'code' : 'kod'})`
+        : isEn
+          ? 'LSB unknown (CSV)'
+          : 'LSB bilinmiyor (CSV)';
+    const ratioText =
+      cand.baselineValueMv > 0
+        ? `${cand.baselineRatio.toFixed(2)}× ${isEn ? 'baseline' : 'taban'} (${cand.baselineValueMv.toFixed(0)} mV)`
+        : '—';
+    content.innerHTML =
+      `<span class="badge ${badgeCls}">${badgeTxt}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Stroke Position:' : 'Strok Konumu:'}</strong> ${strokeText}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Channel:' : 'Kanal:'}</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${getChannelRoleLabelText(cand.channelRole, appLang, 'short')})</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Measured Deviation:' : 'Ölçülen Sapma:'}</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Separation:' : 'Ayrışma:'}</strong> ${ratioText}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Type:' : 'Tür:'}</strong> ${cand.categoryLabel}</span>` +
+      `<span class="candidate-card-item"><strong>${isEn ? 'Traceability:' : 'Kayıt İzlenebilirliği:'}</strong> ${isEn ? 'Frame' : 'Kare'} ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
+  }
+
+  // Sync unified note, verdict, report toggle, and manual delete button on card
+  const { verdict, note } = getItemNoteAndVerdict(cand);
+  if ($('candCardVerdictSelect')) {
+    if (!Array.from($('candCardVerdictSelect').options).some(o => o.value === verdict)) {
+      const opt = document.createElement('option');
+      opt.value = verdict;
+      opt.textContent = verdict;
+      $('candCardVerdictSelect').append(opt);
+    }
+    $('candCardVerdictSelect').value = verdict;
+  }
+  if ($('candCardNoteInput')) {
+    $('candCardNoteInput').value = note;
+    $('candCardNoteInput').placeholder = t().candCardNotePlaceholder || '';
+  }
+  if ($('candCardAddReportBtn')) {
+    const queued = isItemInReport(cand);
+    $('candCardAddReportBtn').textContent = queued ? t().candCardAddReportDone : t().candCardAddReportBtn;
+    $('candCardAddReportBtn').classList.toggle('active-mode', queued);
+  }
+  if ($('candCardDeleteMarkBtn')) {
+    $('candCardDeleteMarkBtn').style.display = isManual ? '' : 'none';
+  }
 
   card.classList.add('open');
   resizeScope();
+}
+
+function formatWiperPointPositionTag(cursorPt) {
+  if (!session || !cursorPt) return '';
+  if (normalizeChannelRole(session.effectiveRoles[cursorPt.channelIndex]) !== CHANNEL_ROLES.WIPER) return '';
+  const pos = session.computeWiperPosition(cursorPt.voltageV, appLang);
+  if (!pos || pos.pctStroke === null) return '';
+  if (pos.estMm !== null) {
+    return ` · <strong>${pos.estMm.toFixed(1)} mm</strong> (${pos.pctStroke.toFixed(1)}%)`;
+  }
+  return ` · <strong>%${pos.pctStroke.toFixed(1)}</strong>`;
 }
 
 function updateCursorReadout() {
@@ -569,7 +817,7 @@ function updateCursorReadout() {
 
   const fPref = isEn ? 'F' : 'K';
   const fmtSingle = (label, c) =>
-    `<strong>${label}:</strong> ${c.channelName} ${c.voltageV.toFixed(4)} V (${fPref}${c.frameNumber} #${c.sampleNumber})`;
+    `<strong>${label}:</strong> ${c.channelName} ${c.voltageV.toFixed(4)} V${formatWiperPointPositionTag(c)} (${fPref}${c.frameNumber} #${c.sampleNumber})`;
 
   if (cursorA && !cursorB) {
     el.innerHTML = `${fmtSingle('A', cursorA)} · <em>${isEn ? 'B unset' : 'B seçilmedi'}</em>`;
@@ -668,7 +916,7 @@ function buildTraces() {
     }
   }
 
-  // Clickable region markers synced on BOTH upper panel and lower panel for priority findings
+  // Clickable region markers synced on BOTH upper & lower panels (red findings + purple healthy-ref deviations)
   activeBandList = [];
   if (showCluePins) {
     const plotBands = getPriorityFindingsForPlotAndNav().slice(0, 25);
@@ -677,61 +925,135 @@ function buildTraces() {
     for (let c = 0; c < 2; c++) {
       const chBands = plotBands.filter(item => item.channelIndex === c && Number.isFinite(item.peakX));
       if (!chBands.length) continue;
-
       const isVis = visibleChannels[c] ? true : 'legendonly';
 
-      out.push({
-        type: 'scatter',
-        mode: 'markers',
-        x: chBands.map(item => item.peakX),
-        y: chBands.map(item => item.peakY),
-        yaxis: 'y',
-        customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
-        name: `CH${c + 1} ${zoneBadge}`,
-        legendgroup: `ch${c}`,
-        showlegend: false,
-        visible: isVis,
-        marker: {
-          color: COLORS[c],
-          size: 7,
-          symbol: 'circle-open',
-          opacity: 0.85,
-          line: { width: 1.8, color: '#dc2626' }
-        },
-        hovertemplate: chBands.map(
-          item =>
-            `<b>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</b><br>` +
-            `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV (${item.priorityLabel})<br>` +
-            `<i>${zoomHint}</i><extra>${zoneBadge}</extra>`
-        )
-      });
+      const stdBands = chBands.filter(item => item.sourceKind !== 'reference');
+      const refBands = chBands.filter(item => item.sourceKind === 'reference');
 
-      // Mirror band center handle onto lower panel so users can click suspected regions in either graph
-      out.push({
-        type: 'scatter',
-        mode: 'markers',
-        x: chBands.map(item => (item.startX + item.endX) * 0.5),
-        y: chBands.map(item => Math.max(20, item.measuredDeviationMv)),
-        yaxis: 'y2',
-        customdata: chBands.map(item => ({ isCluePin: true, candidate: item })),
-        name: `CH${c + 1} ${isEn ? 'Lower Zone Marker' : 'Alt Bölge İşareti'}`,
-        legendgroup: `ch${c}`,
-        showlegend: false,
-        visible: isVis,
-        marker: {
-          color: '#dc2626',
-          size: 6,
-          symbol: 'diamond-open',
-          opacity: 0.78
-        },
-        hovertemplate: chBands.map(
-          item =>
-            `<b>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</b><br>` +
-            `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV<br>` +
-            `<i>${zoomHint}</i><extra>${zoneBadge}</extra>`
-        )
-      });
+      if (stdBands.length) {
+        out.push({
+          type: 'scatter',
+          mode: 'markers',
+          x: stdBands.map(item => item.peakX),
+          y: stdBands.map(item => item.peakY),
+          yaxis: 'y',
+          customdata: stdBands.map(item => ({ isCluePin: true, candidate: item })),
+          name: `CH${c + 1} ${zoneBadge}`,
+          legendgroup: `ch${c}`,
+          showlegend: false,
+          visible: isVis,
+          marker: {
+            color: COLORS[c],
+            size: 7,
+            symbol: 'circle-open',
+            opacity: 0.85,
+            line: { width: 1.8, color: '#dc2626' }
+          },
+          hovertemplate: stdBands.map(
+            item =>
+              `<b>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</b><br>` +
+              `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV (${item.priorityLabel})<br>` +
+              `<i>${zoomHint}</i><extra>${zoneBadge}</extra>`
+          )
+        });
+
+        out.push({
+          type: 'scatter',
+          mode: 'markers',
+          x: stdBands.map(item => (item.startX + item.endX) * 0.5),
+          y: stdBands.map(item => Math.max(20, item.measuredDeviationMv)),
+          yaxis: 'y2',
+          customdata: stdBands.map(item => ({ isCluePin: true, candidate: item })),
+          name: `CH${c + 1} ${isEn ? 'Lower Zone Marker' : 'Alt Bölge İşareti'}`,
+          legendgroup: `ch${c}`,
+          showlegend: false,
+          visible: isVis,
+          marker: { color: '#dc2626', size: 6, symbol: 'diamond-open', opacity: 0.78 },
+          hovertemplate: stdBands.map(
+            item =>
+              `<b>[${item.channelName} · ${frameWord} ${item.frameNumber} #${item.startSampleNumber}–${item.endSampleNumber}]</b><br>` +
+              `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV<br>` +
+              `<i>${zoomHint}</i><extra>${zoneBadge}</extra>`
+          )
+        });
+      }
+
+      if (refBands.length) {
+        const refBadge = isEn ? 'Healthy Ref Deviation' : 'Referans Sapması';
+        out.push({
+          type: 'scatter',
+          mode: 'markers',
+          x: refBands.map(item => item.peakX),
+          y: refBands.map(item => item.peakY),
+          yaxis: 'y',
+          customdata: refBands.map(item => ({ isCluePin: true, candidate: item })),
+          name: `CH${c + 1} ${refBadge}`,
+          legendgroup: `ch${c}`,
+          showlegend: false,
+          visible: isVis,
+          marker: {
+            color: '#7c3aed',
+            size: 8,
+            symbol: 'diamond-open',
+            opacity: 0.9,
+            line: { width: 1.8, color: '#7c3aed' }
+          },
+          hovertemplate: refBands.map(
+            item =>
+              `<b>[${refBadge} · ${item.channelName} · ${frameWord} ${item.frameNumber}]</b><br>` +
+              `${item.categoryLabel}: ${item.measuredDeviationMv.toFixed(0)} mV<br>` +
+              `<i>${zoomHint}</i><extra>${refBadge}</extra>`
+          )
+        });
+
+        out.push({
+          type: 'scatter',
+          mode: 'markers',
+          x: refBands.map(item => (item.startX + item.endX) * 0.5),
+          y: refBands.map(item => Math.max(20, item.measuredDeviationMv)),
+          yaxis: 'y2',
+          customdata: refBands.map(item => ({ isCluePin: true, candidate: item })),
+          name: `CH${c + 1} ${refBadge} (y2)`,
+          legendgroup: `ch${c}`,
+          showlegend: false,
+          visible: isVis,
+          marker: { color: '#7c3aed', size: 6, symbol: 'diamond', opacity: 0.8 },
+          hovertemplate: refBands.map(
+            item =>
+              `<b>[${refBadge} · ${item.channelName} · ${frameWord} ${item.frameNumber}]</b><br>` +
+              `${item.measuredDeviationMv.toFixed(0)} mV<br>` +
+              `<i>${zoomHint}</i><extra>${refBadge}</extra>`
+          )
+        });
+      }
     }
+  }
+
+  // Gold user manual mark pins (always clickable regardless of showCluePins)
+  const pinMarks = marks.filter(m => Number.isFinite(m.peakX) && Number.isFinite(m.peakY));
+  if (pinMarks.length > 0) {
+    const manualTag = isEn ? 'Manual Mark' : 'Manuel İşaret';
+    out.push({
+      type: 'scatter',
+      mode: 'markers',
+      x: pinMarks.map(m => m.peakX),
+      y: pinMarks.map(m => m.peakY),
+      yaxis: 'y',
+      customdata: pinMarks.map(m => ({ isCluePin: true, isManualMark: true, candidate: m })),
+      name: manualTag,
+      showlegend: false,
+      marker: {
+        color: '#eab308',
+        size: 10,
+        symbol: 'star',
+        line: { width: 1.2, color: '#854d0e' }
+      },
+      hovertemplate: pinMarks.map(
+        m =>
+          `<b>[${manualTag}]</b> ${m.note || m.verdict || ''}<br>` +
+          `${m.isPoint ? m.a.toFixed(4) + ' s' : m.a.toFixed(3) + '–' + m.b.toFixed(3) + ' s'}<extra>${manualTag}</extra>`
+      )
+    });
   }
 
   return out;
@@ -758,16 +1080,29 @@ function buildShapes() {
     }
   }
 
-  // Translucent suspected-region bands spanning BOTH upper & lower synchronized plots
+  // Translucent suspected-region & reference-deviation bands spanning BOTH upper & lower plots
   if (showCluePins && activeBandList.length > 0) {
     for (const b of activeBandList) {
       const isSelected = selectedCandidate && selectedCandidate.id === b.id;
-      const fill = isSelected
-        ? 'rgba(220,38,38,0.18)'
-        : b.priorityTier === 'high'
-          ? 'rgba(220,38,38,0.09)'
-          : 'rgba(217,119,6,0.08)';
-      const lineColor = isSelected ? '#b91c1c' : b.priorityTier === 'high' ? 'rgba(220,38,38,0.45)' : 'rgba(217,119,6,0.38)';
+      const isRef = b.sourceKind === 'reference';
+      const fill = isRef
+        ? isSelected
+          ? 'rgba(124,58,237,0.22)'
+          : 'rgba(124,58,237,0.12)'
+        : isSelected
+          ? 'rgba(220,38,38,0.18)'
+          : b.priorityTier === 'high'
+            ? 'rgba(220,38,38,0.09)'
+            : 'rgba(217,119,6,0.08)';
+      const lineColor = isRef
+        ? isSelected
+          ? '#6d28d9'
+          : 'rgba(124,58,237,0.65)'
+        : isSelected
+          ? '#b91c1c'
+          : b.priorityTier === 'high'
+            ? 'rgba(220,38,38,0.45)'
+            : 'rgba(217,119,6,0.38)';
       s.push({
         type: 'rect',
         xref: 'x',
@@ -797,18 +1132,32 @@ function buildShapes() {
   }
 
   for (const m of marks) {
-    s.push({
-      type: 'rect',
-      xref: 'x',
-      yref: 'paper',
-      x0: m.a,
-      x1: m.b,
-      y0: 0,
-      y1: 1,
-      fillcolor: 'rgba(234,179,8,0.14)',
-      line: { color: '#ca8a04', width: 1 },
-      layer: 'below'
-    });
+    const isSel = selectedCandidate && selectedCandidate.id === m.id;
+    if (m.isPoint) {
+      s.push({
+        type: 'line',
+        xref: 'x',
+        yref: 'paper',
+        x0: m.a,
+        x1: m.a,
+        y0: 0,
+        y1: 1,
+        line: { color: isSel ? '#a16207' : '#ca8a04', width: isSel ? 2.2 : 1.5, dash: 'dot' }
+      });
+    } else {
+      s.push({
+        type: 'rect',
+        xref: 'x',
+        yref: 'paper',
+        x0: m.a,
+        x1: m.b,
+        y0: 0,
+        y1: 1,
+        fillcolor: isSel ? 'rgba(234,179,8,0.24)' : 'rgba(234,179,8,0.14)',
+        line: { color: isSel ? '#a16207' : '#ca8a04', width: isSel ? 1.8 : 1 },
+        layer: 'below'
+      });
+    }
   }
 
   if (activeHighlightBlock) {
@@ -1332,60 +1681,20 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
   }
 }
 
-function initCalibrationControls() {
-  const sel = $('calGroup');
-  const prevKey = sel.value;
-  sel.replaceChildren();
-  const groups = session ? session.calibrationGroups : new Map();
+function updateConversionStatusSummary() {
+  if (!session || !$('calStatusSummary')) return;
   const isEn = appLang === 'en';
-  const fWord = isEn ? 'frames' : 'kare';
-  const offWord = isEn ? 'offset' : 'ofset';
-
-  for (const [key, g] of groups) {
-    const opt = document.createElement('option');
-    opt.value = key;
-    opt.textContent = `CH${g.channelIndex + 1} · ${g.scale} V/div · ${offWord} ${g.offset} · ${g.frameNumbers.length} ${fWord}`;
-    sel.append(opt);
-  }
-  if (prevKey && groups.has(prevKey)) sel.value = prevKey;
-
-  const hasGroups = groups.size > 0;
-  for (const id of ['calGroup', 'calStep', 'calZero', 'calApply', 'calReset']) {
-    $(id).disabled = !hasGroups;
-  }
-  syncCalibrationReadout();
-}
-
-function syncCalibrationReadout() {
-  if (!session) return;
-  const groups = session.calibrationGroups;
-  const key = $('calGroup').value;
-  const g = groups.get(key);
-  const isEn = appLang === 'en';
-
-  if (!g) {
-    $('calInfo').textContent = isEn
+  const f = session.recording.frames && session.recording.frames[0];
+  const params = session.frameConversionParams && session.frameConversionParams[0] && session.frameConversionParams[0][0];
+  if (!f || session.recording.kind === 'CSV' || !params || params.step === null) {
+    $('calStatusSummary').textContent = isEn
       ? 'CSV recordings store direct physical voltage values; raw ADC code conversion is not applied.'
       : 'CSV kaydı doğrudan fiziksel gerilim değerleri içerir; ham ADC kodu dönüşümü uygulanmaz.';
-    $('calStatusSummary').textContent = $('calInfo').textContent;
     return;
   }
-
-  const firstFrameIdx = g.frameNumbers[0] - 1;
-  const params = session.frameConversionParams[g.channelIndex][firstFrameIdx];
-  $('calStep').value = params.step;
-  $('calZero').value = params.zero;
-
-  const frameListPreview =
-    g.frameNumbers.length <= 12
-      ? g.frameNumbers.join(', ')
-      : `${g.frameNumbers.slice(0, 10).join(', ')} ... (${g.frameNumbers.length} ${isEn ? 'frames' : 'kare'})`;
-
-  const txt = isEn
-    ? `Frames: ${frameListPreview}  |  Formula: V = (raw_code − ${params.zero}) × ${params.step} / 1000  |  Status: ${getConversionStatusLabelText(params.status, 'en')} (${params.status})`
-    : `Kareler: ${frameListPreview}  |  Formül: V = (ham_kod − ${params.zero}) × ${params.step} / 1000  |  Durum: ${getConversionStatusLabelText(params.status, 'tr')} (${params.status})`;
-  $('calInfo').textContent = txt;
-  $('calStatusSummary').textContent = txt;
+  $('calStatusSummary').textContent = isEn
+    ? `Active REC scale conversion: 1 step = ${params.step} mV (${getConversionStatusLabelText(params.status, 'en')})`
+    : `Aktif REC ölçek dönüşümü: 1 adım = ${params.step} mV (${getConversionStatusLabelText(params.status, 'tr')})`;
 }
 
 function updateMetadataAndHeader() {
@@ -1419,9 +1728,12 @@ function updateMetadataAndHeader() {
 
   const counts = session.candidateScan.priorityCounts || { high: 0, medium: 0, low: 0, total: 0 };
   const prioCount = counts.high + counts.medium;
-  $('clueCountBadge').textContent = isEn
-    ? `${prioCount} priority / ${counts.total}`
-    : `${prioCount} öncelikli / ${counts.total}`;
+  $('clueCountBadge').textContent = String(prioCount);
+  if ($('tabBtnFindings')) {
+    $('tabBtnFindings').title = isEn
+      ? `${prioCount} prioritized / ${counts.total} total findings`
+      : `${prioCount} öncelikli / ${counts.total} toplam bulgu`;
+  }
 
   const ccEl = $('crossCheckInfo');
   if (session.crossCheckReport) {
@@ -1569,9 +1881,11 @@ function updateReportQueueButtons() {
   if (cntEl) cntEl.textContent = String(cnt);
 }
 
-function addTemporalFindingToReport(finding) {
+function addTemporalFindingToReport(finding, customNote = '') {
   if (!session || !finding) return;
   const key = `f:${finding.id}`;
+  const ann = findingAnnotations.get(finding.id);
+  const noteVal = customNote || (ann && ann.note) || '';
   if (!reportItems.some(it => it.key === key)) {
     reportItems.push({
       key,
@@ -1584,7 +1898,7 @@ function addTemporalFindingToReport(finding) {
       startSample: finding.startSampleNumber,
       endSample: finding.endSampleNumber,
       title: finding.categoryLabel,
-      note: ''
+      note: noteVal
     });
   }
   updateReportQueueButtons();
@@ -1986,10 +2300,20 @@ function renderFindingsTab() {
     btnNote.textContent = isEn ? 'Note' : 'Not';
     btnNote.onclick = e => {
       e.stopPropagation();
+      const id = `mark-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       marks.push({
+        id,
+        sourceKind: 'manual',
+        isPoint: false,
         a: item.startX,
         b: item.endX,
+        peakX: item.peakX,
+        peakY: item.peakY,
+        channelIndex: item.channelIndex,
         channel: (item.channels || [item.channelName]).join('+'),
+        channelRole: item.channelRole,
+        measuredDeviationMv: devMv,
+        positionEst: item.positionEst || null,
         startFrame: item.frameNumber,
         startSample: item.startSampleNumber,
         endFrame: item.frameNumber,
@@ -1999,18 +2323,22 @@ function renderFindingsTab() {
         note: `${item.channelName} ${fPref}${item.frameNumber} #${item.startSampleNumber}-${item.endSampleNumber}: ${devMv.toFixed(0)} mV`
       });
       renderMarksTable();
+      renderMarksPopover();
       plotDirty = true;
     };
 
+    const inRpt = isItemInReport(item);
     const btnRpt = document.createElement('button');
-    btnRpt.className = 'sm';
+    btnRpt.className = inRpt ? 'sm active-mode' : 'sm';
     btnRpt.style.marginLeft = '4px';
-    btnRpt.textContent = isEn ? '+ Report' : '+ Rapor';
-    btnRpt.title = isEn ? 'Add this inspection zone to the PDF report queue' : 'Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle';
+    btnRpt.textContent = inRpt ? (isEn ? '✓ Added' : '✓ Raporda') : (isEn ? '+ Report' : '+ Rapor');
+    btnRpt.title = isEn ? 'Add or remove this inspection zone in PDF report queue' : 'Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle/çıkar';
     btnRpt.onclick = e => {
       e.stopPropagation();
-      addTemporalFindingToReport(item);
-      btnRpt.textContent = isEn ? '✓ Added' : '✓ Eklendi';
+      syncItemReportState(item, !isItemInReport(item));
+      const nowQueued = isItemInReport(item);
+      btnRpt.textContent = nowQueued ? (isEn ? '✓ Added' : '✓ Raporda') : (isEn ? '+ Report' : '+ Rapor');
+      btnRpt.className = nowQueued ? 'sm active-mode' : 'sm';
     };
 
     const btnDet = document.createElement('button');
@@ -2158,15 +2486,7 @@ function renderMarksTable() {
     btnDel.className = 'sm';
     btnDel.style.marginLeft = '4px';
     btnDel.textContent = isEn ? 'Delete' : 'Sil';
-    btnDel.onclick = async () => {
-      marks.splice(i, 1);
-      renderMarksTable();
-      if (activeTab === 'review') {
-        await runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
-      } else {
-        plotDirty = true;
-      }
-    };
+    btnDel.onclick = () => deleteManualMarkById(m.id);
     td.append(btnGo, btnDel);
   }
 
@@ -2574,9 +2894,14 @@ function attachCustomPlotMouseInteractions(plotEl) {
       return;
     }
 
-    if (!showCluePins || !activeBandList.length) return;
     const clickX = view[0] + geo.ux * (view[1] - view[0]);
-    const tolX = (view[1] - view[0]) * 0.006;
+    const tolX = (view[1] - view[0]) * 0.008;
+    const matchedMark = marks.find(m => clickX >= m.a - tolX && clickX <= m.b + tolX);
+    if (matchedMark) {
+      showCandidateCard(matchedMark);
+      return;
+    }
+    if (!showCluePins || !activeBandList.length) return;
     const matchedBand = activeBandList.find(b => clickX >= b.startX - tolX && clickX <= b.endX + tolX);
     if (matchedBand) {
       await zoomToFinding(matchedBand);
@@ -2751,7 +3076,11 @@ function ensurePlotListeners() {
 
     if (pt.customdata && pt.customdata.isCluePin) {
       suppressPlotClickUntil = Date.now() + 180;
-      await zoomToFinding(pt.customdata.candidate);
+      if (pt.customdata.isManualMark) {
+        showCandidateCard(pt.customdata.candidate);
+      } else {
+        await zoomToFinding(pt.customdata.candidate);
+      }
       return;
     }
 
@@ -2782,30 +3111,21 @@ function getCurrentProductConfigFromDom() {
   const rawSerial = $('reportSerialInput') ? $('reportSerialInput').value.trim() : '';
   const defaultSerial = session && session.recording ? session.recording.name.replace(/\.[^.]+$/, '') : '';
   return {
-    presetId: 'custom',
-    family: 'Genel',
     productModel: '',
     serialNumber: rawSerial || defaultSerial,
     strokeMm: parseOptionalPositiveNum(committedStrokeRaw),
     vMinV: null,
     vMaxV: null,
     fullScaleV: null,
-    strokeReversed: Boolean($('prodStrokeReversed') && $('prodStrokeReversed').checked),
-    resistanceKOhm: null,
+    strokeReversed: false,
     toleranceMv: parseOptionalPositiveNum(committedTolRaw)
   };
 }
 
 function getCurrentScannerOptionsFromDom() {
-  const mode = $('scanModeSelect').value || 'balanced';
+  const mode = ($('scanModeSelect') && $('scanModeSelect').value) || 'balanced';
   const preset = SENSITIVITY_PRESETS[mode] || SENSITIVITY_PRESETS.balanced;
-  return {
-    ...preset,
-    spikeMinMv: Math.max(20, Number($('scanSpikeMv').value) || preset.spikeMinMv),
-    stepMinMv: Math.max(40, Number($('scanDropoutMv').value) || preset.stepMinMv),
-    thickMinMv: Math.max(40, Number($('scanInstabMv').value) || preset.thickMinMv),
-    sustainedRippleMinMv: Math.max(40, Number($('scanSustainedMv').value) || preset.sustainedRippleMinMv)
-  };
+  return { ...preset };
 }
 
 async function loadRecording(recording) {
@@ -2814,7 +3134,6 @@ async function loadRecording(recording) {
     companion = await getSampleFrame1Companion();
   }
 
-  const chosenBlockSize = Number($('blockSizeSelect').value) || 64;
   const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
 
   if ($('reportSerialInput')) {
@@ -2823,7 +3142,7 @@ async function loadRecording(recording) {
 
   session = createRecordingSession(recording, {
     companionCsvRecording: companion,
-    blockSize: chosenBlockSize,
+    blockSize: FIXED_BLOCK_SIZE,
     scannerOptions: getCurrentScannerOptionsFromDom(),
     productConfig: getCurrentProductConfigFromDom(),
     referenceProfile: activeRef,
@@ -2836,6 +3155,7 @@ async function loadRecording(recording) {
   strokeClusterFilterIds = null;
   activeSpatialGroupId = null;
   reportItems = [];
+  findingAnnotations.clear();
   expandedDetailIds.clear();
   updateReportQueueButtons();
   showCandidateCard(null);
@@ -2847,10 +3167,11 @@ async function loadRecording(recording) {
   $('roleCh1').value = 'auto';
   $('roleCh2').value = 'auto';
 
-  initCalibrationControls();
+  updateConversionStatusSummary();
   updateMetadataAndHeader();
   renderFlagsTable();
   renderMarksTable();
+  renderMarksPopover();
   renderFindingsTab();
   updateCursorReadout();
 
@@ -2939,12 +3260,16 @@ export async function initApp() {
     if (session) {
       session.setLanguage(appLang);
       if (selectedCandidate) {
-        selectedCandidate = getAllFindings().find(x => x.id === selectedCandidate.id) || selectedCandidate;
+        selectedCandidate =
+          getAllFindings().find(x => x.id === selectedCandidate.id) ||
+          marks.find(m => m.id === selectedCandidate.id) ||
+          selectedCandidate;
       }
-      syncCalibrationReadout();
+      updateConversionStatusSummary();
       updateMetadataAndHeader();
       renderFlagsTable();
       renderMarksTable();
+      renderMarksPopover();
       renderFindingsTab();
       updateCursorReadout();
       showCandidateCard(selectedCandidate);
@@ -3013,8 +3338,6 @@ export async function initApp() {
       session.setChannelRole(0, r1 === 'auto' ? null : r1);
       session.setChannelRole(1, r2 === 'auto' ? null : r2);
 
-      const newBlock = Number($('blockSizeSelect').value) || 64;
-      session.setBlockSize(newBlock);
       session.setProductConfig(getCurrentProductConfigFromDom());
       const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
       session.setReferenceProfile(activeRef);
@@ -3043,9 +3366,8 @@ export async function initApp() {
     if (session) {
       $('roleCh1').value = 'auto';
       $('roleCh2').value = 'auto';
-      session.resetCalibrationOverride();
       await applyAllSettingsFromModal();
-      syncCalibrationReadout();
+      updateConversionStatusSummary();
     }
     await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, syncHelp: true, force: true });
   };
@@ -3139,7 +3461,7 @@ export async function initApp() {
           : parseCSV(await f.text(), f.name, { isDemo: false });
         const cfg = getCurrentProductConfigFromDom();
         const tmpSession = createRecordingSession(rec, {
-          blockSize: Number($('blockSizeSelect').value) || 64,
+          blockSize: FIXED_BLOCK_SIZE,
           scannerOptions: getCurrentScannerOptionsFromDom(),
           productConfig: cfg,
           lang: appLang
@@ -3160,8 +3482,9 @@ export async function initApp() {
       renderRefProfileOptions(prof.id);
       if (session) {
         session.setReferenceProfile(prof);
-        renderFindingsTab();
         updateMetadataAndHeader();
+        renderFindingsTab();
+        await refreshPlotPreservingViewport();
       }
       persistSettings();
     } catch (err) {
@@ -3170,6 +3493,29 @@ export async function initApp() {
       e.target.value = '';
     }
   };
+
+  if ($('renameRefProfileBtn')) {
+    $('renameRefProfileBtn').onclick = () => {
+      const selId = $('refProfileSelect').value;
+      const prof = savedRefProfiles.find(p => p.id === selId);
+      if (!prof) return;
+      const nextName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
+      if (!nextName) {
+        if ($('refProfileNameInput')) $('refProfileNameInput').focus();
+        return;
+      }
+      prof.name = nextName;
+      if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
+      renderRefProfileOptions(prof.id);
+      if (session) {
+        session.setReferenceProfile(prof);
+        updateMetadataAndHeader();
+        renderFindingsTab();
+        void refreshPlotPreservingViewport();
+      }
+      persistSettings();
+    };
+  }
 
   $('exportRefProfileBtn').onclick = () => {
     const selId = $('refProfileSelect').value;
@@ -3190,7 +3536,9 @@ export async function initApp() {
     renderRefProfileOptions('');
     if (session) {
       session.setReferenceProfile(null);
+      updateMetadataAndHeader();
       renderFindingsTab();
+      await refreshPlotPreservingViewport();
     }
     persistSettings();
   };
@@ -3200,51 +3548,59 @@ export async function initApp() {
     if (session) {
       const prof = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
       session.setReferenceProfile(prof);
+      updateMetadataAndHeader();
       renderFindingsTab();
+      await refreshPlotPreservingViewport();
     }
     persistSettings();
   };
 
-  // Scan mode preset updates manual default fields smoothly inside Settings
-  $('scanModeSelect').onchange = () => {
-    const preset = SENSITIVITY_PRESETS[$('scanModeSelect').value] || SENSITIVITY_PRESETS.balanced;
-    $('scanSpikeMv').value = String(preset.spikeMinMv);
-    $('scanDropoutMv').value = String(preset.stepMinMv);
-    $('scanInstabMv').value = String(preset.thickMinMv);
-    $('scanSustainedMv').value = String(preset.sustainedRippleMinMv);
+  // Subbar Auto Sensitivity Preset Live Update (active when Tol mV is unset)
+  $('scanModeSelect').onchange = async () => {
+    if (session) {
+      session.updateScannerOptions(getCurrentScannerOptionsFromDom());
+      currentClueCursorIndex = -1;
+      updateMetadataAndHeader();
+      renderFindingsTab();
+      if (selectedCandidate) {
+        const refreshed = getAllFindings().find(x => x.id === selectedCandidate.id) || marks.find(m => m.id === selectedCandidate.id) || selectedCandidate;
+        showCandidateCard(refreshed);
+      }
+      await refreshPlotPreservingViewport();
+    }
+    persistSettings();
   };
 
-  // Selected Region Card Buttons
+  // Unified Selected Region Card Controls (Findings, Reference Deviations, Manual Marks)
   $('candCardCloseBtn').onclick = () => showCandidateCard(null);
   $('candCardGoFindingsBtn').onclick = () => switchTab('findings');
-  $('candCardMarkBtn').onclick = () => {
-    if (!session || !selectedCandidate) return;
-    const item = selectedCandidate;
-    const devMv = item.measuredDeviationMv ?? item.deltaMv ?? 0;
-    const fTag = appLang === 'en' ? 'F' : 'K';
-    marks.push({
-      a: item.startX,
-      b: item.endX,
-      channel: (item.channels || [item.channelName]).join('+'),
-      startFrame: item.frameNumber,
-      startSample: item.startSampleNumber,
-      endFrame: item.frameNumber,
-      endSample: item.endSampleNumber,
-      axisType: 'nominal_time_s',
-      verdict: `${t().options.markVerdict['İnceleme Adayı']} (${item.categoryLabel})`,
-      note: `${item.channelName} ${fTag}${item.frameNumber} #${item.peakSampleNumber}: ${devMv.toFixed(0)} mV`
-    });
-    renderMarksTable();
-    void runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
-  };
+  if ($('candCardVerdictSelect')) {
+    $('candCardVerdictSelect').onchange = () => {
+      if (!selectedCandidate) return;
+      const curNote = $('candCardNoteInput') ? $('candCardNoteInput').value : '';
+      setItemNoteAndVerdict(selectedCandidate, $('candCardVerdictSelect').value, curNote);
+    };
+  }
+  if ($('candCardNoteInput')) {
+    const syncCardNote = () => {
+      if (!selectedCandidate) return;
+      const curVerdict = $('candCardVerdictSelect') ? $('candCardVerdictSelect').value : 'İnceleme Adayı';
+      setItemNoteAndVerdict(selectedCandidate, curVerdict, $('candCardNoteInput').value);
+    };
+    $('candCardNoteInput').addEventListener('input', syncCardNote);
+    $('candCardNoteInput').addEventListener('change', syncCardNote);
+  }
   $('candCardAddReportBtn').onclick = () => {
     if (!session || !selectedCandidate) return;
-    addTemporalFindingToReport(selectedCandidate);
-    $('candCardAddReportBtn').textContent = t().candCardAddReportDone;
-    setTimeout(() => {
-      $('candCardAddReportBtn').textContent = t().candCardAddReportBtn;
-    }, 1200);
+    syncItemReportState(selectedCandidate, !isItemInReport(selectedCandidate));
+    showCandidateCard(selectedCandidate);
   };
+  if ($('candCardDeleteMarkBtn')) {
+    $('candCardDeleteMarkBtn').onclick = () => {
+      if (!selectedCandidate || selectedCandidate.sourceKind !== 'manual') return;
+      deleteManualMarkById(selectedCandidate.id);
+    };
+  }
 
   // File Input & Drag-and-Drop
   $('file').onchange = e => handleUserFile(e.target.files[0]);
@@ -3366,31 +3722,6 @@ export async function initApp() {
     );
   };
 
-  // Manual Calibration Controls in Settings Modal
-  $('calGroup').onchange = syncCalibrationReadout;
-  $('calApply').onclick = async () => {
-    if (!session) return;
-    const key = $('calGroup').value;
-    const step = Number($('calStep').value);
-    const zero = Number($('calZero').value);
-    if (!session.setCalibrationOverride(key, step, zero)) return;
-    syncCalibrationReadout();
-    updateMetadataAndHeader();
-    renderFlagsTable();
-    renderFindingsTab();
-    await refreshPlotPreservingViewport();
-  };
-  $('calReset').onclick = async () => {
-    if (!session) return;
-    const key = $('calGroup').value;
-    session.resetCalibrationOverride(key);
-    syncCalibrationReadout();
-    updateMetadataAndHeader();
-    renderFlagsTable();
-    renderFindingsTab();
-    await refreshPlotPreservingViewport();
-  };
-
   // Companion CSV Cross-Check Input in Tab 3
   $('csvCheckFile').onchange = async e => {
     const f = e.target.files[0];
@@ -3399,7 +3730,7 @@ export async function initApp() {
       $('err').textContent = '';
       const csvRec = parseCSV(await f.text(), f.name, { isDemo: false });
       session.setCompanionCSV(csvRec);
-      syncCalibrationReadout();
+      updateConversionStatusSummary();
       updateMetadataAndHeader();
       renderFindingsTab();
       await refreshPlotPreservingViewport();
@@ -3409,8 +3740,56 @@ export async function initApp() {
     }
   };
 
-  // Marking & Annotations
+  // Unified Marking & Annotations (Point if 1 cursor, Interval if A&B, Visible View if none; syncs plot + report + list)
+  const prepareMarkTarget = () => {
+    const isEn = appLang === 'en';
+    if (cursorA && cursorB) {
+      const first = cursorA.nominalTimeSec <= cursorB.nominalTimeSec ? cursorA : cursorB;
+      const second = first === cursorA ? cursorB : cursorA;
+      pendingMarkTarget = {
+        a: first.nominalTimeSec,
+        b: second.nominalTimeSec,
+        isPoint: Math.abs(second.nominalTimeSec - first.nominalTimeSec) < 1e-9,
+        peakX: first.nominalTimeSec,
+        peakY: first.voltageV,
+        channelIndex: first.channelIndex,
+        channel: first.channelIndex === second.channelIndex ? first.channelName : 'CH1+CH2'
+      };
+      if ($('markTargetBadge')) $('markTargetBadge').textContent = isEn ? 'Cursor A–B Span' : 'A–B İmleç Aralığı';
+    } else if (cursorA || cursorB) {
+      const c = cursorA || cursorB;
+      const tag = cursorA ? 'A' : 'B';
+      pendingMarkTarget = {
+        a: c.nominalTimeSec,
+        b: c.nominalTimeSec,
+        isPoint: true,
+        peakX: c.nominalTimeSec,
+        peakY: c.voltageV,
+        channelIndex: c.channelIndex,
+        channel: c.channelName
+      };
+      if ($('markTargetBadge')) $('markTargetBadge').textContent = isEn ? `Single Point (${tag})` : `Tek Nokta (${tag})`;
+    } else {
+      const midX = (view[0] + view[1]) * 0.5;
+      const locMid = session ? locateByNominalX(session.windows, midX) : null;
+      const noiseCh = session && normalizeChannelRole(session.effectiveRoles[0]) === CHANNEL_ROLES.NOISE ? 0 : 1;
+      const midPt = session && locMid ? session.inspectPoint(noiseCh, locMid.frameIndex, locMid.sampleIndex) : null;
+      pendingMarkTarget = {
+        a: view[0],
+        b: view[1],
+        isPoint: false,
+        peakX: midX,
+        peakY: midPt ? midPt.voltageV : (yrange[0] + yrange[1]) * 0.5,
+        channelIndex: noiseCh,
+        channel: 'CH1+CH2'
+      };
+      if ($('markTargetBadge')) $('markTargetBadge').textContent = isEn ? 'Visible Graph Span' : 'Görünür Grafik Aralığı';
+    }
+  };
+
   $('mark').onclick = () => {
+    if (!session) return;
+    prepareMarkTarget();
     $('markForm').classList.toggle('open');
     if ($('markForm').classList.contains('open')) {
       $('markNoteInput').focus();
@@ -3418,7 +3797,9 @@ export async function initApp() {
     }
   };
   $('addMarkFromFindingsBtn').onclick = async () => {
+    if (!session) return;
     await switchTab('review');
+    prepareMarkTarget();
     $('markForm').classList.add('open');
     $('markNoteInput').focus();
     $('markNoteInput').select();
@@ -3428,15 +3809,49 @@ export async function initApp() {
   };
   $('markSaveBtn').onclick = async () => {
     if (!session) return;
+    if (!pendingMarkTarget) prepareMarkTarget();
+    const tgt = pendingMarkTarget;
     const note = $('markNoteInput').value.trim() || t().markNoteDefault;
     const verdictRaw = $('markVerdict').value;
     const verdict = (t().options.markVerdict && t().options.markVerdict[verdictRaw]) || verdictRaw;
-    const locStart = locateByNominalX(session.windows, view[0]);
-    const locEnd = locateByNominalX(session.windows, view[1]);
-    marks.push({
-      a: view[0],
-      b: view[1],
-      channel: 'CH1+CH2',
+    const locStart = locateByNominalX(session.windows, tgt.a);
+    const locEnd = locateByNominalX(session.windows, tgt.b);
+    const stStats = session.computeVisibleStats(tgt.channelIndex, [tgt.a, Math.max(tgt.a + 1e-6, tgt.b)], false);
+    const devMv = stStats ? stStats.deltaMv : 0;
+
+    // Optional Wiper position context for manual mark
+    let posEst = null;
+    const wIdx = normalizeChannelRole(session.effectiveRoles[0]) === CHANNEL_ROLES.WIPER
+      ? 0
+      : normalizeChannelRole(session.effectiveRoles[1]) === CHANNEL_ROLES.WIPER
+        ? 1
+        : null;
+    if (wIdx !== null && locStart) {
+      const wPt = session.inspectPoint(wIdx, locStart.frameIndex, locStart.sampleIndex);
+      if (wPt) {
+        const p = session.computeWiperPosition(wPt.voltageV, appLang);
+        if (p && p.pctStroke !== null) {
+          posEst = {
+            displayText: p.label,
+            reliabilityLabel: appLang === 'en' ? 'Observed cursor/window point' : 'Gözlenen konum noktası'
+          };
+        }
+      }
+    }
+
+    const newMark = {
+      id: `mark-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sourceKind: 'manual',
+      isPoint: Boolean(tgt.isPoint),
+      a: tgt.a,
+      b: tgt.b,
+      peakX: tgt.peakX,
+      peakY: tgt.peakY,
+      channelIndex: tgt.channelIndex,
+      channel: tgt.channel || 'CH1+CH2',
+      channelRole: normalizeChannelRole(session.effectiveRoles[tgt.channelIndex]),
+      measuredDeviationMv: devMv,
+      positionEst: posEst,
       startFrame: locStart ? locStart.frameNumber : '',
       startSample: locStart ? locStart.sampleNumber : '',
       endFrame: locEnd ? locEnd.frameNumber : '',
@@ -3444,15 +3859,56 @@ export async function initApp() {
       axisType: 'nominal_time_s',
       verdict,
       note
-    });
+    };
+    marks.push(newMark);
+    if ($('markIncludeReport') && $('markIncludeReport').checked) {
+      syncItemReportState(newMark, true);
+    }
     $('markForm').classList.remove('open');
     renderMarksTable();
+    renderMarksPopover();
     if (activeTab === 'review') {
-      await runWithPlotLock(() => Plotly.relayout('plot', { shapes: buildShapes() }));
+      await runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
     } else {
       plotDirty = true;
     }
   };
+
+  // Manual Marks Popover Drawer right on Review Subbar (inspect / jump / toggle report / delete / clear all)
+  const marksMenuBtn = $('marksMenuBtn');
+  const marksPopover = $('marksPopover');
+  if (marksMenuBtn && marksPopover) {
+    marksMenuBtn.onclick = e => {
+      e.stopPropagation();
+      renderMarksPopover();
+      const next = !marksPopover.classList.contains('open');
+      marksPopover.classList.toggle('open', next);
+      marksMenuBtn.setAttribute('aria-expanded', String(next));
+    };
+    document.addEventListener('click', e => {
+      if (marksPopover.classList.contains('open') && !e.target.closest('.marks-dropdown-wrap')) {
+        marksPopover.classList.remove('open');
+        marksMenuBtn.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+  if ($('marksClearAllBtn')) {
+    $('marksClearAllBtn').onclick = () => {
+      marks = [];
+      reportItems = reportItems.filter(it => !String(it.key || '').startsWith('mark:'));
+      if (selectedCandidate && selectedCandidate.sourceKind === 'manual') {
+        showCandidateCard(null);
+      }
+      updateReportQueueButtons();
+      renderMarksTable();
+      renderMarksPopover();
+      if (activeTab === 'review') {
+        void runWithPlotLock(() => Plotly.react('plot', buildTraces(), buildPlotLayout(), PLOTLY_CONFIG));
+      } else {
+        plotDirty = true;
+      }
+    };
+  }
 
   // CSV Exports
   const triggerNotesExport = () => {
@@ -3524,8 +3980,15 @@ export async function initApp() {
     try {
       $('err').textContent = '';
       const baseName = session.recording.name.replace(/\.[^.]+$/, '');
+      const ann = selectedCandidate ? getItemNoteAndVerdict(selectedCandidate) : null;
       const selMark =
         marks.find(m => selectedCandidate && m.a <= selectedCandidate.endX && m.b >= selectedCandidate.startX) || null;
+      const evNote =
+        ann && ann.note
+          ? `${ann.verdict}: ${ann.note}`
+          : selMark
+            ? `${selMark.verdict}: ${selMark.note}`
+            : '';
       const model = buildEvidenceModel(session, {
         scope,
         selectedFinding: scope === 'selected' ? selectedCandidate : null,
@@ -3533,7 +3996,7 @@ export async function initApp() {
         lowerMode,
         cursorA,
         cursorB,
-        userNote: selMark ? `${selMark.verdict}: ${selMark.note}` : '',
+        userNote: evNote,
         lang: appLang
       });
 
@@ -3611,6 +4074,8 @@ export async function initApp() {
         rm.onclick = () => {
           reportItems.splice(idx, 1);
           updateReportQueueButtons();
+          renderMarksPopover();
+          if (selectedCandidate) showCandidateCard(selectedCandidate);
           renderReportModalContent();
         };
         top.append(title, rm);
@@ -3678,6 +4143,8 @@ export async function initApp() {
   };
   $('reportClearItemsBtn').onclick = () => {
     reportItems = [];
+    renderMarksPopover();
+    if (selectedCandidate) showCandidateCard(selectedCandidate);
     renderReportModalContent();
   };
   $('reportGeneratePdfBtn').onclick = async () => {

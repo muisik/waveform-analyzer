@@ -129,7 +129,9 @@ export function getCategoryLabelText(category, subVariant = null, lang = 'tr') {
       repeated_noise_burst: 'Tekrarlayan Noise Kümesi',
       prolonged_instability: 'Sürekli / Uzamış Noise Yükselmesi',
       sustained_high_ripple: 'Sürekli Yüksek Gerilim Dalgalanması',
-      sustained_quant: 'Sürekli Kuantalama / Taban Kalınlığı (1–2 LSB)'
+      sustained_quant: 'Sürekli Kuantalama / Taban Kalınlığı (1–2 LSB)',
+      tolerance_exceedance: 'Tolerans Üstü Sapma (Tol mV)',
+      reference_deviation: 'Referans Profilinden Ayrışma'
     },
     en: {
       adc_saturation: 'ADC Measurement Rail / Clipping Limit',
@@ -143,7 +145,9 @@ export function getCategoryLabelText(category, subVariant = null, lang = 'tr') {
       repeated_noise_burst: 'Repeated Noise Burst Cluster',
       prolonged_instability: 'Prolonged / Sustained Noise Elevation',
       sustained_high_ripple: 'Sustained Elevated Voltage Ripple',
-      sustained_quant: 'Continuous Quantization / Baseline Thickness (1–2 LSB)'
+      sustained_quant: 'Continuous Quantization / Baseline Thickness (1–2 LSB)',
+      tolerance_exceedance: 'Above Tolerance Threshold (Tol mV)',
+      reference_deviation: 'Deviation vs Healthy Reference'
     }
   };
   const key = subVariant && table[l][subVariant] ? subVariant : category;
@@ -208,57 +212,6 @@ export function getLowerModeMeta(mode, lang = 'tr') {
           lineLabel: 'Outlier farkı (Min–Max − P5–P95)',
           markerLabel: 'Çift orta-nokta sıçraması',
           traceYTitle: 'Outlier / Darbe Farkı (mV)'
-        };
-  }
-  if (mode === 'pair_spread') {
-    return l === 'en'
-      ? {
-          yAxisTitle: 'Pair Spread (mV)',
-          caption: 'Intra-Pair Diff |V[2k]−V[2k+1]| (mV — diagnostic view)',
-          lineLabel: 'Max intra-pair diff |V[2k]−V[2k+1]|',
-          markerLabel: 'Pair midpoint jump',
-          traceYTitle: 'Pair Envelope & Step (mV)'
-        }
-      : {
-          yAxisTitle: 'Çift Farkı (mV)',
-          caption: 'Çift-İçi Fark |V[2k]−V[2k+1]| (mV — tanısal gözlem)',
-          lineLabel: 'Maks. çift içi fark |V[2k]−V[2k+1]|',
-          markerLabel: 'Çift orta-nokta sıçraması',
-          traceYTitle: 'Çift Zarfı & Adım (mV)'
-        };
-  }
-  if (mode === 'sample_residual') {
-    return l === 'en'
-      ? {
-          yAxisTitle: 'Residual r_j (mV)',
-          caption: 'Per-Sample Detrended Residual r_j (mV)',
-          lineLabel: 'Per-sample trend residual r_j (mV)',
-          markerLabel: null,
-          traceYTitle: 'Trend Residual r_j (mV)'
-        }
-      : {
-          yAxisTitle: 'Residual r_j (mV)',
-          caption: 'Nokta Bazlı Trend Sapması r_j (mV)',
-          lineLabel: 'Nokta bazlı trend sapması r_j (mV)',
-          markerLabel: null,
-          traceYTitle: 'Trendden Sapma r_j (mV)'
-        };
-  }
-  if (mode === 'velocity') {
-    return l === 'en'
-      ? {
-          yAxisTitle: 'Slope (V/nom.s)',
-          caption: 'Nominal Voltage Slope dV/dt (V/nom.s — not physical velocity)',
-          lineLabel: 'Nominal voltage slope dV/dt (V/nom.s)',
-          markerLabel: null,
-          traceYTitle: 'Nominal Slope (V/nom.s)'
-        }
-      : {
-          yAxisTitle: 'Eğim (V/nom.s)',
-          caption: 'Nominal Gerilim Eğimi dV/dt (V/nominal s — fiziksel hız değildir)',
-          lineLabel: 'Nominal gerilim eğimi dV/dt (V/nom.s)',
-          markerLabel: null,
-          traceYTitle: 'Nominal Eğim (V/nom.s)'
         };
   }
   return l === 'en'
@@ -588,6 +541,16 @@ export function formatFindingReasonText(meta, lang = 'tr') {
       ? `P5–P95 spread remained elevated at ${meta.macroSpread.toFixed(0)} mV across a 256-sample macro window (${meta.macroRatio.toFixed(2)}× baseline, min–max ${meta.rawPpMv.toFixed(0)} mV).`
       : `256 örnekli makropencerede P5–P95 dalgalanma ${meta.macroSpread.toFixed(0)} mV (${meta.macroRatio.toFixed(2)}× taban, min–max ${meta.rawPpMv.toFixed(0)} mV) seviyesinde kaldı.`;
   }
+  if (meta.kind === 'tolerance_exceedance') {
+    return l === 'en'
+      ? `Measured excursion reached ${meta.devMv.toFixed(0)} mV (P5–P95 ${meta.spreadMv.toFixed(0)} mV), exceeding user tolerance threshold ${meta.tolMv.toFixed(0)} mV (${meta.ratio.toFixed(2)}×).`
+      : `Ölçülen salınım ${meta.devMv.toFixed(0)} mV (P5–P95 ${meta.spreadMv.toFixed(0)} mV) ile belirlenen ${meta.tolMv.toFixed(0)} mV tolerans eşiğini aştı (${meta.ratio.toFixed(2)}×).`;
+  }
+  if (meta.kind === 'reference_deviation') {
+    return l === 'en'
+      ? `Local P5–P95 fluctuation reached ${meta.spreadMv.toFixed(0)} mV (${meta.ratio.toFixed(2)}× healthy reference ${meta.refName ? '"' + meta.refName + '" ' : ''}${meta.refBaselineMv.toFixed(0)} mV, peak-to-peak ${meta.ppMv.toFixed(0)} mV).`
+      : `Yerel P5–P95 dalgalanma ${meta.spreadMv.toFixed(0)} mV ile sağlam referans ${meta.refName ? '"' + meta.refName + '" ' : ''}(${meta.refBaselineMv.toFixed(0)} mV) seviyesinin ${meta.ratio.toFixed(2)}× üzerine çıktı (P-P ${meta.ppMv.toFixed(0)} mV).`;
+  }
   if (meta.kind === 'sustained_high_ripple') {
     const strokeNote =
       meta.longStrokeWiper
@@ -777,13 +740,17 @@ export const UI_I18N = Object.freeze({
     demoTitle: 'Örnek kayıt seçimi',
     demoWorkOpt: '— Çalışma Dosyası —',
     prodQuickLabel: 'Strok:',
-    strokeQuickTitle: 'Etkin ölçüm stroku L (mm) — değiştirdikten sonra ✓ ile onaylayın',
-    strokeConfirmTitle: 'Strok değerini onayla (Enter)',
+    strokeQuickTitle: 'Etkin ölçüm stroku L (mm) — değiştirdikten sonra Set veya Enter ile uygulayın',
+    strokeSetBtnTitle: 'Strok değerini uygula (Enter)',
+    strokeCommittedTitle: 'Strok değeri aktif (değiştirince Set belirecek)',
     tolQuickLabel: 'Tol:',
-    tolQuickTitle: 'İsteğe bağlı teknik tolerans (mV — Katman C) — değiştirdikten sonra ✓ ile onaylayın',
-    tolConfirmTitle: 'Tolerans değerini onayla (Enter)',
+    tolQuickTitle: 'Teknik tolerans eşiği (mV) — girildiğinde bulgular doğrudan bu eşiğe göre çıkarılır',
+    tolSetBtnTitle: 'Tolerans eşiğini uygula (Enter)',
+    tolCommittedTitle: 'Tolerans eşiği aktif',
+    scanModeAutoTitle: 'Tolerans girilmediğinde otomatik adaptif hassasiyet',
+    scanModeTolActiveTitle: 'Tolerans (mV) girildiği için eşik doğrudan Tol değerine göre çalışır',
     openSettingsBtn: '⚙ Ayarlar',
-    openSettingsTitle: 'Görünüm, kanal rolleri, ürün profili, adaptif tarama ve kalibrasyon ayarları',
+    openSettingsTitle: 'Kanal rolleri ve sağlam referans profilleri',
     openHelpBtn: '📖 Kılavuz / Help',
     openHelpTitle: 'Uygulama Kullanım ve Osiloskop Ölçüm Kılavuzu (TR / EN)',
     fullscreenOn: '⛶ Tam ekrandan çık',
@@ -820,7 +787,10 @@ export const UI_I18N = Object.freeze({
     nextClueBtn: 'Bulgu ▶',
     nextClueTitle: 'Sonraki öncelikli inceleme bölgesine git',
     markBtn: '📌 İşaretle',
-    markTitle: 'Görünür aralığı inceleme notu olarak işaretle',
+    markTitle: 'Seçili imleç/aralığı sarı işaret olarak ekle (not & rapor ile birlikte)',
+    marksBtnPrefix: '📌 İşaretler',
+    marksBtnTitle: 'Koyulan manuel işaretleri görüntüle, konuma git veya temizle',
+    marksClearAllBtn: 'Tümünü Temizle',
     exportMenuBtn: '📤 Dışa Aktar ▾',
     exportMenuTitle: 'Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar',
     exportVisiblePngBtn: '🖼 Görünür Aralığı PNG Kaydet',
@@ -839,9 +809,10 @@ export const UI_I18N = Object.freeze({
     markSaveBtn: 'Kaydet',
     markCancelBtn: 'İptal',
     hoverDefault: 'Fareyle sinyal üzerinde gezerek örnek değerini okuyun.',
-    candCardMarkBtn: '📌 Notlara Ekle',
     candCardAddReportBtn: '📋 Rapora Ekle',
     candCardAddReportDone: '✓ Raporda',
+    candCardDeleteMarkBtn: '🗑 İşareti Sil',
+    candCardNotePlaceholder: 'Bu bölge için inceleme notu yazın...',
     candCardGoFindingsBtn: 'Bulgular Sekmesi',
     emptyStripText: "Kayıt açılmadı — '📂 Dosya Aç' ile .REC / .CSV seçin veya pencereye sürükleyip bırakın.",
     emptyPlotText: "İncelemek için '📂 Dosya Aç' butonunu kullanın veya .REC / .CSV dosyasını sürükleyip bırakın.",
@@ -906,33 +877,19 @@ export const UI_I18N = Object.freeze({
     thSiCursor: 'İmleç',
 
     // Settings Modal
-    settingsModalTitle: '⚙ Uygulama ve Analiz Ayarları',
-    settingsSubtitle: 'Varsayılan ayarlar ek düzenleme gerektirmeden analiz için seçilmiştir.',
+    settingsModalTitle: '⚙ Uygulama Ayarları',
+    settingsSubtitle: 'Kanal rolleri ve sağlam referans profillerini yönetin.',
     grpRoleLegend: '1. Kanal Rolleri (Noise / Cetvel Çıkışı)',
     roleCh1Label: 'CH1 Rolü',
     roleCh2Label: 'CH2 Rolü',
-    grpRefLegend: '2. Strok Yönü ve Sağlam Referans Profilleri (Katman B)',
-    prodReversedLabel: 'Strok yönünü ters çevir (Vmax → %0 · Vmin → %100)',
+    grpRefLegend: '2. Sağlam Referans Profilleri (Katman B)',
     refProfNameLabel: 'Yeni / Seçili Profil Adı',
     refProfLabel: 'Sağlam Referans Profili',
     createRefBtn: '➕ Aktif Kaydı Kaydet',
     importRefBtn: '📂 Dosyadan İçe Aktar',
+    renameRefBtn: '✏ Yeniden Adlandır',
     exportRefBtn: '💾 Dışa Aktar (.json)',
     deleteRefBtn: '🗑 Sil',
-    grpScanLegend: '3. Analiz ve Hassasiyet',
-    scanModeLabel: 'Adaptif Tarama Profili (Varsayılan: Dengeli Adaptif)',
-    blockSizeLabel: 'Alt Grafik Blok Genişliği (Görünüm için)',
-    advThreshSummary: 'İleri düzey manuel eşikler (Yalnızca uzman kullanım için)',
-    spikeMinLabel: 'Min. Ani Sıçrama (mV)',
-    dropoutMinLabel: 'Min. Seviye Kopması (mV)',
-    thickMinLabel: 'Min. Yerel Kalınlık (mV)',
-    sustainedMinLabel: 'Sürekli Dalgalanma Sınırı (mV)',
-    grpCalLegend: '4. İleri Düzey Gerilim Kalibrasyonu (.REC Grup Override)',
-    calGroupLabel: 'Kanal ve Ayar Grubu',
-    calStepLabel: 'Çözünürlük (mV/kod)',
-    calZeroLabel: '0 V Ham Kodu',
-    calApplyBtn: 'Dönüşümü Uygula',
-    calResetBtn: 'Dosya Varsayılanına Dön',
     settingsFactoryResetBtn: '↺ Fabrika Varsayılanlarına Dön',
     settingsSaveBtn: '💾 Kaydet ve Uygula',
     settingsCancelBtn: 'Kapat',
@@ -969,6 +926,8 @@ export const UI_I18N = Object.freeze({
       },
       candFilterCat: {
         all: 'Tüm Türler',
+        tolerance_exceedance: 'Tolerans Üstü Sapma',
+        reference_deviation: 'Referans Sapması',
         repeated_noise_burst: 'Tekrarlayan Noise Kümesi',
         isolated_spike: 'Ani Gerilim Sıçraması',
         sudden_dropout: 'Kontak / Seviye Basamağı',
@@ -989,16 +948,9 @@ export const UI_I18N = Object.freeze({
         unknown: 'Bilinmiyor'
       },
       scanModeSelect: {
-        balanced: 'Dengeli Adaptif Tarama (Önerilen Varsayılan)',
-        sensitive: 'Hassas Adaptif Tarama',
-        strict: 'Yalnızca Belirgin Sapmalar (Yüksek Eşik)'
-      },
-      blockSizeSelect: {
-        '16': '16 nokta',
-        '32': '32 nokta',
-        '64': '64 nokta (Varsayılan)',
-        '128': '128 nokta',
-        '256': '256 nokta'
+        balanced: 'Oto: Dengeli',
+        sensitive: 'Oto: Hassas',
+        strict: 'Oto: Yüksek Eşik'
       },
       markVerdict: {
         'İnceleme Adayı': 'İnceleme Adayı',
@@ -1026,13 +978,17 @@ export const UI_I18N = Object.freeze({
     demoTitle: 'Sample fixture selection',
     demoWorkOpt: '— Working File —',
     prodQuickLabel: 'Stroke:',
-    strokeQuickTitle: 'Effective stroke length L (mm) — click ✓ to confirm after editing',
-    strokeConfirmTitle: 'Confirm stroke value (Enter)',
+    strokeQuickTitle: 'Effective stroke length L (mm) — click Set or press Enter to apply',
+    strokeSetBtnTitle: 'Apply stroke length (Enter)',
+    strokeCommittedTitle: 'Stroke length active (edit to reveal Set)',
     tolQuickLabel: 'Tol:',
-    tolQuickTitle: 'Optional technical tolerance (mV — Layer C) — click ✓ to confirm after editing',
-    tolConfirmTitle: 'Confirm tolerance value (Enter)',
+    tolQuickTitle: 'Technical tolerance threshold (mV) — findings follow this threshold directly when set',
+    tolSetBtnTitle: 'Apply tolerance threshold (Enter)',
+    tolCommittedTitle: 'Tolerance threshold active',
+    scanModeAutoTitle: 'Auto adaptive sensitivity when Tolerance is unset',
+    scanModeTolActiveTitle: 'Direct Tol (mV) threshold overrides adaptive sensitivity',
     openSettingsBtn: '⚙ Settings',
-    openSettingsTitle: 'View, channel roles, product profile, adaptive scanning, and calibration settings',
+    openSettingsTitle: 'Channel roles and healthy reference profiles',
     openHelpBtn: '📖 Manual / Help',
     openHelpTitle: 'Application User Manual & Oscilloscope Measurement Guide (TR / EN)',
     fullscreenOn: '⛶ Exit Fullscreen',
@@ -1069,7 +1025,10 @@ export const UI_I18N = Object.freeze({
     nextClueBtn: 'Finding ▶',
     nextClueTitle: 'Jump to next prioritized inspection zone',
     markBtn: '📌 Mark',
-    markTitle: 'Bookmark visible range with an inspection note',
+    markTitle: 'Mark selected cursor/range on graph (synced with note & report)',
+    marksBtnPrefix: '📌 Marks',
+    marksBtnTitle: 'View, jump to, toggle, or clear manual inspection marks',
+    marksClearAllBtn: 'Clear All',
     exportMenuBtn: '📤 Export ▾',
     exportMenuTitle: 'Export graph or selected zone as high-DPI PNG / PDF evidence',
     exportVisiblePngBtn: '🖼 Save Visible Range PNG',
@@ -1088,9 +1047,10 @@ export const UI_I18N = Object.freeze({
     markSaveBtn: 'Save',
     markCancelBtn: 'Cancel',
     hoverDefault: 'Hover over a trace to inspect exact sample value.',
-    candCardMarkBtn: '📌 Add to Notes',
     candCardAddReportBtn: '📋 Add to Report',
     candCardAddReportDone: '✓ Queued',
+    candCardDeleteMarkBtn: '🗑 Delete Mark',
+    candCardNotePlaceholder: 'Enter note for this region...',
     candCardGoFindingsBtn: 'Findings Tab',
     emptyStripText: "No recording loaded — click '📂 Open File' for .REC / .CSV or drag & drop here.",
     emptyPlotText: "Use '📂 Open File' or drag & drop a .REC / .CSV recording to begin.",
@@ -1155,33 +1115,19 @@ export const UI_I18N = Object.freeze({
     thSiCursor: 'Cursor',
 
     // Settings Modal
-    settingsModalTitle: '⚙ Application & Analysis Settings',
-    settingsSubtitle: 'Default adaptive settings work out of the box without manual tuning.',
+    settingsModalTitle: '⚙ Application Settings',
+    settingsSubtitle: 'Configure channel roles and manage healthy reference profiles.',
     grpRoleLegend: '1. Channel Roles (Noise Monitor / Position Output)',
     roleCh1Label: 'CH1 Role',
     roleCh2Label: 'CH2 Role',
-    grpRefLegend: '2. Stroke Polarity & Healthy Reference Profiles (Layer B)',
-    prodReversedLabel: 'Reverse stroke polarity (Vmax → 0% · Vmin → 100%)',
+    grpRefLegend: '2. Healthy Reference Profiles (Layer B)',
     refProfNameLabel: 'New / Selected Profile Name',
     refProfLabel: 'Healthy Reference Profile',
     createRefBtn: '➕ Save Active Recording',
     importRefBtn: '📂 Import File',
+    renameRefBtn: '✏ Rename',
     exportRefBtn: '💾 Export (.json)',
     deleteRefBtn: '🗑 Delete',
-    grpScanLegend: '3. Analysis & Sensitivity',
-    scanModeLabel: 'Adaptive Scan Profile (Default: Balanced Adaptive)',
-    blockSizeLabel: 'Lower Plot Block Size (Display)',
-    advThreshSummary: 'Advanced manual thresholds (Expert override)',
-    spikeMinLabel: 'Min. Spike / Impulse (mV)',
-    dropoutMinLabel: 'Min. Contact Step (mV)',
-    thickMinLabel: 'Min. Local Thickness (mV)',
-    sustainedMinLabel: 'Sustained Ripple Limit (mV)',
-    grpCalLegend: '4. Advanced Voltage Calibration (.REC Group Override)',
-    calGroupLabel: 'Channel & Setting Group',
-    calStepLabel: 'Resolution (mV/code)',
-    calZeroLabel: '0 V Raw Code',
-    calApplyBtn: 'Apply Override',
-    calResetBtn: 'Reset to File Default',
     settingsFactoryResetBtn: '↺ Factory Reset Defaults',
     settingsSaveBtn: '💾 Save & Apply',
     settingsCancelBtn: 'Close',
@@ -1218,6 +1164,8 @@ export const UI_I18N = Object.freeze({
       },
       candFilterCat: {
         all: 'All Types',
+        tolerance_exceedance: 'Above Tolerance (Tol mV)',
+        reference_deviation: 'Healthy Reference Deviation',
         repeated_noise_burst: 'Repeated Noise Burst Cluster',
         isolated_spike: 'Sharp Voltage Spike',
         sudden_dropout: 'Contact / Level Step',
@@ -1238,16 +1186,9 @@ export const UI_I18N = Object.freeze({
         unknown: 'Unknown'
       },
       scanModeSelect: {
-        balanced: 'Balanced Adaptive Scan (Recommended Default)',
-        sensitive: 'Sensitive Adaptive Scan',
-        strict: 'Pronounced Deviations Only (High Threshold)'
-      },
-      blockSizeSelect: {
-        '16': '16 samples',
-        '32': '32 samples',
-        '64': '64 samples (Default)',
-        '128': '128 samples',
-        '256': '256 samples'
+        balanced: 'Auto: Balanced',
+        sensitive: 'Auto: Sensitive',
+        strict: 'Auto: Strict'
       },
       markVerdict: {
         'İnceleme Adayı': 'Inspection Candidate',

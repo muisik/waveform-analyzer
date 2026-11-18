@@ -115,7 +115,7 @@ function buildProductSummaryStrings(session, lang = 'tr') {
   const prov = session.candidateScan ? session.candidateScan.provisionalRange : null;
   const resolved = resolveVoltageSpanConfig(cfg, prov);
 
-  const modelPart = [cfg.family, cfg.productModel].filter(Boolean).join(' · ') || (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
+  const modelPart = cfg.productModel || cfg.serialNumber || (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
   const serialPart = cfg.serialNumber || (lang === 'en' ? 'Unspecified' : 'Girilmedi');
   const strokePart = cfg.strokeMm ? `${cfg.strokeMm} mm` : (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
 

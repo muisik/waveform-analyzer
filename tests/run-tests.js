@@ -395,8 +395,8 @@ test('Adaptive multi-scale scanner detects all Section 11 fixture targets, fixes
   assert.equal(eqNoise.equivMm, null);
   assert.equal(eqNoise.formattedText, '');
 
-  // Verify all 5 lower-panel analysis modes & dynamic block sizes
-  for (const mode of ['variation', 'outlier', 'pair_spread', 'sample_residual', 'velocity']) {
+  // Verify supported lower-panel analysis modes (variation & outlier) & dynamic block sizes
+  for (const mode of ['variation', 'outlier']) {
     const tr = session1.buildLowerVariationTraces(1, mode, [0, 2.0]);
     assert.equal(tr.mode, mode);
     assert.ok(tr.sx.length > 0 && tr.lineY.length > 0);
@@ -875,6 +875,33 @@ test('Named reference profile JSON export/import roundtrip & validation', () => 
   assert.ok(parsed.noiseStats && Math.abs(parsed.noiseStats.medianP90Mv - ref.noiseStats.medianP90Mv) < 1e-9);
   assert.throws(() => parseImportedReferenceProfile('{"foo":1}', '', 'en'), /channel baseline/);
   assert.throws(() => parseImportedReferenceProfile('{bad json', '', 'tr'), /Geçersiz referans JSON/);
+});
+
+test('Explicit toleranceMv threshold drives deterministic exceedance findings & suppresses below-threshold triggers', () => {
+  const sHighTol = createRecordingSession(rec1, {
+    productConfig: { toleranceMv: 500 }
+  });
+  const findings500 = sHighTol.candidateScan.findings.filter(f => !f.isSustainedSummary && f.category !== 'adc_saturation');
+  assert.ok(findings500.length >= 1, 'Expected high peaks above 500 mV on SAMPLE_NOISY');
+  for (const f of findings500) {
+    assert.ok(f.measuredDeviationMv >= 500, `Expected >= 500 mV exceedance, got ${f.measuredDeviationMv}`);
+    assert.equal(f.category, 'tolerance_exceedance');
+    assert.equal(f.exceedsTolerance, true);
+  }
+  const sVeryHighTol = createRecordingSession(rec1, {
+    productConfig: { toleranceMv: 900 }
+  });
+  const findings900 = sVeryHighTol.candidateScan.findings.filter(f => !f.isSustainedSummary && f.category !== 'adc_saturation');
+  assert.equal(findings900.length, 0, 'Expected zero non-clipping findings when tolerance is set above max excursion');
+});
+
+test('Localized reference deviation detection tags diverging bursts distinctly from standard findings', () => {
+  const sQuiet = createRecordingSession(rec0);
+  const quietRef = buildReferenceProfileFromSession(sQuiet, { name: 'Clean Quiet Ref' });
+  const sTest = createRecordingSession(rec1, { referenceProfile: quietRef });
+  const refFindings = sTest.candidateScan.findings.filter(f => f.sourceKind === 'reference');
+  assert.ok(refFindings.length >= 1, 'Expected localized reference_deviation zones when test noise exceeds healthy reference');
+  assert.equal(refFindings[0].category, 'reference_deviation');
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

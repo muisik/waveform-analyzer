@@ -26,10 +26,10 @@ import {
   scanInspectionCandidates,
   localizeEventsAndScan
 } from '../analysis/events.js';
-import { computeEquivalentPosition } from './profiles.js';
+import { computeEquivalentPosition, estimateStrokePosition } from './profiles.js';
 import { normalizeLang, getLowerModeMeta } from '../i18n/translations.js';
 
-export { computeEquivalentPosition };
+export { computeEquivalentPosition, estimateStrokePosition };
 export const MAX_RAW_RENDER_POINTS_PER_CHANNEL = 150000;
 
 /**
@@ -46,8 +46,6 @@ export function createRecordingSession(recording, options = {}) {
   let productConfig = options.productConfig
     ? { ...options.productConfig }
     : {
-        presetId: 'custom',
-        family: 'Genel',
         productModel: '',
         serialNumber: '',
         strokeMm: null,
@@ -55,7 +53,6 @@ export function createRecordingSession(recording, options = {}) {
         vMaxV: null,
         fullScaleV: null,
         strokeReversed: false,
-        resistanceKOhm: null,
         toleranceMv: null
       };
   let blockSize = SUPPORTED_BLOCK_SIZES.includes(options.blockSize)
@@ -187,7 +184,7 @@ export function createRecordingSession(recording, options = {}) {
     },
 
     /**
-     * Update optional product parameters (presetId, family, strokeMm, fullScaleV, resistanceKOhm, toleranceMv) and rescan candidates.
+     * Update product parameters (strokeMm, fullScaleV, toleranceMv) and rescan candidates.
      */
     setProductConfig(newConfig) {
       const rawMin = newConfig && newConfig.vMinV !== '' && newConfig.vMinV !== null && newConfig.vMinV !== undefined ? Number(newConfig.vMinV) : null;
@@ -205,8 +202,6 @@ export function createRecordingSession(recording, options = {}) {
         vMaxV = vMinV + fullScaleV;
       }
       productConfig = {
-        presetId: (newConfig && newConfig.presetId) || productConfig.presetId || 'custom',
-        family: (newConfig && newConfig.family) || productConfig.family || 'Genel',
         productModel: newConfig && typeof newConfig.productModel === 'string' ? newConfig.productModel.trim() : productConfig.productModel || '',
         serialNumber: newConfig && typeof newConfig.serialNumber === 'string' ? newConfig.serialNumber.trim() : productConfig.serialNumber || '',
         strokeMm:
@@ -217,10 +212,6 @@ export function createRecordingSession(recording, options = {}) {
         vMaxV,
         fullScaleV,
         strokeReversed: Boolean(newConfig && newConfig.strokeReversed),
-        resistanceKOhm:
-          newConfig && Number.isFinite(Number(newConfig.resistanceKOhm)) && Number(newConfig.resistanceKOhm) > 0
-            ? Number(newConfig.resistanceKOhm)
-            : null,
         toleranceMv:
           newConfig && Number.isFinite(Number(newConfig.toleranceMv)) && Number(newConfig.toleranceMv) > 0
             ? Number(newConfig.toleranceMv)
@@ -253,7 +244,17 @@ export function createRecordingSession(recording, options = {}) {
         channelIndex === 0 || channelIndex === 1
           ? userRoleOverrides[channelIndex] || roleSuggestion.roles[channelIndex]
           : 'wiper';
-      return computeEquivalentPosition(deltaMv, productConfig, role, lang);
+      const prov = candidateScan ? candidateScan.provisionalRange : null;
+      let effCfg = productConfig;
+      if ((!effCfg.fullScaleV && !(effCfg.vMaxV > effCfg.vMinV)) && prov && prov.usable && prov.vSpanV > 0) {
+        effCfg = { ...productConfig, vMinV: prov.vMinV, vMaxV: prov.vMaxV, fullScaleV: prov.vSpanV };
+      }
+      return computeEquivalentPosition(deltaMv, effCfg, role, lang);
+    },
+
+    computeWiperPosition(voltageV, lang = currentLang) {
+      const prov = candidateScan ? candidateScan.provisionalRange : null;
+      return estimateStrokePosition(voltageV, productConfig, prov, lang);
     },
 
     setBlockSize(newSize) {
@@ -631,59 +632,10 @@ export function createRecordingSession(recording, options = {}) {
 
     buildLowerVariationTraces(channelIndex, mode = 'variation', viewRange = extent, lang = currentLang) {
       const l = normalizeLang(lang);
-      const lowerMeta = getLowerModeMeta(mode, l);
+      const isOutlier = mode === 'outlier';
+      const activeMode = isOutlier ? 'outlier' : 'variation';
+      const lowerMeta = getLowerModeMeta(activeMode, l);
       const blocks = blockMetrics[channelIndex];
-
-      if (mode === 'sample_residual') {
-        const [vStart, vEnd] = viewRange;
-        const sx = [];
-        const sy = [];
-        const blockRefs = [];
-        let visFrames = 0;
-        for (let i = 0; i < windows.length; i++) {
-          if (windows[i].end >= vStart && windows[i].start <= vEnd) visFrames++;
-        }
-        const step = visFrames > 45 ? 2 : 1;
-
-        let currentFrame = -1;
-        for (let k = 0; k < blocks.length; k++) {
-          const b = blocks[k];
-          const w = windows[b.frameIndex];
-          if (w.end < vStart || w.start > vEnd) continue;
-          if (currentFrame !== -1 && b.frameIndex !== currentFrame) {
-            sx.push(null);
-            sy.push(null);
-            blockRefs.push(null);
-          }
-          currentFrame = b.frameIndex;
-          const resArr = b.residualsMv;
-          const ref = [
-            b.frameNumber,
-            b.startSampleNumber,
-            b.endSampleNumber,
-            b.startX,
-            b.endX,
-            b.quadP90Mv,
-            b.outlierDiffMv
-          ];
-          for (let j = 0; j < resArr.length; j += step) {
-            const sampleIdx = b.startSampleIndex + j;
-            sx.push(w.start + (w.span * sampleIdx) / w.sampleCount);
-            sy.push(resArr[j]);
-            blockRefs.push(ref);
-          }
-        }
-        return {
-          mode,
-          sx,
-          lineY: sy,
-          markerY: null,
-          blockRefs,
-          lineLabel: lowerMeta.lineLabel,
-          markerLabel: lowerMeta.markerLabel,
-          yAxisTitle: lowerMeta.traceYTitle
-        };
-      }
 
       const sx = [];
       const lineY = [];
@@ -702,15 +654,9 @@ export function createRecordingSession(recording, options = {}) {
         currentFrame = b.frameIndex;
         sx.push(b.centerX);
 
-        if (mode === 'outlier') {
+        if (isOutlier) {
           lineY.push(b.outlierDiffMv);
           markerY.push(b.maxMidJumpMv);
-        } else if (mode === 'pair_spread') {
-          lineY.push(b.maxPairSpreadMv);
-          markerY.push(b.maxMidJumpMv);
-        } else if (mode === 'velocity') {
-          lineY.push(b.slopeVPerSec);
-          markerY.push(null);
         } else {
           lineY.push(b.p90Mv);
           markerY.push(b.ppMv);
@@ -727,9 +673,9 @@ export function createRecordingSession(recording, options = {}) {
         ]);
       }
 
-      if (mode === 'outlier' || mode === 'pair_spread') {
+      if (isOutlier) {
         return {
-          mode,
+          mode: 'outlier',
           sx,
           lineY,
           markerY,
@@ -738,20 +684,6 @@ export function createRecordingSession(recording, options = {}) {
           pp: markerY,
           lineLabel: lowerMeta.lineLabel,
           markerLabel: lowerMeta.markerLabel,
-          yAxisTitle: lowerMeta.traceYTitle
-        };
-      }
-      if (mode === 'velocity') {
-        return {
-          mode,
-          sx,
-          lineY,
-          markerY: null,
-          blockRefs,
-          p90: lineY,
-          pp: lineY,
-          lineLabel: lowerMeta.lineLabel,
-          markerLabel: null,
           yAxisTitle: lowerMeta.traceYTitle
         };
       }

@@ -22,20 +22,10 @@
             <option value="SAMPLE_FRAME1">SAMPLE_FRAME1.csv (1 kare)</option>
           </select>
         </span>
-
-        <span class="ctrl-inline" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm)"><span data-i18n="prodQuickLabel">Strok:</span>
-          <input id="prodStrokeMm" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mm">
-          <button id="confirmStrokeBtn" class="tiny-confirm-btn" type="button" hidden data-i18n-title="strokeConfirmTitle" title="Strok değerini onayla (Enter)">✓</button>
-        </span>
-
-        <span class="ctrl-inline" data-i18n-title="tolQuickTitle" title="İsteğe bağlı teknik tolerans (mV — Katman C)"><span data-i18n="tolQuickLabel">Tol:</span>
-          <input id="prodTolMv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
-          <button id="confirmTolBtn" class="tiny-confirm-btn" type="button" hidden data-i18n-title="tolConfirmTitle" title="Tolerans değerini onayla (Enter)">✓</button>
-        </span>
       </div>
 
       <div class="topbar-right">
-        <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Kanal rolleri, referans profili, adaptif tarama ve kalibrasyon ayarları">
+        <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Kanal rolleri ve sağlam referans profilleri">
           ⚙ Ayarlar
         </button>
         <button id="openHelpBtn" class="help-btn" data-i18n="openHelpBtn" data-i18n-title="openHelpTitle" title="Uygulama Kullanım ve Osiloskop Ölçüm Kılavuzu (TR / EN)">
@@ -79,6 +69,26 @@
 
         <span class="subbar-sep"></span>
 
+        <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm) — değiştirdikten sonra Set veya Enter ile uygulayın">
+          <span data-i18n="prodQuickLabel">Strok:</span>
+          <input id="prodStrokeMm" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mm">
+          <button id="confirmStrokeBtn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="strokeSetBtnTitle" title="Strok değerini uygula (Enter)">Set</button>
+        </span>
+
+        <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="tolQuickTitle" title="Teknik tolerans eşiği (mV) — girildiğinde bulgular doğrudan bu eşiğe göre çıkarılır">
+          <span data-i18n="tolQuickLabel">Tol:</span>
+          <input id="prodTolMv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
+          <button id="confirmTolBtn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="tolSetBtnTitle" title="Tolerans eşiğini uygula (Enter)">Set</button>
+        </span>
+
+        <select id="scanModeSelect" class="subbar-compact-sel" data-i18n-title="scanModeAutoTitle" title="Tolerans girilmediğinde otomatik adaptif hassasiyet">
+          <option value="balanced" selected>Oto: Dengeli</option>
+          <option value="sensitive">Oto: Hassas</option>
+          <option value="strict">Oto: Yüksek Eşik</option>
+        </select>
+
+        <span class="subbar-sep"></span>
+
         <button id="cursorABtn" data-i18n="cursorABtn" data-i18n-title="cursorATitle" title="Grafik üzerinde tıklanan noktaya A imlecini koy (Shift+Tık)">İmleç A</button>
         <button id="cursorBBtn" data-i18n="cursorBBtn" data-i18n-title="cursorBTitle" title="Grafik üzerinde tıklanan noktaya B imlecini koy (Alt+Tık)">İmleç B</button>
         <button id="cursorClearBtn" data-i18n-title="cursorClearTitle" title="A/B ölçüm imleçlerini temizle">✕</button>
@@ -87,7 +97,20 @@
 
         <button id="prevClue" data-i18n="prevClueBtn" data-i18n-title="prevClueTitle" title="Önceki öncelikli inceleme bölgesine git">◀ Bulgu</button>
         <button id="nextClue" data-i18n="nextClueBtn" data-i18n-title="nextClueTitle" title="Sonraki öncelikli inceleme bölgesine git">Bulgu ▶</button>
-        <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Görünür aralığı inceleme notu olarak işaretle">📌 İşaretle</button>
+        <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Seçili imleç/aralığı sarı işaret olarak ekle (not & rapor ile birlikte)">📌 İşaretle</button>
+
+        <div class="marks-dropdown-wrap">
+          <button id="marksMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="marksBtnTitle" title="Koyulan manuel işaretleri görüntüle, konuma git veya temizle">
+            <span data-i18n="marksBtnPrefix">📌 İşaretler</span> <span id="marksCountBadge" class="badge badge-muted">0</span> ▾
+          </button>
+          <div id="marksPopover" class="export-popover marks-popover" role="menu">
+            <div class="row-between" style="padding:2px 4px;border-bottom:1px solid #e2e8f0;margin-bottom:2px">
+              <strong style="font-size:12px" data-i18n="marksBtnPrefix">📌 İşaretler</strong>
+              <button id="marksClearAllBtn" class="sm" type="button" style="width:auto;padding:2px 7px;font-size:11px" data-i18n="marksClearAllBtn">Tümünü Temizle</button>
+            </div>
+            <div id="marksPopoverList" class="marks-popover-list"></div>
+          </div>
+        </div>
 
         <div class="export-dropdown-wrap">
           <button id="exportMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="exportMenuBtn" data-i18n-title="exportMenuTitle" title="Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar">📤 Dışa Aktar ▾</button>
@@ -124,6 +147,7 @@
     <section id="tabReview" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnReview">
       <!-- Hızlı Not Ekleme Satırı (Yalnızca İşaretle butonuna basınca açılır) -->
       <div id="markForm" class="mark-form">
+        <span id="markTargetBadge" class="badge badge-muted">Görünür Aralık</span>
         <label><span data-i18n="markVerdictLabel">Değerlendirme</span>
           <select id="markVerdict">
             <option value="İnceleme Adayı">İnceleme Adayı</option>
@@ -133,9 +157,10 @@
             <option value="Normal Değişim">Normal Değişim</option>
           </select>
         </label>
-        <label style="flex:1;min-width:220px"><span data-i18n="markNoteLabel">İnceleme Notu</span>
+        <label style="flex:1;min-width:200px"><span data-i18n="markNoteLabel">İnceleme Notu</span>
           <input id="markNoteInput" type="text" value="İncelenecek bölge">
         </label>
+        <label class="inline-check"><input id="markIncludeReport" type="checkbox" checked><span data-i18n="markIncludeReportLabel">Rapora ekle</span></label>
         <button id="markSaveBtn" class="primary sm" data-i18n="markSaveBtn">Kaydet</button>
         <button id="markCancelBtn" class="sm" data-i18n="markCancelBtn">İptal</button>
       </div>
@@ -150,12 +175,14 @@
         </div>
       </div>
 
-      <!-- Seçili Şüpheli Bölge Özet Şeridi (Yalnızca bölge seçilince görünür) -->
+      <!-- Seçili Şüpheli Bölge / İşaret / Referans Özet Şeridi -->
       <div id="selectedCandidateCard" class="candidate-card">
         <div id="selectedCandidateContent" class="candidate-card-grid"></div>
-        <div class="row">
-          <button id="candCardMarkBtn" class="sm primary" data-i18n="candCardMarkBtn">📌 Notlara Ekle</button>
-          <button id="candCardAddReportBtn" class="sm" data-i18n="candCardAddReportBtn" title="Bu inceleme bölgesini PDF teknik rapor kuyruğuna ekle">📋 Rapora Ekle</button>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <select id="candCardVerdictSelect" class="sm" title="Değerlendirme"></select>
+          <input id="candCardNoteInput" type="text" style="width:180px;padding:3px 7px;font-size:12px" placeholder="Bu bölge için inceleme notu yazın...">
+          <button id="candCardAddReportBtn" class="sm" data-i18n="candCardAddReportBtn" title="Bu bölgeyi PDF teknik rapor kuyruğuna ekle/çıkar">📋 Rapora Ekle</button>
+          <button id="candCardDeleteMarkBtn" class="sm" style="display:none" data-i18n="candCardDeleteMarkBtn" title="Seçili manuel işareti kaldır">🗑 İşareti Sil</button>
           <button id="candCardGoFindingsBtn" class="sm" data-i18n="candCardGoFindingsBtn">Bulgular Sekmesi</button>
           <button id="candCardCloseBtn" class="sm">✕</button>
         </div>
@@ -236,6 +263,8 @@
               <label class="inline-field"><span data-i18n="filterCatLabel">Bulgu Türü</span>
                 <select id="candFilterCat">
                   <option value="all">Tüm Türler</option>
+                  <option value="tolerance_exceedance">Tolerans Üstü Sapma</option>
+                  <option value="reference_deviation">Referans Sapması</option>
                   <option value="repeated_noise_burst">Tekrarlayan Noise Kümesi</option>
                   <option value="isolated_spike">Ani Gerilim Sıçraması</option>
                   <option value="sudden_dropout">Kontak / Seviye Basamağı</option>
@@ -436,12 +465,9 @@
           <div id="roleHint" class="hint" style="margin-top:6px"></div>
         </fieldset>
 
-        <!-- Grup 2: Strok Yönü ve Sağlam Referans Profilleri (Katman B) -->
+        <!-- Grup 2: Sağlam Referans Profilleri (Katman B) -->
         <fieldset class="settings-group">
-          <legend data-i18n="grpRefLegend">2. Strok Yönü ve Sağlam Referans Profilleri (Katman B)</legend>
-          <div class="row" style="margin-bottom:8px">
-            <label class="inline-check"><input id="prodStrokeReversed" type="checkbox"><span data-i18n="prodReversedLabel">Strok yönünü ters çevir (Vmax → %0 · Vmin → %100)</span></label>
-          </div>
+          <legend data-i18n="grpRefLegend">2. Sağlam Referans Profilleri (Katman B)</legend>
           <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:8px"></div>
 
           <div class="settings-grid" style="margin-top:4px;padding-top:8px;border-top:1px solid #e2e8f0">
@@ -458,70 +484,11 @@
             <button id="createRefProfileBtn" class="sm" type="button" data-i18n="createRefBtn">➕ Aktif Kaydı Kaydet</button>
             <button id="importRefProfileBtn" class="sm" type="button" data-i18n="importRefBtn">📂 Dosyadan İçe Aktar</button>
             <input id="importRefFileInput" type="file" accept=".json,.JSON,.REC,.rec,.CSV,.csv" style="display:none">
+            <button id="renameRefProfileBtn" class="sm" type="button" data-i18n="renameRefBtn">✏ Yeniden Adlandır</button>
             <button id="exportRefProfileBtn" class="sm" type="button" data-i18n="exportRefBtn">💾 Dışa Aktar (.json)</button>
             <button id="deleteRefProfileBtn" class="sm" type="button" data-i18n="deleteRefBtn">🗑 Sil</button>
           </div>
           <div id="refProfileDetail" class="hint" style="margin-top:6px"></div>
-        </fieldset>
-
-        <!-- Grup 3: Analiz ve Hassasiyet (Basit / İleri Ayrımı) -->
-        <fieldset class="settings-group">
-          <legend data-i18n="grpScanLegend">3. Analiz ve Hassasiyet</legend>
-          <div class="row">
-            <label><span data-i18n="scanModeLabel">Adaptif Tarama Profili (Varsayılan: Dengeli Adaptif)</span>
-              <select id="scanModeSelect">
-                <option value="balanced" selected>Dengeli Adaptif Tarama (Önerilen Varsayılan)</option>
-                <option value="sensitive">Hassas Adaptif Tarama</option>
-                <option value="strict">Yalnızca Belirgin Sapmalar (Yüksek Eşik)</option>
-              </select>
-            </label>
-            <label><span data-i18n="blockSizeLabel">Alt Grafik Blok Genişliği (Görünüm için)</span>
-              <select id="blockSizeSelect">
-                <option value="16">16 nokta</option>
-                <option value="32">32 nokta</option>
-                <option value="64" selected>64 nokta (Varsayılan)</option>
-                <option value="128">128 nokta</option>
-                <option value="256">256 nokta</option>
-              </select>
-            </label>
-          </div>
-
-          <details style="margin-top:8px">
-            <summary data-i18n="advThreshSummary">İleri düzey manuel eşikler (Yalnızca uzman kullanım için)</summary>
-            <div class="settings-grid" style="margin-top:8px">
-              <label><span data-i18n="spikeMinLabel">Min. Ani Sıçrama (mV)</span>
-                <input id="scanSpikeMv" type="number" min="20" step="10" value="165">
-              </label>
-              <label><span data-i18n="dropoutMinLabel">Min. Seviye Kopması (mV)</span>
-                <input id="scanDropoutMv" type="number" min="40" step="20" value="210">
-              </label>
-              <label><span data-i18n="thickMinLabel">Min. Yerel Kalınlık (mV)</span>
-                <input id="scanInstabMv" type="number" min="40" step="20" value="140">
-              </label>
-              <label><span data-i18n="sustainedMinLabel">Sürekli Dalgalanma Sınırı (mV)</span>
-                <input id="scanSustainedMv" type="number" min="40" step="20" value="140">
-              </label>
-            </div>
-          </details>
-        </fieldset>
-
-        <!-- Grup 4: İleri Düzey Kalibrasyon -->
-        <fieldset class="settings-group">
-          <legend data-i18n="grpCalLegend">4. İleri Düzey Gerilim Kalibrasyonu (.REC Grup Override)</legend>
-          <div class="row">
-            <label><span data-i18n="calGroupLabel">Kanal ve Ayar Grubu</span>
-              <select id="calGroup"></select>
-            </label>
-            <label><span data-i18n="calStepLabel">Çözünürlük (mV/kod)</span>
-              <input id="calStep" type="number" min="0.000001" step="any">
-            </label>
-            <label><span data-i18n="calZeroLabel">0 V Ham Kodu</span>
-              <input id="calZero" type="number" step="any">
-            </label>
-            <button id="calApply" class="sm" data-i18n="calApplyBtn">Dönüşümü Uygula</button>
-            <button id="calReset" class="sm" data-i18n="calResetBtn">Dosya Varsayılanına Dön</button>
-          </div>
-          <div id="calInfo" class="hint" style="margin-top:6px"></div>
         </fieldset>
       </div>
 

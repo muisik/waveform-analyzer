@@ -27,7 +27,8 @@ import {
 import {
   resolveVoltageSpanConfig,
   estimateStrokePosition,
-  evaluateAgainstReferenceProfile
+  evaluateAgainstReferenceProfile,
+  detectReferenceDeviationZones
 } from '../model/profiles.js';
 import {
   inferProvisionalWiperRange,
@@ -450,6 +451,17 @@ function scoreAndPrioritize({
   const pctFs = Number.isFinite(fullScaleV) && fullScaleV > 0 ? (effMeasuredMv / (fullScaleV * 1000)) * 100 : null;
   const exceedsTol = Number.isFinite(tolMv) && tolMv > 0 && effMeasuredMv > tolMv;
 
+  if (Number.isFinite(tolMv) && tolMv > 0) {
+    const tolRatio = effMeasuredMv / tolMv;
+    let score = Math.round(Math.max(15, Math.min(99, 45 + (tolRatio - 1) * 38)));
+    if (hasSaturation) score = Math.max(score, 85);
+    const priorityTier = hasSaturation || exceedsTol || effMeasuredMv >= tolMv ? 'high' : 'low';
+    const lsb = stepMv && stepMv > 0 ? effMeasuredMv / stepMv : null;
+    const nearQuantBorder = lsb !== null && lsb <= 2.4;
+    const priorityLabel = getPriorityLabelText(priorityTier, exceedsTol || effMeasuredMv >= tolMv, nearQuantBorder, 'tr');
+    return { score, priorityTier, priorityLabel, exceedsTol: exceedsTol || effMeasuredMv >= tolMv, lsb, nearQuantBorder };
+  }
+
   // Base physical prominence in mV (scale-independent, smooth 0..44 curve across 80..700 mV)
   let physPoints = Math.min(44, Math.max(0, (effMeasuredMv - 80) / 14));
   if (role === CHANNEL_ROLES.WIPER && pctFs !== null) {
@@ -789,6 +801,51 @@ export function scanInspectionCandidates(
         const quantFloor = stepMv ? stepMv * 1.1 : 22;
         const vals = channelValues[c][fi];
 
+        // Deterministic User Tolerance Mode: when Tol (mV) is set, user threshold directly drives triggers
+        // without inventing adaptive findings below Tol or suppressing exceedances via MAD Z-scores.
+        if (prodTolMv !== null && prodTolMv > 0) {
+          if (scaleTag === 'micro' || scaleTag === 'medium') {
+            const devMv = role === CHANNEL_ROLES.NOISE ? win.rawPpMv : win.quadPpMv;
+            const spreadMv = role === CHANNEL_ROLES.NOISE ? win.rawP90Mv : win.quadP90Mv;
+            const peakIdx = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
+            if (devMv >= prodTolMv) {
+              const wObj = windows[fi];
+              const _reasonMeta = {
+                kind: 'tolerance_exceedance',
+                devMv,
+                spreadMv,
+                tolMv: prodTolMv,
+                ratio: devMv / prodTolMv
+              };
+              rawTriggers.push({
+                triggerType: 'tolerance_exceedance',
+                category: 'tolerance_exceedance',
+                categoryLabel: getCategoryLabelText('tolerance_exceedance', null, lang),
+                scaleTag,
+                channelIndex: c,
+                frameIndex: fi,
+                frameNumber: fi + 1,
+                startSampleIndex: win.startSampleIndex,
+                endSampleIndex: win.endSampleIndex,
+                peakSampleIndex: peakIdx,
+                startX: win.startX,
+                endX: win.endX,
+                peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+                peakY: vals[peakIdx],
+                measuredDeviationMv: devMv,
+                stepMv,
+                baselineValueMv: prodTolMv,
+                baselineRatio: devMv / prodTolMv,
+                madZScore: 3.0,
+                _reasonMeta,
+                reasonText: formatFindingReasonText(_reasonMeta, lang),
+                nearSettingChange: flagFrameSet.has(fi)
+              });
+            }
+          }
+          continue;
+        }
+
         // 1. Short Impulse / Spike Check (Micro W=16 & Medium W=64)
         if (scaleTag === 'micro' || scaleTag === 'medium') {
           const spikeDevMv = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianMv : win.maxAbsQuadResMv;
@@ -1037,7 +1094,11 @@ export function scanInspectionCandidates(
       const sustainedTriggerMv = prodTolMv || opts.sustainedRippleMinMv || 140;
       const longStroke =
         productConfig && Number.isFinite(Number(productConfig.strokeMm)) && Number(productConfig.strokeMm) >= 300;
-      const effectiveTrigger = longStroke && role === CHANNEL_ROLES.WIPER ? Math.min(sustainedTriggerMv, 120) : sustainedTriggerMv;
+      const effectiveTrigger = prodTolMv
+        ? prodTolMv
+        : longStroke && role === CHANNEL_ROLES.WIPER
+          ? Math.min(sustainedTriggerMv, 120)
+          : sustainedTriggerMv;
 
       if (base.medianPpMv >= effectiveTrigger || (prodTolMv && refSpreadMed >= prodTolMv)) {
         const staticPool = blocks.filter(b => Math.abs(b.slopeVPerSec) < 1.2);
@@ -1083,6 +1144,7 @@ export function scanInspectionCandidates(
 
         channelFindingsSummaryOnly.push({
           id: `sustained-ch${c + 1}`,
+          sourceKind: 'finding',
           channelIndex: c,
           channelName: `CH${c + 1}`,
           channels: [`CH${c + 1}`],
@@ -1390,6 +1452,7 @@ export function scanInspectionCandidates(
 
     return {
       id: `zone-ch${c + 1}-f${fi + 1}-s${z.startSampleIndex + 1}-${z.endSampleIndex + 1}`,
+      sourceKind: 'finding',
       channelIndex: c,
       channelName: `CH${c + 1}`,
       channels: [`CH${c + 1}`],
@@ -1496,8 +1559,114 @@ export function scanInspectionCandidates(
       findingIds: sg.findingIds
     }));
 
-  // Merge grouped localized findings + optional recording-level sustained ripple summaries
-  const allFindings = [...groupedFindings, ...channelFindingsSummaryOnly].sort(
+  // Reference Profile Localized Deviations (Katman B zones rendered distinctly as reference class)
+  const refZones = detectReferenceDeviationZones(blockMetrics, normalizedRoles, referenceProfile);
+  const referenceFindings = refZones.map(rz => {
+    const c = rz.channelIndex;
+    const otherC = 1 - c;
+    const fi = rz.frameIndex;
+    const vals = channelValues[c][fi];
+    const f = recording.frames[fi];
+    const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
+    const lsb = stepMv ? rz.maxPpMv / stepMv : null;
+    const _reasonMeta = {
+      kind: 'reference_deviation',
+      spreadMv: rz.maxSpreadMv,
+      ppMv: rz.maxPpMv,
+      refBaselineMv: rz.refBaselineMv,
+      ratio: rz.ratio,
+      refName: rz.refName
+    };
+    const _compMeta = extractCompanionMeta(
+      channelValues[otherC][fi],
+      rz.startX,
+      rz.endX,
+      rz.startSampleIndex,
+      rz.endSampleIndex,
+      otherC,
+      normalizedRoles[otherC]
+    );
+    const compStr = formatCompanionSummary(_compMeta, lang);
+    const wiperStepMv =
+      wiperChannelIdx !== null
+        ? getActiveFrameStepMv(recording, frameConversionParams, wiperChannelIdx, fi)
+        : null;
+    const posEst = estimateFindingPosition({
+      values: channelValues,
+      wiperChannelIdx,
+      frameIndex: fi,
+      startSampleIndex: rz.startSampleIndex,
+      endSampleIndex: rz.endSampleIndex,
+      peakSampleIndex: rz.peakSampleIndex,
+      isWholeRecording: false,
+      stepMv: wiperStepMv,
+      productConfig,
+      provisionalRange,
+      coverage: strokeCoverage,
+      dtFrameSpanSec: f.span,
+      lang
+    });
+    const tier = rz.ratio >= 2.0 ? 'high' : 'medium';
+    const score = Math.min(95, Math.round(55 + rz.ratio * 12));
+    return {
+      id: `ref-ch${c + 1}-f${fi + 1}-s${rz.startSampleNumber}-${rz.endSampleNumber}`,
+      sourceKind: 'reference',
+      channelIndex: c,
+      channelName: `CH${c + 1}`,
+      channels: [`CH${c + 1}`],
+      channelRole: rz.role,
+      frameIndex: fi,
+      frameNumber: rz.frameNumber,
+      startSampleIndex: rz.startSampleIndex,
+      endSampleIndex: rz.endSampleIndex,
+      startSampleNumber: rz.startSampleNumber,
+      endSampleNumber: rz.endSampleNumber,
+      peakSampleNumber: rz.peakSampleIndex + 1,
+      startX: rz.startX,
+      endX: rz.endX,
+      peakX: rz.peakX,
+      peakY: vals ? vals[rz.peakSampleIndex] : 0,
+      recTimeSec: recording.kind === 'REC' ? f.t : null,
+      category: 'reference_deviation',
+      subVariant: null,
+      categoryLabel: getCategoryLabelText('reference_deviation', null, lang),
+      triggerCategoryCodes: ['reference_deviation'],
+      triggerReasons: [getCategoryLabelText('reference_deviation', null, lang)],
+      scalesMatched: ['medium'],
+      groupedTriggerCount: rz.blockCount,
+      saturatedSampleCount: 0,
+      measuredDeviationMv: rz.maxPpMv,
+      deltaMv: rz.maxPpMv,
+      stepMv,
+      lsbEquivalent: lsb,
+      baselineValueMv: rz.refBaselineMv,
+      baselineRatio: rz.ratio,
+      madZScore: 3.0,
+      _reasonMeta,
+      _compMeta,
+      _confKind: 'multi_scale',
+      _nearQuantBorder: false,
+      suspicionReason: formatFindingReasonText(_reasonMeta, lang),
+      otherChannelBehavior: compStr,
+      crossChannelNote: compStr,
+      wiperSpanInfo: null,
+      positionEst: posEst,
+      strokeRegionSummary: posEst ? posEst.displayText : '',
+      strokeRepeatCount: 0,
+      coincidentChannels: false,
+      nearSettingChange: flagFrameSet.has(fi),
+      score,
+      priorityTier: tier,
+      priorityLabel: getPriorityLabelText(tier, false, false, lang),
+      exceedsTolerance: Boolean(prodTolMv && rz.maxPpMv > prodTolMv),
+      confidence: getConfidenceLabelText('multi_scale', flagFrameSet.has(fi), lang).confidence,
+      confidenceNote: getConfidenceLabelText('multi_scale', flagFrameSet.has(fi), lang).confidenceNote,
+      isFaultVerdict: false
+    };
+  });
+
+  // Merge grouped localized findings + optional recording-level sustained ripple summaries + localized reference deviations
+  const allFindings = [...groupedFindings, ...channelFindingsSummaryOnly, ...referenceFindings].sort(
     (a, b) => b.score - a.score || b.measuredDeviationMv - a.measuredDeviationMv
   );
 

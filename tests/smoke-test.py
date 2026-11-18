@@ -61,13 +61,18 @@ def run_browser_smoke_tests():
         assert not driver.find_element(By.ID, "tabInfo").is_displayed(), "Tab 3 Kayıt Bilgileri must be hidden initially"
         assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed(), "Settings modal must be closed initially"
         # Simplified UI + plot overlay check:
-        # 1) Legacy axis & settings inputs removed; stroke/tol live in topbar with dirty-only confirm tick; tabs at Row-2 right; no Full-HD scrollbar
+        # 1) Legacy axis & Settings Grup 3/4 removed; stroke/tol/scanMode/marks live cleanly in Row-2 subbar; tabs aligned; HD + Full-HD fit
         y_ui_check = driver.execute_script("""
             const p = document.getElementById('plot');
             const st = document.getElementById('prodStrokeMm');
             const tol = document.getElementById('prodTolMv');
             const tabNav = document.querySelector('.main-tabs');
             const topRight = document.querySelector('.topbar-right');
+            const subbarGroup = document.getElementById('reviewSubbarGroup');
+            const hTabs = ['tabBtnReview', 'tabBtnFindings', 'tabBtnInfo'].map(id => document.getElementById(id).getBoundingClientRect().height);
+            const hBtns = ['reset', 'autoY', 'cursorABtn', 'mark', 'marksMenuBtn', 'exportMenuBtn'].map(id => document.getElementById(id).getBoundingClientRect().height);
+            const stBox = st ? st.getBoundingClientRect() : null;
+            const curABox = document.getElementById('cursorABtn')?.getBoundingClientRect();
             return {
                 hasAutoY: Boolean(document.getElementById('autoY')),
                 hasCh1Y: Boolean(document.getElementById('ch1Y')),
@@ -76,16 +81,26 @@ def run_browser_smoke_tests():
                 hasUpperAxisSelect: Boolean(document.getElementById('upperAxisMode')),
                 hasViewCenter: Boolean(document.getElementById('viewCenter')),
                 hasProdPresetQuick: Boolean(document.getElementById('prodPresetQuick')),
+                hasBlockSizeSel: Boolean(document.getElementById('blockSizeSelect')),
+                hasSpikeInput: Boolean(document.getElementById('scanSpikeMv')),
+                hasCalGroup: Boolean(document.getElementById('calGroup')),
+                hasProdReversed: Boolean(document.getElementById('prodStrokeReversed')),
                 hasLowerVarBtn: Boolean(document.getElementById('lowerModeVarBtn')),
                 hasLowerOutBtn: Boolean(document.getElementById('lowerModeOutBtn')),
                 hasClueToggle: Boolean(document.getElementById('toggleCluePinsBtn')),
                 hasBoundsToggle: Boolean(document.getElementById('toggleBoundsBtn')),
                 clueToggleCls: document.getElementById('toggleCluePinsBtn')?.className || '',
                 hasQuickPng: Boolean(document.getElementById('quickPngBtn')),
+                strokeInSubbar: Boolean(st && subbarGroup && subbarGroup.contains(st)),
+                tolInSubbar: Boolean(tol && subbarGroup && subbarGroup.contains(tol)),
+                strokeLeftOfCursorA: Boolean(stBox && curABox && stBox.right < curABox.left),
                 strokeType: st ? st.type : null,
                 tolType: tol ? tol.type : null,
                 confirmStrokeHidden: document.getElementById('confirmStrokeBtn')?.hidden,
                 confirmTolHidden: document.getElementById('confirmTolBtn')?.hidden,
+                confirmStrokeState: document.getElementById('confirmStrokeBtn')?.dataset?.state,
+                tabHeightsAligned: Math.max(...hTabs) - Math.min(...hTabs) <= 1.5,
+                leftBtnHeightsAligned: Math.max(...hBtns) - Math.min(...hBtns) <= 1.5,
                 tabNavInSubbar: Boolean(tabNav && tabNav.closest('.scope-subbar')),
                 tabsRightSide: tabNav ? tabNav.getBoundingClientRect().right >= window.innerWidth - 30 : false,
                 settingsInTopRight: Boolean(topRight && topRight.querySelector('#openSettingsBtn') && topRight.querySelector('#openHelpBtn') && topRight.querySelector('#fullscreen')),
@@ -96,15 +111,25 @@ def run_browser_smoke_tests():
             };
         """)
         assert y_ui_check["hasAutoY"] and not y_ui_check["hasCh1Y"] and not y_ui_check["hasCh2Y"] and not y_ui_check["hasAxisToggle"] and not y_ui_check["hasUpperAxisSelect"] and not y_ui_check["hasViewCenter"], f"Legacy axis controls must be removed: {y_ui_check}"
-        assert not y_ui_check["hasProdPresetQuick"] and not y_ui_check["hasQuickPng"], f"Removed prodPresetQuick and quickPngBtn must stay absent: {y_ui_check}"
+        assert not y_ui_check["hasProdPresetQuick"] and not y_ui_check["hasQuickPng"] and not y_ui_check["hasBlockSizeSel"] and not y_ui_check["hasSpikeInput"] and not y_ui_check["hasCalGroup"] and not y_ui_check["hasProdReversed"], f"Removed controls must stay absent: {y_ui_check}"
+        assert y_ui_check["strokeInSubbar"] and y_ui_check["tolInSubbar"] and y_ui_check["strokeLeftOfCursorA"], f"Stroke & Tol must sit in subbar immediately left of Cursor A: {y_ui_check}"
+        assert y_ui_check["tabHeightsAligned"] and y_ui_check["leftBtnHeightsAligned"], f"Tabs and left toolbar buttons must align in equal height: {y_ui_check}"
         assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasBoundsToggle"], f"Missing quick subbar/legend controls: {y_ui_check}"
         assert "plot-legend-toggle" in y_ui_check["clueToggleCls"], f"Legend toggles must use flat legend-style class: {y_ui_check}"
         assert y_ui_check["strokeType"] == "text" and y_ui_check["tolType"] == "text", f"Stroke/Tol must be spinner-free decimal text inputs: {y_ui_check}"
-        assert y_ui_check["confirmStrokeHidden"] is True and y_ui_check["confirmTolHidden"] is True, f"Confirm tick buttons must stay hidden until input edited: {y_ui_check}"
+        assert y_ui_check["confirmStrokeHidden"] is True and y_ui_check["confirmTolHidden"] is True and y_ui_check["confirmStrokeState"] == "empty", f"Empty Set button must start hidden: {y_ui_check}"
         assert y_ui_check["tabNavInSubbar"] and y_ui_check["tabsRightSide"] and y_ui_check["settingsInTopRight"], f"Header/tabs placement check failed: {y_ui_check}"
         assert y_ui_check["noVerticalOverflow"], f"Review tab must fit viewport without vertical scrollbar: {y_ui_check}"
         assert y_ui_check["modebarBtnCount"] == 0, f"Floating Plotly modebar must be hidden: {y_ui_check}"
         assert not y_ui_check["hasY3"] and y_ui_check["yRange"] and y_ui_check["yRange"][0] <= 0.0 and y_ui_check["yRange"][1] >= 10.0, f"Single shared Y axis must span full CH1/CH2 range: {y_ui_check}"
+
+        # Also verify HD (1280x720) viewport proportions cleanly without overflow, then restore 1680x1050
+        driver.set_window_size(1280, 720)
+        time.sleep(0.25)
+        hd_fit = driver.execute_script("return { scrollH: document.documentElement.scrollHeight, clientH: document.documentElement.clientHeight, scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth };")
+        assert hd_fit["scrollH"] <= hd_fit["clientH"] + 2 and hd_fit["scrollW"] <= hd_fit["clientW"] + 2, f"HD 1280x720 must fit without scrollbars: {hd_fit}"
+        driver.set_window_size(1680, 1050)
+        time.sleep(0.25)
 
         # Verify Review subbar controls hide cleanly on Findings tab while main tabs stay visible
         driver.find_element(By.ID, "tabBtnFindings").click()
@@ -161,38 +186,77 @@ def run_browser_smoke_tests():
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
         assert "Ham blok P5–P95 med 120 / P95 200 mV · Ham blok maks P-P 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
 
-        # 3. Topbar Strok (mm) & Tol (mV) dirty-only confirm tick workflow (committed only on tick/Enter; NEVER converts Noise channel to mm)
+        # 3. Strok (mm) & Tol (mV) 3-state Set/Committed workflow + Dynamic Tolerance threshold + Auto Wiper %/mm + Unified Point Mark
+        default_badge_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
         stroke_in = driver.find_element(By.ID, "prodStrokeMm")
         stroke_in.clear()
         stroke_in.send_keys("100")
         time.sleep(0.1)
-        assert not driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;"), "Confirm tick must appear when Stroke changes"
+        st_dirty = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, text: b.textContent };")
+        assert not st_dirty["hidden"] and st_dirty["state"] == "dirty" and st_dirty["text"] == "Set", f"Expected dirty Set button: {st_dirty}"
         driver.find_element(By.ID, "confirmStrokeBtn").click()
         time.sleep(0.25)
-        assert driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;"), "Confirm tick must hide once Stroke is committed"
+        st_comm = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, text: b.textContent };")
+        assert not st_comm["hidden"] and st_comm["state"] == "committed" and st_comm["text"] == "✓", f"Expected visible green ✓ active indicator when Stroke set: {st_comm}"
 
         tol_in = driver.find_element(By.ID, "prodTolMv")
         tol_in.clear()
-        tol_in.send_keys("120")
+        tol_in.send_keys("500")
         time.sleep(0.1)
-        assert not driver.execute_script("return document.getElementById('confirmTolBtn').hidden;"), "Confirm tick must appear when Tol changes"
+        assert driver.execute_script("return document.getElementById('confirmTolBtn').dataset.state;") == "dirty"
         driver.find_element(By.ID, "confirmTolBtn").click()
         time.sleep(0.25)
-        assert driver.execute_script("return document.getElementById('confirmTolBtn').hidden;"), "Confirm tick must hide once Tol is committed"
+        assert driver.execute_script("const b=document.getElementById('confirmTolBtn'); return b.dataset.state==='committed' && document.getElementById('scanModeSelect').disabled===true;"), "Committed Tol must lock adaptive sensitivity & show active state"
+        tol500_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
+        assert tol500_cnt < default_badge_cnt, f"Tol=500 mV must dynamically narrow findings below adaptive count ({tol500_cnt} vs {default_badge_cnt})"
 
         pills = driver.find_elements(By.CSS_SELECTOR, "#compactChannelStrip .ch-pill")
         assert len(pills) == 2
         assert "mm eşdeğer" not in pills[0].text, f"Noise channel must NEVER be converted to mm: {pills[0].text}"
+        assert "mm eşdeğer" in pills[1].text, f"Wiper channel must show auto observed mm once Stroke is set: {pills[1].text}"
 
-        # Clear Strok via keyboard + confirm tick so Section 5 verifies unset Strok first before re-committing 100 mm
+        # Clear Strok & Tol back cleanly via keyboard + Set button so defaults resume
         stroke_in.click()
         stroke_in.send_keys(Keys.CONTROL, "a")
         stroke_in.send_keys(Keys.BACKSPACE)
         time.sleep(0.1)
-        assert not driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;"), "Confirm tick must appear when clearing committed Stroke"
+        assert driver.execute_script("return document.getElementById('confirmStrokeBtn').dataset.state;") == "dirty"
         driver.find_element(By.ID, "confirmStrokeBtn").click()
         time.sleep(0.2)
-        print("  [PASS] Fixture loading, confirm-tick UX & Noise/Wiper separation verified")
+        assert driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;")
+
+        tol_in.click()
+        tol_in.send_keys(Keys.CONTROL, "a")
+        tol_in.send_keys(Keys.BACKSPACE)
+        driver.find_element(By.ID, "confirmTolBtn").click()
+        time.sleep(0.2)
+        assert not driver.execute_script("return document.getElementById('scanModeSelect').disabled;"), "Clearing Tol must re-enable Auto sensitivity"
+
+        # Single-cursor Cursor A -> % auto readout -> Unified Point Mark -> Popover & Clear All
+        driver.find_element(By.ID, "cursorABtn").click()
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            const r = p.getBoundingClientRect();
+            const fl = p._fullLayout;
+            p.dispatchEvent(new MouseEvent('click', { button: 0, clientX: r.left + fl.xaxis._offset + fl.xaxis._length * 0.2, clientY: r.top + fl.yaxis._offset + fl.yaxis._length * 0.4, bubbles: true, cancelable: true }));
+        """)
+        time.sleep(0.15)
+        driver.find_element(By.ID, "mark").click()
+        time.sleep(0.1)
+        assert "Nokta (A)" in driver.find_element(By.ID, "markTargetBadge").text, "Single Cursor A must default mark mode to Point (A)"
+        driver.find_element(By.ID, "markSaveBtn").click()
+        time.sleep(0.2)
+        assert driver.find_element(By.ID, "marksCountBadge").text == "1" and "(1)" in driver.find_element(By.ID, "openReportModalBtn").get_attribute("textContent"), "Unified mark must sync Marks popover and Report queue"
+        driver.find_element(By.ID, "marksMenuBtn").click()
+        time.sleep(0.1)
+        assert len(driver.find_elements(By.CSS_SELECTOR, "#marksPopoverList .marks-pop-row")) == 1
+        driver.find_element(By.ID, "marksClearAllBtn").click()
+        time.sleep(0.2)
+        assert driver.find_element(By.ID, "marksCountBadge").text == "0" and "(0)" in driver.find_element(By.ID, "openReportModalBtn").get_attribute("textContent")
+        driver.find_element(By.ID, "marksMenuBtn").click()
+        driver.find_element(By.ID, "cursorClearBtn").click()
+        time.sleep(0.1)
+        print("  [PASS] Fixture loading, Set/✓ states, Tol threshold, unified point marking & Noise/Wiper separation verified")
 
         # 4. Exact Mathematical Inverse Mouse Wheel Zoom, Shift+Wheel (X-only), Ctrl+Wheel (Y-only), Middle-Drag Pan, Double-Click
         # First narrow to an interior view [2.0, 12.0] and [2.0, 8.0] so clamping doesn't clip edges during inverse test
@@ -395,33 +459,36 @@ def run_browser_smoke_tests():
         time.sleep(0.4)
         assert driver.find_element(By.ID, "tabReview").is_displayed(), "Clicking İncele in Tab 2 must switch to Tab 1"
 
-        # Open Modal Settings -> change sensitivity -> save -> factory reset -> verify default balanced restored & viewport preserved
+        # Change Auto sensitivity directly from Row-2 subbar -> preserves zoom; Open Settings -> create, rename, export, delete ref profile & factory reset
         x_before_modal = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
-        driver.find_element(By.ID, "openSettingsBtn").click()
-        time.sleep(0.2)
-        assert driver.find_element(By.ID, "settingsModalBackdrop").is_displayed()
         Select(driver.find_element(By.ID, "scanModeSelect")).select_by_value("sensitive")
-        driver.find_element(By.ID, "settingsSaveBtn").click()
-        time.sleep(0.3)
-        assert not driver.find_element(By.ID, "settingsModalBackdrop").is_displayed()
-        x_after_modal = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
-        assert abs(x_after_modal[0] - x_before_modal[0]) < 1e-6, "Modal Settings must preserve X zoom"
+        time.sleep(0.25)
+        x_after_sens = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert abs(x_after_sens[0] - x_before_modal[0]) < 1e-6, "Subbar scanMode switch must preserve X zoom"
 
         driver.find_element(By.ID, "openSettingsBtn").click()
         time.sleep(0.15)
+        assert driver.find_element(By.ID, "settingsModalBackdrop").is_displayed()
         driver.find_element(By.ID, "refProfileNameInput").send_keys("Test 100mm Ref")
         driver.find_element(By.ID, "createRefProfileBtn").click()
         time.sleep(0.2)
         sel_ref_txt = Select(driver.find_element(By.ID, "refProfileSelect")).first_selected_option.text
         assert "Test 100mm Ref" in sel_ref_txt, f"Named reference profile not created/selected: {sel_ref_txt}"
+        driver.find_element(By.ID, "refProfileNameInput").send_keys("Renamed 100mm Ref")
+        driver.find_element(By.ID, "renameRefProfileBtn").click()
+        time.sleep(0.2)
+        renamed_txt = Select(driver.find_element(By.ID, "refProfileSelect")).first_selected_option.text
+        assert "Renamed 100mm Ref" in renamed_txt, f"Reference profile rename failed: {renamed_txt}"
         assert driver.find_element(By.ID, "exportRefProfileBtn").is_enabled()
         driver.find_element(By.ID, "deleteRefProfileBtn").click()
-        time.sleep(0.1)
+        time.sleep(0.15)
         driver.find_element(By.ID, "settingsFactoryResetBtn").click()
         time.sleep(0.3)
         assert driver.find_element(By.ID, "scanModeSelect").get_attribute("value") == "balanced"
         driver.find_element(By.ID, "settingsCancelBtn").click()
         time.sleep(0.15)
+        x_after_modal = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+        assert abs(x_after_modal[0] - x_before_modal[0]) < 1e-6, "Modal Settings & Reset must preserve X zoom"
 
         # Integrated User Manual (Kılavuz / Help) modal verification + viewport preservation
         x_before_help = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
@@ -545,6 +612,8 @@ def run_browser_smoke_tests():
         assert map_no_stroke["isProvisionalCls"] and "Geçici" in map_no_stroke["title"] and "~%0 (gözlenen alt)" in map_no_stroke["ticksText"], f"Provisional range MUST be explicitly labeled: {map_no_stroke}"
         assert "mm" not in map_no_stroke["ticksText"], f"Must NOT invent mm ticks without stroke length: {map_no_stroke}"
 
+        driver.find_element(By.ID, "tabBtnReview").click()
+        time.sleep(0.2)
         stroke_in = driver.find_element(By.ID, "prodStrokeMm")
         stroke_in.clear()
         stroke_in.send_keys("100")
@@ -554,7 +623,9 @@ def run_browser_smoke_tests():
         tol_in.send_keys("120")
         tol_in.send_keys(Keys.ENTER)
         time.sleep(0.35)
-        assert driver.execute_script("return document.getElementById('confirmTolBtn').hidden;"), "Enter key must commit Tolerance and hide confirm tick"
+        assert driver.execute_script("return document.getElementById('confirmTolBtn').dataset.state === 'committed';"), "Enter key must commit Tolerance and switch button to committed state"
+        driver.find_element(By.ID, "tabBtnFindings").click()
+        time.sleep(0.25)
         map_info = driver.execute_script("""
             return {
                 title: document.getElementById('strokeMapTitle').textContent,

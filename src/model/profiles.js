@@ -1,5 +1,5 @@
 /**
- * Product Families, Stroke Geometry & Extensible Healthy Reference Profiles (Sections 6 & 7)
+ * Healthy Reference Profiles & Wiper Voltage-to-Stroke Geometry (Sections 6 & 7)
  *
  * Principles:
  *   - Linear potentiometer relation applies strictly to the Wiper Output (`wiper`) channel:
@@ -7,132 +7,14 @@
  *       Deltax = DeltaV * L / Vspan
  *   - Noise channel voltage is NEVER directly converted into mechanical position error because its
  *     electrical coupling scheme and transfer function are unverified.
- *   - Never fabricates fixed stroke-based noise tolerances without verified field reference data.
- *   - Provides an extensible structure to create, compare, and store healthy baseline profiles by
- *     product family, stroke, resistance, and oscilloscope test conditions.
+ *   - Provides an extensible structure to create, compare, and store healthy baseline profiles per product/stroke.
  */
 
-import { quantileSorted } from '../analysis/local-variation.js';
 import {
   normalizeLang,
   formatEquivPositionText,
   formatResolvedRangeLabel
 } from '../i18n/translations.js';
-
-export const PRODUCT_PRESETS = Object.freeze([
-  {
-    id: 'custom',
-    family: 'Genel',
-    label: 'Özel / Belirtilmedi',
-    strokeMm: null,
-    vMinV: null,
-    vMaxV: null,
-    fullScaleV: null,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_50_10v',
-    family: 'Linear / Compact',
-    label: '50 mm · 0–10 V (Kısa Strok)',
-    strokeMm: 50,
-    vMinV: 0,
-    vMaxV: 10,
-    fullScaleV: 10,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_100_10v',
-    family: 'Linear / Compact',
-    label: '100 mm · 0–10 V (Standart)',
-    strokeMm: 100,
-    vMinV: 0,
-    vMaxV: 10,
-    fullScaleV: 10,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_100_5v',
-    family: 'Linear / Compact',
-    label: '100 mm · 0–5 V',
-    strokeMm: 100,
-    vMinV: 0,
-    vMaxV: 5,
-    fullScaleV: 5,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_100_24v',
-    family: 'Linear / Rodless',
-    label: '100 mm · 0–24 V',
-    strokeMm: 100,
-    vMinV: 0,
-    vMaxV: 24,
-    fullScaleV: 24,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_200_10v',
-    family: 'Linear / Compact',
-    label: '200 mm · 0–10 V (Orta Strok)',
-    strokeMm: 200,
-    vMinV: 0,
-    vMaxV: 10,
-    fullScaleV: 10,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_300_10v',
-    family: 'Linear / Rodless',
-    label: '300 mm · 0–10 V (Uzun Strok)',
-    strokeMm: 300,
-    vMinV: 0,
-    vMaxV: 10,
-    fullScaleV: 10,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_500_10v',
-    family: 'Linear / Heavy-Duty',
-    label: '500 mm · 0–10 V (Uzun Strok)',
-    strokeMm: 500,
-    vMinV: 0,
-    vMaxV: 10,
-    fullScaleV: 10,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  },
-  {
-    id: 'std_1000_10v',
-    family: 'Linear / Long-Stroke',
-    label: '1000 mm · 0–10 V (Ekstra Uzun)',
-    strokeMm: 1000,
-    vMinV: 0,
-    vMaxV: 10,
-    fullScaleV: 10,
-    strokeReversed: false,
-    resistanceKOhm: null,
-    toleranceMv: null
-  }
-]);
-
-export function getProductPresetById(id) {
-  return PRODUCT_PRESETS.find(p => p.id === id) || PRODUCT_PRESETS[0];
-}
 
 /**
  * Resolve effective Wiper voltage span [vMinV, vMaxV] cleanly without guessing unverified limits.
@@ -348,10 +230,8 @@ export function buildReferenceProfileFromSession(session, meta = {}) {
     schemaVersion: 1,
     id: meta.id || `ref_${rec.fingerprint}_${Date.now()}`,
     name: meta.name || `${rec.name.replace(/\.[^.]+$/, '')}${meta.strokeMm ? ' · ' + meta.strokeMm + ' mm' : ''}`.trim(),
-    family: meta.family || session.productConfig?.family || 'Genel',
     strokeMm: Number.isFinite(Number(meta.strokeMm)) ? Number(meta.strokeMm) : session.productConfig?.strokeMm || null,
     fullScaleV: Number.isFinite(Number(meta.fullScaleV)) ? Number(meta.fullScaleV) : session.productConfig?.fullScaleV || null,
-    resistanceKOhm: Number.isFinite(Number(meta.resistanceKOhm)) ? Number(meta.resistanceKOhm) : session.productConfig?.resistanceKOhm || null,
     testProfile: meta.testProfile || 'Standart 50 ms/div, DC/Noise kontrol',
     sourceRecordingName: rec.name,
     sourceFingerprint: rec.fingerprint,
@@ -409,10 +289,8 @@ export function parseImportedReferenceProfile(jsonText, overrideName = '', lang 
     schemaVersion: 1,
     id: `ref_imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: cleanName,
-    family: typeof parsed.family === 'string' && parsed.family.trim() ? parsed.family.trim() : 'Genel',
     strokeMm: Number.isFinite(strokeNum) && strokeNum > 0 ? strokeNum : null,
     fullScaleV: Number.isFinite(fsNum) && fsNum > 0 ? fsNum : null,
-    resistanceKOhm: null,
     testProfile: typeof parsed.testProfile === 'string' ? parsed.testProfile : '',
     sourceRecordingName: typeof parsed.sourceRecordingName === 'string' ? parsed.sourceRecordingName : cleanName,
     sourceFingerprint: typeof parsed.sourceFingerprint === 'string' ? parsed.sourceFingerprint : 'imported',
@@ -530,4 +408,85 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
       .join(' · '),
     comparisons
   };
+}
+
+/**
+ * Detect localized contiguous block zones exceeding a selected healthy reference profile.
+ * Merges consecutive exceeding blocks strictly inside the same frame.
+ */
+export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, referenceProfile) {
+  if (!referenceProfile || !Array.isArray(blockMetrics)) return [];
+  const zones = [];
+
+  for (let c = 0; c < 2; c++) {
+    const role = effectiveRoles[c];
+    const refStats =
+      role === 'noise' || role === 'reference'
+        ? referenceProfile.noiseStats
+        : role === 'wiper'
+          ? referenceProfile.wiperStats
+          : null;
+    const blocks = blockMetrics[c];
+    if (!refStats || !Array.isArray(blocks) || !blocks.length) continue;
+
+    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : refStats.medianP90Mv;
+    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : refStats.p95P90Mv;
+    const refBaseFloor = Math.max(refMed || 0, refStats.stepMv ? refStats.stepMv * 0.8 : 20, 15);
+    const refLimitMv = Math.max((refP95 || refBaseFloor) * 1.3, refBaseFloor + 45, 50);
+
+    let active = null;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      const spreadMv = role === 'wiper' ? b.quadP90Mv : b.rawP90Mv;
+      const ppMv = role === 'wiper' ? b.quadPpMv : b.rawPpMv;
+      if (spreadMv < refLimitMv) {
+        if (active) {
+          zones.push(active);
+          active = null;
+        }
+        continue;
+      }
+
+      const ratio = spreadMv / refBaseFloor;
+      if (active && active.frameIndex === b.frameIndex && b.startSampleIndex <= active.endSampleIndex + 65) {
+        active.endSampleIndex = b.endSampleIndex;
+        active.endSampleNumber = b.endSampleNumber;
+        active.endX = b.endX;
+        active.blockCount++;
+        if (spreadMv > active.maxSpreadMv) {
+          active.maxSpreadMv = spreadMv;
+          active.maxPpMv = Math.max(active.maxPpMv, ppMv);
+          active.peakSampleIndex = b.maxAbsQuadResSampleIndex ?? b.startSampleIndex;
+          active.peakX = b.centerX;
+          active.ratio = ratio;
+        } else {
+          active.maxPpMv = Math.max(active.maxPpMv, ppMv);
+        }
+      } else {
+        if (active) zones.push(active);
+        active = {
+          channelIndex: c,
+          role,
+          frameIndex: b.frameIndex,
+          frameNumber: b.frameNumber,
+          startSampleIndex: b.startSampleIndex,
+          endSampleIndex: b.endSampleIndex,
+          startSampleNumber: b.startSampleNumber,
+          endSampleNumber: b.endSampleNumber,
+          peakSampleIndex: b.maxAbsQuadResSampleIndex ?? b.startSampleIndex,
+          startX: b.startX,
+          endX: b.endX,
+          peakX: b.centerX,
+          maxSpreadMv: spreadMv,
+          maxPpMv: ppMv,
+          refBaselineMv: refBaseFloor,
+          ratio,
+          blockCount: 1,
+          refName: referenceProfile.name || ''
+        };
+      }
+    }
+    if (active) zones.push(active);
+  }
+  return zones;
 }

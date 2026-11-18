@@ -764,7 +764,7 @@ export const UI_I18N = Object.freeze({
     tabReview: '📊 İnceleme',
     tabFindingsPrefix: '🔎 Bulgular',
     tabInfo: '📋 Kayıt Bilgileri',
-    openFileBtn: '📂 Dosya Aç',
+    openFileBtn: 'Dosya Aç',
     openFileTitle: 'Bilgisayardan .REC veya .CSV osiloskop kaydı aç (Sürükle-bırak destekli)',
     demoLabel: 'Örnek:',
     demoTitle: 'Örnek kayıt seçimi',
@@ -781,9 +781,11 @@ export const UI_I18N = Object.freeze({
     tolCh2QuickTitle: 'CH2 mutlak tolerans eşiği (mV) — boş bırakılırsa CH2 kendi verisinden otomatik eşik çıkarır',
     tolSetBtnTitle: 'Tolerans eşiğini uygula (Enter)',
     tolCommittedTitle: 'Tolerans eşiği aktif — tıklayarak silebilirsiniz',
+    scanModePrefix: 'Oto:',
+    scanManualHint: 'Manuel',
     scanModeAutoTitle: 'Tolerans girilmediğinde otomatik adaptif hassasiyet; seçince manuel toleransları temizler',
     scanModeTolActiveTitle: 'Manuel tolerans aktif — otomatik hassasiyete dönmek için buradan seçim yapabilirsiniz',
-    openSettingsBtn: '⚙ Ayarlar',
+    openSettingsBtn: 'Ayarlar',
     openSettingsTitle: 'Kanal rolleri ve sağlam referans profilleri',
     openHelpTitle: 'Yardım / Help',
     langMenuTitle: 'Dil / Language',
@@ -993,10 +995,9 @@ export const UI_I18N = Object.freeze({
         unknown: 'Bilinmiyor'
       },
       scanModeSelect: {
-        manual: 'Oto: Manuel',
-        sensitive: 'Oto: Hassas',
-        balanced: 'Oto: Dengeli',
-        strict: 'Oto: Yüksek Eşik'
+        sensitive: 'Hassas',
+        balanced: 'Dengeli',
+        strict: 'Yüksek Eşik'
       },
       markVerdict: {
         'İnceleme Adayı': 'İnceleme Adayı',
@@ -1019,7 +1020,7 @@ export const UI_I18N = Object.freeze({
     tabReview: '📊 Review',
     tabFindingsPrefix: '🔎 Findings',
     tabInfo: '📋 Recording Info',
-    openFileBtn: '📂 Open File',
+    openFileBtn: 'Open File',
     openFileTitle: 'Open .REC or .CSV oscilloscope recording from computer (Drag & drop supported)',
     demoLabel: 'Sample:',
     demoTitle: 'Sample fixture selection',
@@ -1036,9 +1037,11 @@ export const UI_I18N = Object.freeze({
     tolCh2QuickTitle: 'CH2 tolerance limit (mV) — leave empty to derive CH2 adaptive floor from CH2 data',
     tolSetBtnTitle: 'Apply tolerance threshold (Enter)',
     tolCommittedTitle: 'Tolerance threshold active — click to clear',
+    scanModePrefix: 'Auto:',
+    scanManualHint: 'Manual',
     scanModeAutoTitle: 'Auto adaptive sensitivity; choosing an auto mode clears manual Tol thresholds',
     scanModeTolActiveTitle: 'Manual tolerance active — choose an Auto option to clear and return to adaptive scanning',
-    openSettingsBtn: '⚙ Settings',
+    openSettingsBtn: 'Settings',
     openSettingsTitle: 'Channel roles and healthy reference profiles',
     openHelpTitle: 'Help / User Manual',
     langMenuTitle: 'Language / Dil',
@@ -1248,10 +1251,9 @@ export const UI_I18N = Object.freeze({
         unknown: 'Unknown'
       },
       scanModeSelect: {
-        manual: 'Auto: Manual',
-        sensitive: 'Auto: Sensitive',
-        balanced: 'Auto: Balanced',
-        strict: 'Auto: Strict'
+        sensitive: 'Sensitive',
+        balanced: 'Balanced',
+        strict: 'Strict'
       },
       markVerdict: {
         'İnceleme Adayı': 'Inspection Candidate',

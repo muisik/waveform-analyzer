@@ -222,21 +222,31 @@ def run_browser_smoke_tests():
         assert driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state;") == "dirty"
         driver.find_element(By.ID, "confirmTolCh1Btn").click()
         time.sleep(0.25)
-        assert driver.execute_script("const b=document.getElementById('confirmTolCh1Btn'); return b.dataset.state==='committed' && document.getElementById('scanModeSelect').value==='manual' && document.getElementById('scanModeSelect').disabled===false;"), "Setting Tol must switch Oto dropdown to 'manual' while keeping it selectable"
+        assert driver.execute_script("""
+            const b = document.getElementById('confirmTolCh1Btn');
+            const s = document.getElementById('scanModeSelect');
+            const box = document.getElementById('scanModeBox');
+            const hint = document.getElementById('scanManualHint');
+            const hasManualOpt = Array.from(s.options).some(o => o.value === 'manual');
+            return b.dataset.state === 'committed' && !hasManualOpt && s.selectedIndex === -1 && box.classList.contains('is-manual') && getComputedStyle(hint).display !== 'none' && !s.disabled;
+        """), "Setting Tol must show faded Manuel outside dropdown options while keeping Auto dropdown selectable"
         tol500_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
         assert tol500_cnt < default_badge_cnt, f"CH1 Tol=500 mV must dynamically narrow findings below adaptive count ({tol500_cnt} vs {default_badge_cnt})"
 
-        # Selecting an Auto mode from #scanModeSelect must clear Tol inputs & restore Auto sensitivity
+        # Selecting ANY Auto mode (even same prior 'balanced' or 'sensitive') must fire change & clear Tol inputs
+        Select(driver.find_element(By.ID, "scanModeSelect")).select_by_value("balanced")
+        time.sleep(0.2)
+        assert tol1_in.get_attribute("value") == "" and driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state === 'empty' && !document.getElementById('scanModeBox').classList.contains('is-manual') && document.getElementById('scanModeSelect').value === 'balanced';"), "Choosing even the previously active Auto option from is-manual must clear entered Tol values"
+
         Select(driver.find_element(By.ID, "scanModeSelect")).select_by_value("sensitive")
-        time.sleep(0.25)
-        assert tol1_in.get_attribute("value") == "" and driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state;") == "empty", "Choosing Auto option from Oto dropdown must clear entered Tol values"
+        time.sleep(0.2)
 
         tol2_in = driver.find_element(By.ID, "prodTolCh2Mv")
         tol2_in.clear()
         tol2_in.send_keys("500")
         driver.find_element(By.ID, "confirmTolCh2Btn").click()
         time.sleep(0.2)
-        assert driver.execute_script("return document.getElementById('confirmTolCh2Btn').dataset.state==='committed' && document.getElementById('scanModeSelect').value==='manual';")
+        assert driver.execute_script("return document.getElementById('confirmTolCh2Btn').dataset.state==='committed' && document.getElementById('scanModeSelect').selectedIndex===-1 && document.getElementById('scanModeBox').classList.contains('is-manual');")
 
         pills = driver.find_elements(By.CSS_SELECTOR, "#compactChannelStrip .ch-pill")
         assert len(pills) == 2
@@ -560,15 +570,7 @@ def run_browser_smoke_tests():
         time.sleep(0.15)
         hantek_text_tr = driver.execute_script("return document.getElementById('helpContent').textContent;")
         assert "bekleniyor" in hantek_text_tr.lower() and "örnek" in hantek_text_tr.lower(), "Hantek section must mark format as pending sample verification"
-
-        driver.find_element(By.ID, "helpLangEnBtn").click()
-        time.sleep(0.15)
-        help_title_en = driver.execute_script("return document.getElementById('helpModalTitle').textContent;")
-        assert "User Manual" in help_title_en
-        hantek_text_en = driver.execute_script("return document.getElementById('helpContent').textContent;")
-        assert "pending" in hantek_text_en.lower() or "unverified" in hantek_text_en.lower()
-        driver.find_element(By.ID, "helpLangTrBtn").click()
-        time.sleep(0.1)
+        assert driver.execute_script("return !document.getElementById('helpLangTrBtn') && !document.getElementById('helpLangEnBtn');"), "Secondary help modal language buttons must be removed"
 
         # Scrollability inside right pane and close via ESC, then reopen & close via Close button
         driver.execute_script("document.querySelector('#helpSidebar [data-help-sec=\"scope_unit_utd2152se\"]').click();")
@@ -709,9 +711,8 @@ def run_browser_smoke_tests():
         assert driver.find_element(By.ID, "reportSerialInput").get_attribute("value") == "SAMPLE_NOISY", "Report serial must default to filename base"
         assert driver.find_element(By.ID, "reportAssessmentSelect").get_attribute("value") == "not_evaluated", "Report assessment MUST default to not_evaluated"
         Select(driver.find_element(By.ID, "reportAssessmentSelect")).select_by_value("further_inspection")
-        driver.find_element(By.ID, "reportLangEnBtn").click()
-        time.sleep(0.1)
-        assert "Report Builder" in driver.find_element(By.ID, "reportModalTitle").text
+        assert driver.execute_script("return !document.getElementById('reportLangTrBtn') && !document.getElementById('reportLangEnBtn');"), "Secondary report modal language buttons must be removed"
+        assert "Teknik İnceleme Raporu" in driver.find_element(By.ID, "reportModalTitle").text
 
         rpt_pdf = driver.execute_async_script("""
             const done = arguments[arguments.length - 1];
@@ -770,6 +771,14 @@ def run_browser_smoke_tests():
         time.sleep(0.15)
         assert "User Manual" in driver.find_element(By.ID, "helpModalTitle").text, "Help manual must auto-sync to EN"
         driver.find_element(By.ID, "closeHelpTopBtn").click()
+        time.sleep(0.1)
+
+        driver.find_element(By.ID, "exportMenuBtn").click()
+        time.sleep(0.1)
+        driver.find_element(By.ID, "openReportFromMenuBtn").click()
+        time.sleep(0.15)
+        assert "Report Builder" in driver.find_element(By.ID, "reportModalTitle").text, "Report modal must auto-sync to EN"
+        driver.find_element(By.ID, "reportCloseBtn").click()
         time.sleep(0.1)
 
         driver.find_element(By.ID, "langMenuBtn").click()

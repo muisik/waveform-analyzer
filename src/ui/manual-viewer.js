@@ -102,7 +102,7 @@ function renderManualBlock(block) {
   return document.createTextNode('');
 }
 
-export function initHelpManualController(getEl, onLanguageChange = null) {
+export function initHelpManualController(getEl) {
   const manual =
     typeof window !== 'undefined' && window.__WF_EMBEDDED_MANUAL__
       ? window.__WF_EMBEDDED_MANUAL__
@@ -115,8 +115,6 @@ export function initHelpManualController(getEl, onLanguageChange = null) {
   const backdrop = getEl('helpModalBackdrop');
   const sidebarEl = getEl('helpSidebar');
   const contentEl = getEl('helpContent');
-  const langTrBtn = getEl('helpLangTrBtn');
-  const langEnBtn = getEl('helpLangEnBtn');
   const titleEl = getEl('helpModalTitle');
   const footerNoteEl = getEl('helpFooterNote');
   const closeBottomBtn = getEl('closeHelpBottomBtn');
@@ -164,9 +162,6 @@ export function initHelpManualController(getEl, onLanguageChange = null) {
     closeBottomBtn.textContent = currentLang === 'tr' ? 'Kapat' : 'Close';
     if (closeTopBtn) closeTopBtn.title = currentLang === 'tr' ? 'Kılavuzu kapat (ESC)' : 'Close manual (ESC)';
 
-    langTrBtn.classList.toggle('active-mode', currentLang === 'tr');
-    langEnBtn.classList.toggle('active-mode', currentLang === 'en');
-
     const sec = sections.find(s => s.id === activeSectionId) || sections[0];
     if (!sec) {
       contentEl.textContent =
@@ -187,15 +182,12 @@ export function initHelpManualController(getEl, onLanguageChange = null) {
     }
   }
 
-  function setLanguage(lang, { notify = false } = {}) {
+  function setLanguage(lang) {
     const next = lang === 'en' ? 'en' : 'tr';
     if (currentLang === next) return;
     currentLang = next;
     renderSidebar();
     renderContent();
-    if (notify && typeof onLanguageChange === 'function') {
-      onLanguageChange(next);
-    }
   }
 
   function openHelp() {
@@ -219,13 +211,10 @@ export function initHelpManualController(getEl, onLanguageChange = null) {
     if (e.target === backdrop) closeHelp();
   };
 
-  langTrBtn.onclick = () => setLanguage('tr', { notify: true });
-  langEnBtn.onclick = () => setLanguage('en', { notify: true });
-
   return {
     isOpen: () => backdrop.classList.contains('open'),
     getLanguage: () => currentLang,
-    setLanguage: lang => setLanguage(lang, { notify: false }),
+    setLanguage,
     open: openHelp,
     close: closeHelp
   };

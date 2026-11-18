@@ -971,9 +971,6 @@ namespace WaveformAnalyzer
                             await wait(100);
                             const hantekTr = document.getElementById('helpContent').textContent.toLowerCase();
                             const helpHasHantekPending = Boolean(hantekBtn) && hantekTr.includes('bekleniyor') && hantekTr.includes('örnek');
-                            document.getElementById('helpLangEnBtn').click();
-                            await wait(120);
-                            const helpEnOk = document.getElementById('helpModalTitle').textContent.includes('User Manual');
                             document.getElementById('closeHelpBottomBtn').click();
                             await wait(100);
 
@@ -989,6 +986,7 @@ namespace WaveformAnalyzer
                             document.getElementById('openHelpBtn').click();
                             await wait(160);
                             const globalEnHelpSyncedOk = document.getElementById('helpModalTitle').textContent.includes('User Manual');
+                            const helpEnOk = globalEnHelpSyncedOk;
                             document.getElementById('closeHelpBottomBtn').click();
                             await wait(100);
                             document.getElementById('appLangTrBtn').click();

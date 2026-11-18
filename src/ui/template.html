@@ -33,16 +33,23 @@
 
       <div class="topbar-right">
         <label class="file-btn-label" data-i18n-title="openFileTitle" title="Bilgisayardan .REC veya .CSV osiloskop kaydı aç (Sürükle-bırak destekli)">
-          <span data-i18n="openFileBtn">📂 Dosya Aç</span>
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M1.8 4.2a1 1 0 0 1 1-1h3.1l1.3 1.4h6a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"></path>
+          </svg>
+          <span data-i18n="openFileBtn">Dosya Aç</span>
           <input id="file" type="file" accept=".REC,.rec,.CSV,.csv">
         </label>
-        <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Kanal rolleri ve sağlam referans profilleri">
-          ⚙ Ayarlar
+        <button id="openSettingsBtn" class="settings-btn" type="button" data-i18n-title="openSettingsTitle" title="Kanal rolleri ve sağlam referans profilleri">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.2"></circle>
+            <path d="M8 1.8v1.4M8 12.8v1.4M2.7 4.9l1.2.7M12.1 10.4l1.2.7M2.7 11.1l1.2-.7M12.1 5.6l1.2-.7"></path>
+          </svg>
+          <span data-i18n="openSettingsBtn">Ayarlar</span>
         </button>
         <button id="openHelpBtn" class="help-btn help-icon-btn" type="button" data-i18n-title="openHelpTitle" title="Yardım / Help" aria-label="Yardım / Help">?</button>
         <div class="lang-dropdown-wrap">
           <button id="langMenuBtn" class="lang-icon-btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="langMenuTitle" title="Dil / Language" aria-label="Dil / Language">
-            <svg class="globe-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+            <svg class="globe-svg" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
               <circle cx="8" cy="8" r="6.2"></circle>
               <ellipse cx="8" cy="8" rx="3" ry="6.2"></ellipse>
               <line x1="1.8" y1="8" x2="14.2" y2="8"></line>
@@ -50,7 +57,9 @@
             <span id="activeLangFlag" class="flag-slot" aria-hidden="true">
               <svg viewBox="0 0 18 12" width="16" height="11"><rect width="18" height="12" rx="1.5" fill="#e30a17"/><circle cx="7.4" cy="6" r="3" fill="#fff"/><circle cx="8.2" cy="6" r="2.4" fill="#e30a17"/><polygon points="11.2,6 12.8,5.5 12.2,6 12.8,6.5" fill="#fff"/></svg>
             </span>
-            <span style="font-size:10px;line-height:1">▾</span>
+            <svg viewBox="0 0 10 6" width="8" height="5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="1.5 1.2 5 4.8 8.5 1.2"></polyline>
+            </svg>
           </button>
           <div id="langMenuPopover" class="export-popover lang-popover" role="menu">
             <button id="appLangTrBtn" class="active-mode" type="button" role="menuitem" title="Türkçe">
@@ -129,12 +138,17 @@
           </button>
         </span>
 
-        <select id="scanModeSelect" class="subbar-compact-sel" data-i18n-title="scanModeAutoTitle" title="Tolerans girilmediğinde otomatik adaptif hassasiyet">
-          <option value="manual">Oto: Manuel</option>
-          <option value="sensitive">Oto: Hassas</option>
-          <option value="balanced" selected>Oto: Dengeli</option>
-          <option value="strict">Oto: Yüksek Eşik</option>
-        </select>
+        <span class="ctrl-inline-light scan-mode-ctrl" data-i18n-title="scanModeAutoTitle" title="Tolerans girilmediğinde otomatik adaptif hassasiyet; seçince manuel toleransları temizler">
+          <span class="scan-mode-prefix" data-i18n="scanModePrefix">Oto:</span>
+          <span id="scanModeBox" class="scan-mode-box">
+            <select id="scanModeSelect" class="subbar-compact-sel">
+              <option value="sensitive">Hassas</option>
+              <option value="balanced" selected>Dengeli</option>
+              <option value="strict">Yüksek Eşik</option>
+            </select>
+            <span id="scanManualHint" class="scan-manual-hint" aria-hidden="true" data-i18n="scanManualHint">Manuel</span>
+          </span>
+        </span>
 
         <span class="subbar-sep"></span>
 
@@ -528,13 +542,7 @@
     <div id="helpModal" class="modal-dialog help-dialog" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
       <div class="modal-header">
         <strong id="helpModalTitle" style="font-size:15px">📖 Waveform Analyzer — Kullanma Kılavuzu</strong>
-        <div class="row">
-          <div class="lang-switch" role="group" aria-label="Dil seçimi">
-            <button id="helpLangTrBtn" class="sm active-mode" type="button">TR Türkçe</button>
-            <button id="helpLangEnBtn" class="sm" type="button">EN English</button>
-          </div>
-          <button id="closeHelpTopBtn" class="sm" type="button" title="Kılavuzu kapat (ESC)">✕</button>
-        </div>
+        <button id="closeHelpTopBtn" class="sm" type="button" title="Kılavuzu kapat (ESC)">✕</button>
       </div>
 
       <div class="help-layout">
@@ -556,13 +564,7 @@
     <div id="reportModal" class="modal-dialog report-dialog" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
       <div class="modal-header">
         <strong id="reportModalTitle" style="font-size:15px">📑 Teknik İnceleme Raporu Hazırlama</strong>
-        <div class="row">
-          <div class="lang-switch" role="group" aria-label="Rapor dili">
-            <button id="reportLangTrBtn" class="sm active-mode" type="button">TR Türkçe</button>
-            <button id="reportLangEnBtn" class="sm" type="button">EN English</button>
-          </div>
-          <button id="closeReportTopBtn" class="sm" type="button" title="Kapat (ESC)">✕</button>
-        </div>
+        <button id="closeReportTopBtn" class="sm" type="button" title="Kapat (ESC)">✕</button>
       </div>
 
       <div class="modal-body">

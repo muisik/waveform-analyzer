@@ -115,7 +115,6 @@ let reportItems = [];
 let findingAnnotations = new Map();
 let pendingMarkTarget = null;
 let appLang = 'tr';
-let reportModalLang = 'tr';
 let expandedDetailIds = new Set();
 let savedRefProfiles = [];
 let suppressPlotClickUntil = 0;
@@ -189,14 +188,23 @@ function syncProdConfirmButtons() {
   syncSingleInputSetUi($('prodTolCh1Mv'), $('confirmTolCh1Btn'), committedTolCh1Raw, 'tolCommittedTitle', 'tolSetBtnTitle');
   syncSingleInputSetUi($('prodTolCh2Mv'), $('confirmTolCh2Btn'), committedTolCh2Raw, 'tolCommittedTitle', 'tolSetBtnTitle');
   const sel = $('scanModeSelect');
+  const box = $('scanModeBox');
+  const ctrlWrap = sel ? sel.closest('.scan-mode-ctrl') : null;
   if (sel) {
     const hasAnyTol =
       parseOptionalPositiveNum(committedTolCh1Raw) !== null ||
       parseOptionalPositiveNum(committedTolCh2Raw) !== null;
     sel.disabled = false;
     sel.classList.toggle('tol-overridden', hasAnyTol);
-    sel.value = hasAnyTol ? 'manual' : lastAutoScanMode;
-    sel.title = hasAnyTol ? t().scanModeTolActiveTitle : t().scanModeAutoTitle;
+    if (box) box.classList.toggle('is-manual', hasAnyTol);
+    if (hasAnyTol) {
+      sel.selectedIndex = -1;
+    } else {
+      sel.value = lastAutoScanMode;
+    }
+    const tip = hasAnyTol ? t().scanModeTolActiveTitle : t().scanModeAutoTitle;
+    sel.title = tip;
+    if (ctrlWrap) ctrlWrap.title = tip;
   }
 }
 
@@ -241,13 +249,18 @@ function resizeScope() {
 function syncSelectOptions(selectId, map) {
   const el = $(selectId);
   if (!el || !map) return;
+  const curIdx = el.selectedIndex;
   const cur = el.value;
   for (const opt of el.options) {
     if (Object.prototype.hasOwnProperty.call(map, opt.value)) {
       opt.textContent = map[opt.value];
     }
   }
-  el.value = cur;
+  if (curIdx < 0) {
+    el.selectedIndex = -1;
+  } else {
+    el.value = cur;
+  }
 }
 
 function syncPlotOverlayUiButtons() {
@@ -423,7 +436,6 @@ function persistSettings() {
 
 function applySettingsToDom(cfg) {
   appLang = normalizeLang(cfg.lang);
-  reportModalLang = appLang;
   lowerMode = cfg.lowerMode === 'outlier' ? 'outlier' : 'variation';
   showFrameBounds = cfg.bounds !== false;
   showCluePins = cfg.showCluePins !== false;
@@ -3343,15 +3355,15 @@ export async function initApp() {
     }
   };
 
-  async function setAppLanguage(nextLang, { persist = true, syncHelp = true, force = false } = {}) {
+  async function setAppLanguage(nextLang, { persist = true, force = false } = {}) {
     const normalized = normalizeLang(nextLang);
     if (!force && normalized === appLang) return;
     appLang = normalized;
-    reportModalLang = appLang;
     applyStaticUiTranslations(appLang);
+    syncProdConfirmButtons();
     renderRefProfileOptions($('refProfileSelect') ? $('refProfileSelect').value : '');
-    if (syncHelp && helpController) {
-      helpController.setLanguage(appLang, { notify: false });
+    if (helpController) {
+      helpController.setLanguage(appLang);
     }
     notifyHostLanguage(appLang);
 
@@ -3394,10 +3406,8 @@ export async function initApp() {
   }
 
   // Tab Navigation & Help Manual Modal (Preserves active recording, zoom viewport, visibility, selection)
-  helpController = initHelpManualController($, nextLang => {
-    void setAppLanguage(nextLang, { syncHelp: false });
-  });
-  helpController.setLanguage(appLang, { notify: false });
+  helpController = initHelpManualController($);
+  helpController.setLanguage(appLang);
   notifyHostLanguage(appLang);
 
   const langMenuBtn = $('langMenuBtn');
@@ -3700,15 +3710,9 @@ export async function initApp() {
     persistSettings();
   };
 
-  // Subbar Sensitivity Selector (Oto: Manuel / Hassas / Dengeli / Yüksek Eşik)
+  // Subbar Auto Sensitivity Selector (Hassas / Dengeli / Yüksek Eşik; selecting clears manual Tol limits)
   $('scanModeSelect').onchange = async () => {
     const val = $('scanModeSelect').value;
-    if (val === 'manual') {
-      if (parseOptionalPositiveNum(committedTolCh1Raw) === null && parseOptionalPositiveNum(committedTolCh2Raw) === null) {
-        if ($('prodTolCh1Mv')) $('prodTolCh1Mv').focus();
-      }
-      return;
-    }
     lastAutoScanMode = SENSITIVITY_PRESETS[val] ? val : 'balanced';
     committedTolCh1Raw = '';
     committedTolCh2Raw = '';
@@ -4206,23 +4210,20 @@ export async function initApp() {
   const reportBackdrop = $('reportModalBackdrop');
   const renderReportModalContent = () => {
     if (!session) return;
+    const isEn = appLang === 'en';
     const model = buildInspectionReportModel(session, reportItems, {
-      lang: reportModalLang,
+      lang: appLang,
       assessment: $('reportAssessmentSelect').value,
       technicianName: $('reportTechnicianInput').value,
       technicianNote: $('reportTechNoteInput').value
     });
 
-    $('reportLangTrBtn').classList.toggle('active-mode', reportModalLang === 'tr');
-    $('reportLangEnBtn').classList.toggle('active-mode', reportModalLang === 'en');
-    $('reportModalTitle').textContent =
-      reportModalLang === 'en'
-        ? '📑 Technical Waveform Inspection Report Builder'
-        : '📑 Teknik İnceleme Raporu Hazırlama';
-    $('reportProductSummaryBar').textContent =
-      reportModalLang === 'en'
-        ? `${model.fileName} · Model: ${model.product.modelPart} · Serial: ${model.product.serialPart} · Stroke: ${model.product.strokePart} · Output: ${model.product.rangeText}`
-        : `${model.fileName} · Model: ${model.product.modelPart} · Seri: ${model.product.serialPart} · Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
+    $('reportModalTitle').textContent = isEn
+      ? '📑 Technical Waveform Inspection Report Builder'
+      : '📑 Teknik İnceleme Raporu Hazırlama';
+    $('reportProductSummaryBar').textContent = isEn
+      ? `${model.fileName} · Model: ${model.product.modelPart} · Serial: ${model.product.serialPart} · Stroke: ${model.product.strokePart} · Output: ${model.product.rangeText}`
+      : `${model.fileName} · Model: ${model.product.modelPart} · Seri: ${model.product.serialPart} · Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
 
     const listEl = $('reportItemsList');
     listEl.replaceChildren();
@@ -4230,10 +4231,9 @@ export async function initApp() {
       const empty = document.createElement('div');
       empty.className = 'hint';
       empty.style.padding = '12px';
-      empty.textContent =
-        reportModalLang === 'en'
-          ? 'No inspection items selected yet. You can still generate an overview-only summary PDF, or add findings/clusters/manual view ranges.'
-          : 'Henüz rapora bulgu eklenmedi. Dilerseniz sadece genel özet raporu alabilir veya "+ Aktif Grafik Bölgesini Ekle" / Bulgular listesinden bölge ekleyebilirsiniz.';
+      empty.textContent = isEn
+        ? 'No inspection items selected yet. You can still generate an overview-only summary PDF, or add findings/clusters/manual view ranges.'
+        : 'Henüz rapora bulgu eklenmedi. Dilerseniz sadece genel özet raporu alabilir veya "+ Aktif Grafik Bölgesini Ekle" / Bulgular listesinden bölge ekleyebilirsiniz.';
       listEl.append(empty);
     } else {
       model.items.forEach((it, idx) => {
@@ -4247,7 +4247,7 @@ export async function initApp() {
         title.textContent = `${idx + 1}. ${it.headline}`;
         const rm = document.createElement('button');
         rm.className = 'sm';
-        rm.textContent = reportModalLang === 'en' ? 'Remove' : 'Kaldır';
+        rm.textContent = isEn ? 'Remove' : 'Kaldır';
         rm.onclick = () => {
           reportItems.splice(idx, 1);
           updateReportQueueButtons();
@@ -4259,17 +4259,16 @@ export async function initApp() {
         const sub = document.createElement('div');
         sub.className = 'hint';
         const passPart =
-          it.passCountLabel || formatPassCountLabelText(it.passStatus || 'undetermined', it.passCount, reportModalLang);
-        const evUnit = reportModalLang === 'en' ? 'events' : 'olay';
+          it.passCountLabel || formatPassCountLabelText(it.passStatus || 'undetermined', it.passCount, appLang);
+        const evUnit = isEn ? 'events' : 'olay';
         sub.textContent =
           `${it.positionLabel} · ${it.maxDeviationMv.toFixed(0)} mV · ${it.occurrenceCount} ${evUnit} / ${passPart} (${it.reliabilityLabel})`;
 
         const noteInp = document.createElement('input');
         noteInp.type = 'text';
-        noteInp.placeholder =
-          reportModalLang === 'en'
-            ? 'Optional descriptive note for this finding...'
-            : 'Bu bulgu için isteğe bağlı açıklama notu...';
+        noteInp.placeholder = isEn
+          ? 'Optional descriptive note for this finding...'
+          : 'Bu bulgu için isteğe bağlı açıklama notu...';
         noteInp.value = rawRef.note || '';
         noteInp.onchange = () => {
           rawRef.note = noteInp.value;
@@ -4304,14 +4303,6 @@ export async function initApp() {
   reportBackdrop.onclick = e => {
     if (e.target === reportBackdrop) closeReportModal();
   };
-  $('reportLangTrBtn').onclick = () => {
-    reportModalLang = 'tr';
-    renderReportModalContent();
-  };
-  $('reportLangEnBtn').onclick = () => {
-    reportModalLang = 'en';
-    renderReportModalContent();
-  };
   $('addVisibleToReportBtn').onclick = () => addVisibleRangeToReport();
   $('reportAddCurrentViewBtn').onclick = () => {
     addVisibleRangeToReport();
@@ -4327,7 +4318,7 @@ export async function initApp() {
     try {
       $('err').textContent = '';
       const model = buildInspectionReportModel(session, reportItems, {
-        lang: reportModalLang,
+        lang: appLang,
         assessment: $('reportAssessmentSelect').value,
         technicianName: $('reportTechnicianInput').value,
         technicianNote: $('reportTechNoteInput').value
@@ -4336,7 +4327,7 @@ export async function initApp() {
         lowerMode
       });
       const base = session.recording.name.replace(/\.[^.]+$/, '');
-      const langSuffix = reportModalLang === 'en' ? 'inspection_report_en' : 'teknik_rapor_tr';
+      const langSuffix = appLang === 'en' ? 'inspection_report_en' : 'teknik_rapor_tr';
       triggerBlobDownload(blob, `${base}_${langSuffix}.pdf`);
     } catch (err) {
       $('err').textContent =

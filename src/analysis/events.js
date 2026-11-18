@@ -441,13 +441,17 @@ function scoreAndPrioritize({
   isNearSettingChange,
   role,
   productConfig,
+  channelTolMv = null,
   hasDropoutStep,
   hasSaturation
 }) {
   const effMeasuredMv = Math.round(measuredMv * 100) / 100;
   const resolvedSpan = resolveVoltageSpanConfig(productConfig, null);
   const fullScaleV = resolvedSpan.usable ? resolvedSpan.vSpanV : productConfig && Number(productConfig.fullScaleV);
-  const tolMv = productConfig && Number(productConfig.toleranceMv);
+  const tolMv =
+    Number.isFinite(Number(channelTolMv)) && Number(channelTolMv) > 0
+      ? Number(channelTolMv)
+      : productConfig && Number(productConfig.toleranceMv);
   const pctFs = Number.isFinite(fullScaleV) && fullScaleV > 0 ? (effMeasuredMv / (fullScaleV * 1000)) * 100 : null;
   const exceedsTol = Number.isFinite(tolMv) && tolMv > 0 && effMeasuredMv > tolMv;
 
@@ -553,10 +557,19 @@ export function scanInspectionCandidates(
     provisionalRange
   );
 
-  const prodTolMv =
+  const legacyTol =
     productConfig && Number.isFinite(Number(productConfig.toleranceMv)) && Number(productConfig.toleranceMv) > 0
       ? Number(productConfig.toleranceMv)
       : null;
+  const prodTolMvByCh = [0, 1].map(c => {
+    const raw = productConfig ? (c === 0 ? productConfig.toleranceMvCh1 : productConfig.toleranceMvCh2) : undefined;
+    if (raw !== undefined && raw !== null && raw !== '' && Number.isFinite(Number(raw)) && Number(raw) > 0) {
+      return Number(raw);
+    }
+    return raw === null ? null : legacyTol;
+  });
+  const anyTolSet = prodTolMvByCh[0] !== null || prodTolMvByCh[1] !== null;
+  const prodTolMv = anyTolSet ? (prodTolMvByCh[0] ?? prodTolMvByCh[1]) : null;
 
   const flagFrameSet = new Set();
   for (const f of flags || []) {
@@ -668,18 +681,67 @@ export function scanInspectionCandidates(
       });
     }
 
-    const sustainedTriggerMv = prodTolMv || opts.sustainedRippleMinMv || 140;
+    const useRawCanonical = role !== CHANNEL_ROLES.WIPER;
+    const chTolMv = prodTolMvByCh[c];
+    const modeScale = modeKey === 'sensitive' ? 0.85 : modeKey === 'strict' ? 1.4 : 1.0;
+    const ownSpreadStats = useRawCanonical ? rawP90Stats : quadP90Stats;
+    const ownPpStats = useRawCanonical ? rawPpStats : quadPpStats;
+    const quantStepFloor = typicalStepMv ? typicalStepMv * 2.4 : 25;
+    const autoThresholdMv = Math.round(
+      Math.max(quantStepFloor, ownPpStats.median * 1.3 + ownPpStats.mad, 40) * modeScale
+    );
+    const autoSpikeFloorMv = Math.round(
+      Math.max(
+        typicalStepMv ? typicalStepMv * opts.spikeMinLsb : 25,
+        ownSpreadStats.median * 1.15 * modeScale,
+        40 * modeScale
+      )
+    );
+    const autoStepFloorMv = Math.round(
+      Math.max(
+        typicalStepMv ? typicalStepMv * opts.stepMinLsb : 35,
+        ownSpreadStats.median * 1.5 * modeScale,
+        50 * modeScale
+      )
+    );
+    const autoThickFloorMv = Math.round(
+      Math.max(
+        typicalStepMv ? typicalStepMv * 2.4 : 25,
+        ownSpreadStats.median * 1.15 * modeScale,
+        35 * modeScale
+      )
+    );
+    const autoLevelShiftFloorMv = Math.round(
+      Math.max(
+        typicalStepMv ? typicalStepMv * 2.4 : 30,
+        ownSpreadStats.median * 1.15 * modeScale,
+        40 * modeScale
+      )
+    );
+    const autoProlongedFloorMv = autoThickFloorMv;
+
+    const sustainedTriggerMv = chTolMv !== null && chTolMv > 0
+      ? chTolMv
+      : typicalStepMv
+        ? Math.round(Math.max(typicalStepMv * 5.5, ownPpStats.median * 1.8 + 3.0 * ownPpStats.mad, autoThresholdMv * 1.25))
+        : Math.round(autoThresholdMv * 1.5);
     const highRippleBlockCount = blocks.filter(b =>
-      (role === CHANNEL_ROLES.WIPER ? b.quadPpMv : b.rawPpMv) >= sustainedTriggerMv
+      (useRawCanonical ? b.rawPpMv : b.quadPpMv) >= sustainedTriggerMv
     ).length;
     const highRippleRatio = blocks.length > 0 ? highRippleBlockCount / blocks.length : 0;
 
-    const useRawCanonical = role !== CHANNEL_ROLES.WIPER;
     return {
       channelIndex: c,
       role,
       resolutionKnown,
       typicalStepMv,
+      toleranceMv: chTolMv,
+      autoThresholdMv,
+      autoSpikeFloorMv,
+      autoStepFloorMv,
+      autoThickFloorMv,
+      autoLevelShiftFloorMv,
+      autoProlongedFloorMv,
       medianP90Mv: p90Stats.median,
       p95P90Mv: p90Stats.p95,
       medianQuadP90Mv: quadP90Stats.median,
@@ -724,6 +786,7 @@ export function scanInspectionCandidates(
     const otherC = 1 - c;
     const role = normalizedRoles[c];
     const base = channelBaselines[c];
+    const chTolMv = prodTolMvByCh[c];
 
     // A. ADC Saturation runs (contiguous runs inside each frame; NEVER computes clipCount * stepMv!)
     for (let fi = 0; fi < recording.frames.length; fi++) {
@@ -785,42 +848,138 @@ export function scanInspectionCandidates(
       }
     }
 
-    // B. Multi-Scale Sliding Window Detection (W = 16, 64, and W = 256 for Noise — strict intra-frame)
-    for (const scaleTag of ['micro', 'medium', 'macro']) {
-      const wins = multiScaleByChannel[c][scaleTag];
-      if (!wins) continue;
+    // B. Fixed Intra-Frame NMS Tolerance Pool (when CH Tolerance mV is explicitly set -> monotonic in Tol!)
+    //    or Independent Channel Adaptive Multi-Scale Detection (when CH Tolerance is unset)
+    if (chTolMv !== null && chTolMv > 0) {
+      const medWins = multiScaleByChannel[c].medium || [];
+      const winsByFrame = new Map();
+      for (let wi = 0; wi < medWins.length; wi++) {
+        const win = medWins[wi];
+        let arr = winsByFrame.get(win.frameIndex);
+        if (!arr) {
+          arr = [];
+          winsByFrame.set(win.frameIndex, arr);
+        }
+        arr.push(win);
+      }
 
-      for (let wi = 0; wi < wins.length; wi++) {
-        const win = wins[wi];
-        const fi = win.frameIndex;
+      for (const [fi, frameWins] of winsByFrame) {
         const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
-        const motionKey = getMotionRegimeKey(win, role);
-        const ref = lookupBaseline(base, scaleTag, stepMv, motionKey);
-        if (!ref) continue;
-
-        const quantFloor = stepMv ? stepMv * 1.1 : 22;
         const vals = channelValues[c][fi];
+        const wObj = windows[fi];
+        const cands = frameWins.map(win => {
+          const devMv = role === CHANNEL_ROLES.WIPER ? win.quadPpMv : win.rawPpMv;
+          const spreadMv = role === CHANNEL_ROLES.WIPER ? win.quadP90Mv : win.rawP90Mv;
+          const peakIdx =
+            role === CHANNEL_ROLES.WIPER ? win.maxAbsQuadResSampleIndex : win.maxRawDevFromMedianSampleIndex;
+          return { win, devMv, spreadMv, peakIdx };
+        });
+        // Order deterministically independent of chTolMv so greedy NMS yields a fixed local-peak pool
+        cands.sort((a, b) => b.devMv - a.devMv || a.win.startSampleIndex - b.win.startSampleIndex);
 
-        // Deterministic User Tolerance Mode: when Tol (mV) is set, user threshold directly drives triggers
-        // without inventing adaptive findings below Tol or suppressing exceedances via MAD Z-scores.
-        if (prodTolMv !== null && prodTolMv > 0) {
+        const framePeaks = [];
+        for (let ci = 0; ci < cands.length; ci++) {
+          const cand = cands[ci];
+          let suppressed = false;
+          for (let ki = 0; ki < framePeaks.length; ki++) {
+            if (Math.abs(cand.peakIdx - framePeaks[ki].peakIdx) < 48) {
+              suppressed = true;
+              break;
+            }
+          }
+          if (!suppressed) framePeaks.push(cand);
+        }
+
+        framePeaks.sort((a, b) => a.win.startSampleIndex - b.win.startSampleIndex);
+        for (let ki = 0; ki < framePeaks.length; ki++) {
+          const { win, devMv, spreadMv, peakIdx } = framePeaks[ki];
+          if (devMv < chTolMv) continue;
+          const _reasonMeta = {
+            kind: 'tolerance_exceedance',
+            devMv,
+            spreadMv,
+            tolMv: chTolMv,
+            ratio: devMv / chTolMv
+          };
+          rawTriggers.push({
+            triggerType: 'tolerance_exceedance',
+            category: 'tolerance_exceedance',
+            categoryLabel: getCategoryLabelText('tolerance_exceedance', null, lang),
+            scaleTag: 'medium',
+            channelIndex: c,
+            frameIndex: fi,
+            frameNumber: fi + 1,
+            startSampleIndex: win.startSampleIndex,
+            endSampleIndex: win.endSampleIndex,
+            peakSampleIndex: peakIdx,
+            startX: win.startX,
+            endX: win.endX,
+            peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+            peakY: vals[peakIdx],
+            measuredDeviationMv: devMv,
+            stepMv,
+            baselineValueMv: chTolMv,
+            baselineRatio: devMv / chTolMv,
+            madZScore: 3.0,
+            _reasonMeta,
+            reasonText: formatFindingReasonText(_reasonMeta, lang),
+            nearSettingChange: flagFrameSet.has(fi)
+          });
+        }
+      }
+    } else {
+      // Multi-Scale Sliding Window Detection (W = 16, 64, and W = 256 for Noise — strict intra-frame)
+      for (const scaleTag of ['micro', 'medium', 'macro']) {
+        const wins = multiScaleByChannel[c][scaleTag];
+        if (!wins) continue;
+
+        for (let wi = 0; wi < wins.length; wi++) {
+          const win = wins[wi];
+          const fi = win.frameIndex;
+          const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, fi);
+          const motionKey = getMotionRegimeKey(win, role);
+          const ref = lookupBaseline(base, scaleTag, stepMv, motionKey);
+          if (!ref) continue;
+
+          const quantFloor = stepMv ? stepMv * 1.1 : 22;
+          const vals = channelValues[c][fi];
+
+          // 1. Short Impulse / Spike Check (Micro W=16 & Medium W=64)
           if (scaleTag === 'micro' || scaleTag === 'medium') {
+            const spikeDevMv = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianMv : win.maxAbsQuadResMv;
             const devMv = role === CHANNEL_ROLES.NOISE ? win.rawPpMv : win.quadPpMv;
-            const spreadMv = role === CHANNEL_ROLES.NOISE ? win.rawP90Mv : win.quadP90Mv;
             const peakIdx = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
-            if (devMv >= prodTolMv) {
+            const baseMedSpread = Math.max(quantFloor, ref.spread.median);
+            const robustSigma = Math.max(quantFloor * 0.55, ref.spread.mad);
+            const madZ = (spikeDevMv - baseMedSpread) / robustSigma;
+            const ratio = spikeDevMv / baseMedSpread;
+            const minMvFloor = Math.max(
+              base.autoSpikeFloorMv,
+              stepMv ? stepMv * opts.spikeMinLsb : 0
+            );
+
+            // Compare BOTH deviation from median and full window excursion against minMvFloor
+            const peakOutlier =
+              role === CHANNEL_ROLES.NOISE
+                ? Math.max(win.maxRawDevFromMedianMv, devMv * 0.85)
+                : Math.max(win.maxAbsQuadResMv, win.outlierDiffMv);
+            const ppRatio = devMv / Math.max(quantFloor, ref.pp.median);
+            const clearImpulseHit =
+              (ratio >= opts.spikeRatio && madZ >= opts.spikeMadZ) ||
+              (ppRatio >= 2.75 && (!stepMv || (devMv >= stepMv * 4.5 && (stepMv >= 60 || ppRatio >= 3.2))));
+
+            if (peakOutlier >= minMvFloor && clearImpulseHit) {
               const wObj = windows[fi];
               const _reasonMeta = {
-                kind: 'tolerance_exceedance',
-                devMv,
-                spreadMv,
-                tolMv: prodTolMv,
-                ratio: devMv / prodTolMv
+                kind: 'isolated_spike',
+                spikeDevMv,
+                winLen: scaleTag === 'micro' ? 16 : 64,
+                devMv
               };
               rawTriggers.push({
-                triggerType: 'tolerance_exceedance',
-                category: 'tolerance_exceedance',
-                categoryLabel: getCategoryLabelText('tolerance_exceedance', null, lang),
+                triggerType: 'isolated_spike',
+                category: 'isolated_spike',
+                categoryLabel: getCategoryLabelText('isolated_spike', null, lang),
                 scaleTag,
                 channelIndex: c,
                 frameIndex: fi,
@@ -833,280 +992,216 @@ export function scanInspectionCandidates(
                 peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
                 peakY: vals[peakIdx],
                 measuredDeviationMv: devMv,
+                peakFromMedianMv: spikeDevMv,
                 stepMv,
-                baselineValueMv: prodTolMv,
-                baselineRatio: devMv / prodTolMv,
-                madZScore: 3.0,
+                baselineValueMv: Math.max(quantFloor, ref.pp.median),
+                baselineRatio: devMv / Math.max(quantFloor, ref.pp.median),
+                madZScore: madZ,
                 _reasonMeta,
                 reasonText: formatFindingReasonText(_reasonMeta, lang),
                 nearSettingChange: flagFrameSet.has(fi)
               });
             }
           }
-          continue;
-        }
 
-        // 1. Short Impulse / Spike Check (Micro W=16 & Medium W=64)
-        if (scaleTag === 'micro' || scaleTag === 'medium') {
-          const spikeDevMv = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianMv : win.maxAbsQuadResMv;
-          const devMv = role === CHANNEL_ROLES.NOISE ? win.rawPpMv : win.quadPpMv;
-          const peakIdx = role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
-          const baseMedSpread = Math.max(quantFloor, ref.spread.median);
-          const robustSigma = Math.max(quantFloor * 0.55, ref.spread.mad);
-          const madZ = (spikeDevMv - baseMedSpread) / robustSigma;
-          const ratio = spikeDevMv / baseMedSpread;
-          const minMvFloor = Math.max(
-            prodTolMv ? Math.min(opts.spikeMinMv, prodTolMv * 0.9) : opts.spikeMinMv,
-            stepMv ? stepMv * opts.spikeMinLsb : 0
-          );
+          // 2. Contact Dropout / Level Step Discontinuity Check (W=16 & W=64 — resistant to 1-sample spike & smooth ramp!)
+          if (scaleTag === 'micro' || scaleTag === 'medium') {
+            const stepFloorMv = Math.max(
+              base.autoStepFloorMv,
+              stepMv ? stepMv * opts.stepMinLsb : 0
+            );
+            // For Wiper moving fast, require stepShift to clearly exceed block residual MAD
+            const localNoiseFloor = Math.max(quantFloor, ref.localSigma.median * 3.0);
+            const stepThreshold = Math.max(stepFloorMv, localNoiseFloor);
 
-          // Compare BOTH deviation from median and full window excursion against minMvFloor
-          const peakOutlier =
-            role === CHANNEL_ROLES.NOISE
-              ? Math.max(win.maxRawDevFromMedianMv, devMv * 0.85)
-              : Math.max(win.maxAbsQuadResMv, win.outlierDiffMv);
-          const ppRatio = devMv / Math.max(quantFloor, ref.pp.median);
-          const clearImpulseHit =
-            (ratio >= opts.spikeRatio && madZ >= opts.spikeMadZ) ||
-            (ppRatio >= 2.75 && (!stepMv || (devMv >= stepMv * 4.5 && (stepMv >= 60 || ppRatio >= 3.2))));
-
-          if (peakOutlier >= minMvFloor && clearImpulseHit) {
-            const wObj = windows[fi];
-            const _reasonMeta = {
-              kind: 'isolated_spike',
-              spikeDevMv,
-              winLen: scaleTag === 'micro' ? 16 : 64,
-              devMv
-            };
-            rawTriggers.push({
-              triggerType: 'isolated_spike',
-              category: 'isolated_spike',
-              categoryLabel: getCategoryLabelText('isolated_spike', null, lang),
-              scaleTag,
-              channelIndex: c,
-              frameIndex: fi,
-              frameNumber: fi + 1,
-              startSampleIndex: win.startSampleIndex,
-              endSampleIndex: win.endSampleIndex,
-              peakSampleIndex: peakIdx,
-              startX: win.startX,
-              endX: win.endX,
-              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
-              peakY: vals[peakIdx],
-              measuredDeviationMv: devMv,
-              peakFromMedianMv: spikeDevMv,
-              stepMv,
-              baselineValueMv: Math.max(quantFloor, ref.pp.median),
-              baselineRatio: devMv / Math.max(quantFloor, ref.pp.median),
-              madZScore: madZ,
-              _reasonMeta,
-              reasonText: formatFindingReasonText(_reasonMeta, lang),
-              nearSettingChange: flagFrameSet.has(fi)
-            });
-          }
-        }
-
-        // 2. Contact Dropout / Level Step Discontinuity Check (W=16 & W=64 — resistant to 1-sample spike & smooth ramp!)
-        if (scaleTag === 'micro' || scaleTag === 'medium') {
-          const stepFloorMv = Math.max(
-            opts.stepMinMv,
-            stepMv ? stepMv * opts.stepMinLsb : 0
-          );
-          // For Wiper moving fast, require stepShift to clearly exceed block residual MAD
-          const localNoiseFloor = Math.max(quantFloor, ref.localSigma.median * 3.0);
-          const stepThreshold = Math.max(stepFloorMv, localNoiseFloor);
-
-          if (win.stepShiftMv >= stepThreshold && win.quadMadMv < win.stepShiftMv * 0.45) {
-            const wObj = windows[fi];
-            const peakIdx = win.stepShiftSampleIndex;
-            const madZ = (win.stepShiftMv - ref.localSigma.median) / Math.max(20, ref.localSigma.mad);
-            const _reasonMeta = { kind: 'sudden_dropout', stepShiftMv: win.stepShiftMv };
-            rawTriggers.push({
-              triggerType: 'sudden_dropout',
-              category: 'sudden_dropout',
-              categoryLabel: getCategoryLabelText('sudden_dropout', null, lang),
-              scaleTag,
-              channelIndex: c,
-              frameIndex: fi,
-              frameNumber: fi + 1,
-              startSampleIndex: win.startSampleIndex,
-              endSampleIndex: win.endSampleIndex,
-              peakSampleIndex: peakIdx,
-              startX: win.startX,
-              endX: win.endX,
-              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
-              peakY: vals[peakIdx],
-              measuredDeviationMv: win.stepShiftMv,
-              stepMv,
-              baselineValueMv: Math.max(quantFloor, ref.spread.median),
-              baselineRatio: win.stepShiftMv / Math.max(quantFloor, ref.spread.median),
-              madZScore: Math.max(opts.stepMadZ, madZ),
-              _reasonMeta,
-              reasonText: formatFindingReasonText(_reasonMeta, lang),
-              nearSettingChange: flagFrameSet.has(fi)
-            });
-          }
-        }
-
-        // 3. Relative Local Thickening (W=64 — strictly > 1.0x baseline on consistent spread metric; NEVER pair-driven!)
-        if (scaleTag === 'medium') {
-          const spreadMv = role === CHANNEL_ROLES.NOISE ? win.rawP90Mv : win.quadP90Mv;
-          const baseMedSpread = Math.max(quantFloor, ref.spread.median);
-          const sigmaSpread = Math.max(quantFloor * 0.5, ref.spread.mad);
-          const ratio = spreadMv / baseMedSpread;
-          const madZ = (spreadMv - baseMedSpread) / sigmaSpread;
-          const minMvThick = Math.max(
-            prodTolMv ? Math.min(opts.thickMinMv, prodTolMv) : opts.thickMinMv,
-            stepMv ? stepMv * 2.4 : 0
-          );
-
-          if (
-            ratio >= opts.thickRatio &&
-            madZ >= opts.thickMadZ &&
-            spreadMv >= minMvThick
-          ) {
-            const wObj = windows[fi];
-            const peakIdx =
-              role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
-            const _reasonMeta = { kind: 'local_thickness_increase', spreadMv, baseMedSpread, ratio, madZ };
-            rawTriggers.push({
-              triggerType: 'local_thickness_increase',
-              category: 'local_thickness_increase',
-              categoryLabel: getCategoryLabelText('local_thickness_increase', null, lang),
-              scaleTag,
-              channelIndex: c,
-              frameIndex: fi,
-              frameNumber: fi + 1,
-              startSampleIndex: win.startSampleIndex,
-              endSampleIndex: win.endSampleIndex,
-              peakSampleIndex: peakIdx,
-              startX: win.startX,
-              endX: win.endX,
-              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
-              peakY: vals[peakIdx],
-              measuredDeviationMv: spreadMv,
-              stepMv,
-              baselineValueMv: baseMedSpread,
-              baselineRatio: ratio,
-              madZScore: madZ,
-              _reasonMeta,
-              reasonText: formatFindingReasonText(_reasonMeta, lang),
-              nearSettingChange: flagFrameSet.has(fi)
-            });
-          }
-        }
-
-        // 4. Noise Channel Macro Prolonged Instability & DC Level Shift (W=256 / W=64 — NEVER detrends away real noise shifts!)
-        if (role === CHANNEL_ROLES.NOISE && scaleTag === 'macro') {
-          const segId = base.segIds[fi];
-          const segBase = base.segmentBaselines.get(segId);
-          const levelShiftMv = segBase ? Math.abs(win.medianV - segBase.medianV) * 1000 : 0;
-          const levelSigma = segBase ? segBase.madMv : 20;
-          const levelZ = levelShiftMv / levelSigma;
-          const minShiftFloor = Math.max(opts.levelShiftMinMv, stepMv ? stepMv * 2.4 : 0);
-
-          if (levelShiftMv >= minShiftFloor && levelZ >= opts.levelShiftZ) {
-            const wObj = windows[fi];
-            const peakIdx = win.maxRawDevFromMedianSampleIndex;
-            const _reasonMeta = {
-              kind: 'noise_level_shift',
-              winMedianV: win.medianV,
-              segMedianV: segBase.medianV,
-              levelShiftMv
-            };
-            rawTriggers.push({
-              triggerType: 'noise_level_shift',
-              category: 'noise_level_shift',
-              categoryLabel: getCategoryLabelText('noise_level_shift', null, lang),
-              scaleTag,
-              channelIndex: c,
-              frameIndex: fi,
-              frameNumber: fi + 1,
-              startSampleIndex: win.startSampleIndex,
-              endSampleIndex: win.endSampleIndex,
-              peakSampleIndex: peakIdx,
-              startX: win.startX,
-              endX: win.endX,
-              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
-              peakY: vals[peakIdx],
-              measuredDeviationMv: levelShiftMv,
-              stepMv,
-              baselineValueMv: segBase.madMv,
-              baselineRatio: levelShiftMv / Math.max(20, segBase.madMv),
-              madZScore: levelZ,
-              _reasonMeta,
-              reasonText: formatFindingReasonText(_reasonMeta, lang),
-              nearSettingChange: flagFrameSet.has(fi)
-            });
+            if (win.stepShiftMv >= stepThreshold && win.quadMadMv < win.stepShiftMv * 0.45) {
+              const wObj = windows[fi];
+              const peakIdx = win.stepShiftSampleIndex;
+              const madZ = (win.stepShiftMv - ref.localSigma.median) / Math.max(20, ref.localSigma.mad);
+              const _reasonMeta = { kind: 'sudden_dropout', stepShiftMv: win.stepShiftMv };
+              rawTriggers.push({
+                triggerType: 'sudden_dropout',
+                category: 'sudden_dropout',
+                categoryLabel: getCategoryLabelText('sudden_dropout', null, lang),
+                scaleTag,
+                channelIndex: c,
+                frameIndex: fi,
+                frameNumber: fi + 1,
+                startSampleIndex: win.startSampleIndex,
+                endSampleIndex: win.endSampleIndex,
+                peakSampleIndex: peakIdx,
+                startX: win.startX,
+                endX: win.endX,
+                peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+                peakY: vals[peakIdx],
+                measuredDeviationMv: win.stepShiftMv,
+                stepMv,
+                baselineValueMv: Math.max(quantFloor, ref.spread.median),
+                baselineRatio: win.stepShiftMv / Math.max(quantFloor, ref.spread.median),
+                madZScore: Math.max(opts.stepMadZ, madZ),
+                _reasonMeta,
+                reasonText: formatFindingReasonText(_reasonMeta, lang),
+                nearSettingChange: flagFrameSet.has(fi)
+              });
+            }
           }
 
-          // Prolonged noise elevation across 256 samples (captures slow/sustained bursts like SAMPLE_NOISY F19-F28)
-          const macroSpread = win.rawP90Mv;
-          const baseMacro = Math.max(quantFloor, ref.spread.median);
-          const macroZ = (macroSpread - baseMacro) / Math.max(quantFloor * 0.5, ref.spread.mad);
-          const macroRatio = macroSpread / baseMacro;
-          if (
-            macroRatio >= opts.prolongedRatio &&
-            macroZ >= 2.8 &&
-            macroSpread >= (prodTolMv || opts.sustainedRippleMinMv || 140)
-          ) {
-            const wObj = windows[fi];
-            const peakIdx = win.maxRawDevFromMedianSampleIndex;
-            const _reasonMeta = {
-              kind: 'prolonged_instability',
-              macroSpread,
-              macroRatio,
-              rawPpMv: win.rawPpMv
-            };
-            rawTriggers.push({
-              triggerType: 'prolonged_instability',
-              category: 'prolonged_instability',
-              categoryLabel: getCategoryLabelText('prolonged_instability', null, lang),
-              scaleTag,
-              channelIndex: c,
-              frameIndex: fi,
-              frameNumber: fi + 1,
-              startSampleIndex: win.startSampleIndex,
-              endSampleIndex: win.endSampleIndex,
-              peakSampleIndex: peakIdx,
-              startX: win.startX,
-              endX: win.endX,
-              peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
-              peakY: vals[peakIdx],
-              measuredDeviationMv: win.rawPpMv,
-              stepMv,
-              baselineValueMv: baseMacro,
-              baselineRatio: macroRatio,
-              madZScore: macroZ,
-              _reasonMeta,
-              reasonText: formatFindingReasonText(_reasonMeta, lang),
-              nearSettingChange: flagFrameSet.has(fi)
-            });
+          // 3. Relative Local Thickening (W=64 — strictly > 1.0x baseline on consistent spread metric; NEVER pair-driven!)
+          if (scaleTag === 'medium') {
+            const spreadMv = role === CHANNEL_ROLES.NOISE ? win.rawP90Mv : win.quadP90Mv;
+            const baseMedSpread = Math.max(quantFloor, ref.spread.median);
+            const sigmaSpread = Math.max(quantFloor * 0.5, ref.spread.mad);
+            const ratio = spreadMv / baseMedSpread;
+            const madZ = (spreadMv - baseMedSpread) / sigmaSpread;
+            const minMvThick = Math.max(
+              base.autoThickFloorMv,
+              stepMv ? stepMv * 2.4 : 0
+            );
+
+            if (
+              ratio >= opts.thickRatio &&
+              madZ >= opts.thickMadZ &&
+              spreadMv >= minMvThick
+            ) {
+              const wObj = windows[fi];
+              const peakIdx =
+                role === CHANNEL_ROLES.NOISE ? win.maxRawDevFromMedianSampleIndex : win.maxAbsQuadResSampleIndex;
+              const _reasonMeta = { kind: 'local_thickness_increase', spreadMv, baseMedSpread, ratio, madZ };
+              rawTriggers.push({
+                triggerType: 'local_thickness_increase',
+                category: 'local_thickness_increase',
+                categoryLabel: getCategoryLabelText('local_thickness_increase', null, lang),
+                scaleTag,
+                channelIndex: c,
+                frameIndex: fi,
+                frameNumber: fi + 1,
+                startSampleIndex: win.startSampleIndex,
+                endSampleIndex: win.endSampleIndex,
+                peakSampleIndex: peakIdx,
+                startX: win.startX,
+                endX: win.endX,
+                peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+                peakY: vals[peakIdx],
+                measuredDeviationMv: spreadMv,
+                stepMv,
+                baselineValueMv: baseMedSpread,
+                baselineRatio: ratio,
+                madZScore: madZ,
+                _reasonMeta,
+                reasonText: formatFindingReasonText(_reasonMeta, lang),
+                nearSettingChange: flagFrameSet.has(fi)
+              });
+            }
+          }
+
+          // 4. Noise Channel Macro Prolonged Instability & DC Level Shift (W=256 / W=64 — NEVER detrends away real noise shifts!)
+          if (role === CHANNEL_ROLES.NOISE && scaleTag === 'macro') {
+            const segId = base.segIds[fi];
+            const segBase = base.segmentBaselines.get(segId);
+            const levelShiftMv = segBase ? Math.abs(win.medianV - segBase.medianV) * 1000 : 0;
+            const levelSigma = segBase ? segBase.madMv : 20;
+            const levelZ = levelShiftMv / levelSigma;
+            const minShiftFloor = Math.max(base.autoLevelShiftFloorMv, stepMv ? stepMv * 2.4 : 0);
+
+            if (levelShiftMv >= minShiftFloor && levelZ >= opts.levelShiftZ) {
+              const wObj = windows[fi];
+              const peakIdx = win.maxRawDevFromMedianSampleIndex;
+              const _reasonMeta = {
+                kind: 'noise_level_shift',
+                winMedianV: win.medianV,
+                segMedianV: segBase.medianV,
+                levelShiftMv
+              };
+              rawTriggers.push({
+                triggerType: 'noise_level_shift',
+                category: 'noise_level_shift',
+                categoryLabel: getCategoryLabelText('noise_level_shift', null, lang),
+                scaleTag,
+                channelIndex: c,
+                frameIndex: fi,
+                frameNumber: fi + 1,
+                startSampleIndex: win.startSampleIndex,
+                endSampleIndex: win.endSampleIndex,
+                peakSampleIndex: peakIdx,
+                startX: win.startX,
+                endX: win.endX,
+                peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+                peakY: vals[peakIdx],
+                measuredDeviationMv: levelShiftMv,
+                stepMv,
+                baselineValueMv: segBase.madMv,
+                baselineRatio: levelShiftMv / Math.max(20, segBase.madMv),
+                madZScore: levelZ,
+                _reasonMeta,
+                reasonText: formatFindingReasonText(_reasonMeta, lang),
+                nearSettingChange: flagFrameSet.has(fi)
+              });
+            }
+
+            // Prolonged noise elevation across 256 samples (captures slow/sustained bursts like SAMPLE_NOISY F19-F28)
+            const macroSpread = win.rawP90Mv;
+            const baseMacro = Math.max(quantFloor, ref.spread.median);
+            const macroZ = (macroSpread - baseMacro) / Math.max(quantFloor * 0.5, ref.spread.mad);
+            const macroRatio = macroSpread / baseMacro;
+            if (
+              macroRatio >= opts.prolongedRatio &&
+              macroZ >= 2.8 &&
+              macroSpread >= base.autoProlongedFloorMv
+            ) {
+              const wObj = windows[fi];
+              const peakIdx = win.maxRawDevFromMedianSampleIndex;
+              const _reasonMeta = {
+                kind: 'prolonged_instability',
+                macroSpread,
+                macroRatio,
+                rawPpMv: win.rawPpMv
+              };
+              rawTriggers.push({
+                triggerType: 'prolonged_instability',
+                category: 'prolonged_instability',
+                categoryLabel: getCategoryLabelText('prolonged_instability', null, lang),
+                scaleTag,
+                channelIndex: c,
+                frameIndex: fi,
+                frameNumber: fi + 1,
+                startSampleIndex: win.startSampleIndex,
+                endSampleIndex: win.endSampleIndex,
+                peakSampleIndex: peakIdx,
+                startX: win.startX,
+                endX: win.endX,
+                peakX: wObj.start + (wObj.span * peakIdx) / vals.length,
+                peakY: vals[peakIdx],
+                measuredDeviationMv: win.rawPpMv,
+                stepMv,
+                baselineValueMv: baseMacro,
+                baselineRatio: macroRatio,
+                madZScore: macroZ,
+                _reasonMeta,
+                reasonText: formatFindingReasonText(_reasonMeta, lang),
+                nearSettingChange: flagFrameSet.has(fi)
+              });
+            }
           }
         }
       }
     }
 
-    // C. Recording-wide Sustained High Ripple Summary (Mutlak Sürekli Dalgalanma — clearly distinct from relative thickening!)
+    // C. Recording-wide Sustained High Ripple Summary (evaluated strictly per-channel against own baseline or CH Tol)
     const blocks = blockMetrics[c] || [];
     if (blocks.length > 0) {
-      const refSpreadMed = role === CHANNEL_ROLES.WIPER ? base.medianQuadP90Mv : base.medianRawP90Mv;
-      const sustainedTriggerMv = prodTolMv || opts.sustainedRippleMinMv || 140;
-      const longStroke =
-        productConfig && Number.isFinite(Number(productConfig.strokeMm)) && Number(productConfig.strokeMm) >= 300;
-      const effectiveTrigger = prodTolMv
-        ? prodTolMv
-        : longStroke && role === CHANNEL_ROLES.WIPER
-          ? Math.min(sustainedTriggerMv, 120)
-          : sustainedTriggerMv;
+      const refSpreadMed = base.canonicalP90MedMv;
+      const ownMedianPp = base.canonicalPpMedMv;
+      const effectiveTrigger = chTolMv !== null && chTolMv > 0
+        ? chTolMv
+        : base.sustainedLimitMv;
 
-      if (base.medianPpMv >= effectiveTrigger || (prodTolMv && refSpreadMed >= prodTolMv)) {
+      if (ownMedianPp >= effectiveTrigger || (chTolMv && refSpreadMed >= chTolMv)) {
         const staticPool = blocks.filter(b => Math.abs(b.slopeVPerSec) < 1.2);
         const pool = staticPool.length > 0 ? staticPool : blocks;
         const sortedPool = pool.slice().sort((a, b) => a.ppMv - b.ppMv);
         const repBlock = sortedPool[Math.floor((sortedPool.length - 1) * 0.75)] || pool[0];
         const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, repBlock.frameIndex);
-        const lsb = stepMv ? base.medianPpMv / stepMv : null;
+        const lsb = stepMv ? ownMedianPp / stepMv : null;
         const spreadLsb = stepMv ? refSpreadMed / stepMv : null;
         const quantBorder = lsb !== null && (lsb <= 2.4 || (spreadLsb !== null && spreadLsb <= 2.4));
         const f = recording.frames[repBlock.frameIndex];
@@ -1114,6 +1209,8 @@ export function scanInspectionCandidates(
         const wObj = windows[repBlock.frameIndex];
         const peakIdx = repBlock.maxAbsQuadResSampleIndex;
 
+        const longStroke =
+          productConfig && Number.isFinite(Number(productConfig.strokeMm)) && Number(productConfig.strokeMm) >= 300;
         const _sustMeta = {
           kind: 'sustained_high_ripple',
           longStrokeWiper: Boolean(longStroke && role === CHANNEL_ROLES.WIPER),
@@ -1121,9 +1218,9 @@ export function scanInspectionCandidates(
           quantBorder,
           stepMv,
           scale: f.ch[c].scale || '?',
-          medianPpMv: base.medianPpMv,
+          medianPpMv: ownMedianPp,
           refSpreadMed,
-          p95PpMv: base.p95PpMv
+          p95PpMv: base.canonicalPpP95Mv
         };
         const sustTexts = formatFindingReasonText(_sustMeta, lang);
         const sustSubVariant = quantBorder ? 'sustained_quant' : null;
@@ -1138,8 +1235,8 @@ export function scanInspectionCandidates(
           normalizedRoles[otherC]
         );
         const sustCompStr = formatCompanionSummary(sustCompMeta, lang);
-        const sustTier = prodTolMv && base.medianPpMv >= prodTolMv ? 'high' : quantBorder ? 'low' : 'medium';
-        const sustExceeds = Boolean(prodTolMv && base.medianPpMv >= prodTolMv);
+        const sustExceeds = Boolean(chTolMv && (ownMedianPp >= chTolMv || refSpreadMed >= chTolMv));
+        const sustTier = sustExceeds ? 'high' : quantBorder ? 'low' : 'medium';
         const sustConf = getConfidenceLabelText(sustConfKind, false, lang);
 
         channelFindingsSummaryOnly.push({
@@ -1163,11 +1260,11 @@ export function scanInspectionCandidates(
           category: 'sustained_high_ripple',
           subVariant: sustSubVariant,
           categoryLabel: getCategoryLabelText('sustained_high_ripple', sustSubVariant, lang),
-          measuredDeviationMv: base.medianPpMv,
+          measuredDeviationMv: ownMedianPp,
           lsbEquivalent: lsb,
           stepMv,
           baselineValueMv: refSpreadMed,
-          baselineRatio: refSpreadMed > 0 ? base.medianPpMv / refSpreadMed : 1,
+          baselineRatio: refSpreadMed > 0 ? ownMedianPp / refSpreadMed : 1,
           madZScore: 2.0,
           triggerReasons: [getCategoryLabelText('sustained_high_ripple', sustSubVariant, lang)],
           _sustMeta,
@@ -1178,7 +1275,7 @@ export function scanInspectionCandidates(
           otherChannelBehavior: sustCompStr,
           crossChannelNote: sustCompStr,
           nearSettingChange: false,
-          score: prodTolMv && base.medianPpMv >= prodTolMv ? 86 : quantBorder ? 28 : 54,
+          score: sustExceeds ? 86 : quantBorder ? 28 : 54,
           priorityTier: sustTier,
           exceedsTolerance: sustExceeds,
           priorityLabel: getPriorityLabelText(sustTier, sustExceeds, quantBorder, lang),
@@ -1261,9 +1358,13 @@ export function scanInspectionCandidates(
 
     let shouldMerge = false;
     if (sameFrameSameChan) {
+      const hasTolPrev = prev.categories.has('tolerance_exceedance');
+      const isTolCur = trig.category === 'tolerance_exceedance';
       const hasSatPrev = prev.categories.has('adc_saturation');
       const isSatCur = trig.category === 'adc_saturation';
-      if (hasSatPrev || isSatCur) {
+      if (hasTolPrev || isTolCur) {
+        shouldMerge = false; // Fixed NMS tolerance peaks NEVER chain into variable-count blobs
+      } else if (hasSatPrev || isSatCur) {
         shouldMerge = hasSatPrev && isSatCur && trig.startSampleIndex <= prev.endSampleIndex + 1;
       } else if (trig.startSampleIndex <= prev.endSampleIndex + 1) {
         shouldMerge = true;
@@ -1433,6 +1534,7 @@ export function scanInspectionCandidates(
       isNearSettingChange: z.nearSettingChange,
       role,
       productConfig,
+      channelTolMv: prodTolMvByCh[c],
       hasDropoutStep: z.categories.has('sudden_dropout'),
       hasSaturation: z.categories.has('adc_saturation')
     });
@@ -1658,7 +1760,7 @@ export function scanInspectionCandidates(
       score,
       priorityTier: tier,
       priorityLabel: getPriorityLabelText(tier, false, false, lang),
-      exceedsTolerance: Boolean(prodTolMv && rz.maxPpMv > prodTolMv),
+      exceedsTolerance: Boolean(prodTolMvByCh[c] && rz.maxPpMv >= prodTolMvByCh[c]),
       confidence: getConfidenceLabelText('multi_scale', flagFrameSet.has(fi), lang).confidence,
       confidenceNote: getConfidenceLabelText('multi_scale', flagFrameSet.has(fi), lang).confidenceNote,
       isFaultVerdict: false
@@ -1729,7 +1831,11 @@ export function scanInspectionCandidates(
 
   // Layer A / B / C Independent Evaluation Summary (Section 6)
   const layerBMeta = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig, lang);
-  const tolExceedCount = prodTolMv ? allFindings.filter(f => f.exceedsTolerance).length : 0;
+  const ch1TolMv = prodTolMvByCh[0];
+  const ch2TolMv = prodTolMvByCh[1];
+  const ch1AutoMv = channelBaselines[0] ? channelBaselines[0].autoThresholdMv : null;
+  const ch2AutoMv = channelBaselines[1] ? channelBaselines[1].autoThresholdMv : null;
+  const tolExceedCount = anyTolSet ? allFindings.filter(f => f.exceedsTolerance).length : 0;
   const _layerEvalMeta = {
     priorityCounts,
     rawTriggersCount: rawTriggers.length,
@@ -1737,11 +1843,17 @@ export function scanInspectionCandidates(
     layerA: {
       highCount: priorityCounts.high,
       mediumCount: priorityCounts.medium,
-      lowCount: priorityCounts.low
+      lowCount: priorityCounts.low,
+      ch1AutoMv,
+      ch2AutoMv
     },
     layerBMeta,
     tolExceedCount,
-    prodTolMv
+    prodTolMv,
+    ch1TolMv,
+    ch2TolMv,
+    ch1AutoMv,
+    ch2AutoMv
   };
   const layerEval = formatLayerEvalTexts(_layerEvalMeta, referenceProfile, productConfig, lang);
 

@@ -904,4 +904,30 @@ test('Localized reference deviation detection tags diverging bursts distinctly f
   assert.equal(refFindings[0].category, 'reference_deviation');
 });
 
+test('Independent CH1/CH2 auto thresholds derive from each channel data & SAMPLE_CLEAN omits fake 160mV noise', () => {
+  const s0Auto = createRecordingSession(rec0);
+  const b0 = s0Auto.candidateScan.channelBaselines;
+  assert.ok(b0[0].autoThresholdMv !== b0[1].autoThresholdMv, 'CH1 and CH2 must derive independent auto thresholds from their own data');
+  assert.equal(s0Auto.candidateScan.findings.length, 1, 'SAMPLE_CLEAN auto thresholds must keep only real F46 #987 fault (no fake 160mV baseline hits)');
+  assert.equal(s0Auto.candidateScan.findings[0].frameNumber, 46);
+});
+
+test('Per-channel toleranceMvCh1/Ch2 isolate evaluation and stay strictly monotonic across 1..900 mV', () => {
+  const sMono = createRecordingSession(rec1);
+  let prevTotal = Infinity;
+  for (const tol of [1, 50, 120, 180, 200, 300, 500, 900]) {
+    sMono.setProductConfig({ toleranceMvCh1: tol, toleranceMvCh2: tol });
+    const count = sMono.candidateScan.findings.length;
+    assert.ok(count <= prevTotal, `Finding count must be monotonically non-increasing (tol=${tol}: ${count} > prev ${prevTotal})`);
+    prevTotal = count;
+  }
+
+  // CH1=500 mV + CH2=Auto (null) evaluates independently per channel
+  sMono.setProductConfig({ toleranceMvCh1: 500, toleranceMvCh2: null });
+  const ch1Hits = sMono.candidateScan.findings.filter(f => f.channelIndex === 0);
+  const ch2Hits = sMono.candidateScan.findings.filter(f => f.channelIndex === 1);
+  assert.ok(ch1Hits.length >= 1 && ch1Hits.every(f => f.category === 'tolerance_exceedance' && f.measuredDeviationMv >= 500));
+  assert.equal(ch2Hits.length, 0, 'CH2 must stay on independent auto evaluation when only CH1 Tol is set');
+});
+
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

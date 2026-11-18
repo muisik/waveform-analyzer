@@ -75,10 +75,16 @@
           <button id="confirmStrokeBtn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="strokeSetBtnTitle" title="Strok değerini uygula (Enter)">Set</button>
         </span>
 
-        <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="tolQuickTitle" title="Teknik tolerans eşiği (mV) — girildiğinde bulgular doğrudan bu eşiğe göre çıkarılır">
-          <span data-i18n="tolQuickLabel">Tol:</span>
-          <input id="prodTolMv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
-          <button id="confirmTolBtn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="tolSetBtnTitle" title="Tolerans eşiğini uygula (Enter)">Set</button>
+        <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="tolCh1QuickTitle" title="CH1 mutlak tolerans eşiği (mV) — boş bırakılırsa CH1 kendi verisinden otomatik eşik çıkarır">
+          <span data-i18n="tolCh1QuickLabel">CH1 Tol:</span>
+          <input id="prodTolCh1Mv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
+          <button id="confirmTolCh1Btn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="tolSetBtnTitle" title="Tolerans eşiğini uygula (Enter)">Set</button>
+        </span>
+
+        <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="tolCh2QuickTitle" title="CH2 mutlak tolerans eşiği (mV) — boş bırakılırsa CH2 kendi verisinden otomatik eşik çıkarır">
+          <span data-i18n="tolCh2QuickLabel">CH2 Tol:</span>
+          <input id="prodTolCh2Mv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
+          <button id="confirmTolCh2Btn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="tolSetBtnTitle" title="Tolerans eşiğini uygula (Enter)">Set</button>
         </span>
 
         <select id="scanModeSelect" class="subbar-compact-sel" data-i18n-title="scanModeAutoTitle" title="Tolerans girilmediğinde otomatik adaptif hassasiyet">
@@ -95,22 +101,9 @@
 
         <span class="subbar-sep"></span>
 
-        <button id="prevClue" data-i18n="prevClueBtn" data-i18n-title="prevClueTitle" title="Önceki öncelikli inceleme bölgesine git">◀ Bulgu</button>
-        <button id="nextClue" data-i18n="nextClueBtn" data-i18n-title="nextClueTitle" title="Sonraki öncelikli inceleme bölgesine git">Bulgu ▶</button>
-        <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Seçili imleç/aralığı sarı işaret olarak ekle (not & rapor ile birlikte)">📌 İşaretle</button>
-
-        <div class="marks-dropdown-wrap">
-          <button id="marksMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="marksBtnTitle" title="Koyulan manuel işaretleri görüntüle, konuma git veya temizle">
-            <span data-i18n="marksBtnPrefix">📌 İşaretler</span> <span id="marksCountBadge" class="badge badge-muted">0</span> ▾
-          </button>
-          <div id="marksPopover" class="export-popover marks-popover" role="menu">
-            <div class="row-between" style="padding:2px 4px;border-bottom:1px solid #e2e8f0;margin-bottom:2px">
-              <strong style="font-size:12px" data-i18n="marksBtnPrefix">📌 İşaretler</strong>
-              <button id="marksClearAllBtn" class="sm" type="button" style="width:auto;padding:2px 7px;font-size:11px" data-i18n="marksClearAllBtn">Tümünü Temizle</button>
-            </div>
-            <div id="marksPopoverList" class="marks-popover-list"></div>
-          </div>
-        </div>
+        <button id="prevClue" data-i18n="prevClueBtn" data-i18n-title="prevClueTitle" title="Önceki işaret/bulgu/referans bölgesine git">◀ Bulgu</button>
+        <button id="nextClue" data-i18n="nextClueBtn" data-i18n-title="nextClueTitle" title="Sonraki işaret/bulgu/referans bölgesine git">Bulgu ▶</button>
+        <button id="mark" class="sm" data-i18n="markBtn" data-i18n-title="markTitle" title="Seçili imleç/aralığı sarı işaret olarak ekle (Bulgular sekmesinde listelenir)">📌 İşaretle</button>
 
         <div class="export-dropdown-wrap">
           <button id="exportMenuBtn" class="sm" type="button" aria-haspopup="true" aria-expanded="false" data-i18n="exportMenuBtn" data-i18n-title="exportMenuTitle" title="Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar">📤 Dışa Aktar ▾</button>
@@ -155,6 +148,7 @@
             <option value="Tekrarlanan Strok Bölgesi">Tekrarlanan Strok Bölgesi</option>
             <option value="Kayıt / Cihaz Ayar Artefaktı">Kayıt / Cihaz Ayar Artefaktı</option>
             <option value="Normal Değişim">Normal Değişim</option>
+            <option value="Çözüldü">Çözüldü</option>
           </select>
         </label>
         <label style="flex:1;min-width:200px"><span data-i18n="markNoteLabel">İnceleme Notu</span>
@@ -194,6 +188,14 @@
           <button id="toggleCluePinsBtn" class="plot-legend-toggle" type="button" aria-pressed="true" data-i18n-title="toggleCluePinsTitle" title="Şüpheli bölge bant ve işaretçilerini göster/gizle">
             <span class="legend-swatch-band" aria-hidden="true"></span>
             <span data-i18n="toggleCluePinsBtn">Şüpheliler</span>
+          </button>
+          <button id="toggleRefPinsBtn" class="plot-legend-toggle" type="button" aria-pressed="true" data-i18n-title="toggleRefPinsTitle" title="Sağlam referanstan sapan mor bölgeleri ve işaretçileri göster/gizle">
+            <span class="legend-swatch-ref" aria-hidden="true"></span>
+            <span data-i18n="toggleRefPinsBtn">Referanslar</span>
+          </button>
+          <button id="toggleMarkPinsBtn" class="plot-legend-toggle" type="button" aria-pressed="true" data-i18n-title="toggleMarkPinsTitle" title="Manuel eklenen sarı işaretleri göster/gizle">
+            <span class="legend-swatch-mark" aria-hidden="true"></span>
+            <span data-i18n="toggleMarkPinsBtn">İşaretler</span>
           </button>
           <button id="toggleBoundsBtn" class="plot-legend-toggle" type="button" aria-pressed="true" data-i18n-title="toggleBoundsTitle" title="Kare sınır çizgilerini göster/gizle">
             <span class="legend-swatch-dotted" aria-hidden="true"></span>
@@ -236,14 +238,29 @@
           <div id="spatialDetailCard" class="spatial-detail-card" style="display:none"></div>
         </div>
 
-        <!-- Katman A/B/C Özet ve Filtre Barı -->
+        <!-- Birleşik Katman A/B/C Bulgular + Referans + Manuel İşaretler ve Filtre Barı -->
         <div class="panel">
           <div class="row-between">
             <div class="row">
-              <strong style="font-size:14px" data-i18n="temporalZonesHeading">Zamansal İnceleme Bölgeleri (Orijinal Kayıt Aralıkları)</strong>
+              <strong style="font-size:14px" data-i18n="temporalZonesHeading">Birleşik İnceleme Bölgeleri (Şüpheliler · Referans Sapmaları · Manuel İşaretler)</strong>
               <span id="layerSummaryBadges" class="row"></span>
             </div>
             <div class="row">
+              <button id="addMarkFromFindingsBtn" class="sm primary" data-i18n="addMarkFromFindingsBtn">📌 Aktif Görünümü İşaretle</button>
+              <button id="clearAllMarksBtn" class="sm" data-i18n="clearAllMarksBtn">🧹 İşaretleri Temizle</button>
+              <button id="exportNotesBtn" class="sm" data-i18n="exportNotesBtn">⬇ Not / Bulgu CSV İndir</button>
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:8px;gap:10px">
+              <label class="inline-field"><span data-i18n="filterSourceLabel">Kaynak / Renk</span>
+                <select id="candFilterSource">
+                  <option value="all" selected>Tümü (Kırmızı + Mor + Sarı)</option>
+                  <option value="finding">Kırmızı/Turuncu: Otomatik Bulgular</option>
+                  <option value="reference">Mor: Referans Sapmaları</option>
+                  <option value="manual">Sarı: Manuel İşaretler</option>
+                </select>
+              </label>
               <label class="inline-field"><span data-i18n="filterTierLabel">Öncelik Görünümü</span>
                 <select id="candFilterTier">
                   <option value="priority" selected>Öncelikli Bulgular (Yüksek + Orta)</option>
@@ -275,7 +292,6 @@
                   <option value="adc_saturation">ADC Ölçüm Sınırı</option>
                 </select>
               </label>
-            </div>
           </div>
 
           <div id="strokeClusterBar" class="stroke-cluster-bar" style="display:none"></div>
@@ -284,43 +300,15 @@
             <table id="findingsTable">
               <thead>
                 <tr>
-                  <th data-i18n="thPriority">Öncelik</th>
+                  <th data-i18n="thPriority">Öncelik / Sınıf</th>
                   <th data-i18n="thChannels">Kanal(lar)</th>
-                  <th data-i18n="thType">Bulgu Türü</th>
+                  <th data-i18n="thType">Bulgu / İşaret Türü</th>
                   <th data-i18n="thRange">Kare / Örnek Aralığı</th>
                   <th data-i18n="thDeviation">Ölçülen Sapma</th>
-                  <th data-i18n="thSeparation">Normal Karakteristikten Ayrışma</th>
-                  <th data-i18n="thStrokeZone">Tekrarlanan / Tahmini Strok Bölgesi</th>
-                  <th data-i18n="thAction">İncele &amp; Not</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Manuel İşaretler ve İnceleme Notları Yönetimi -->
-        <div class="panel">
-          <div class="row-between">
-            <div>
-              <strong data-i18n="manualNotesTitle">Manuel İşaretlemeler ve İnceleme Notları</strong>
-              <span class="hint" style="margin-left:8px" data-i18n="manualNotesHint">Görünür aralığı veya seçilen bulguyu işaretleyin; tek tıkla grafikte konuma gidin veya CSV olarak aktarın.</span>
-            </div>
-            <div class="row">
-              <button id="addMarkFromFindingsBtn" class="sm primary" data-i18n="addMarkFromFindingsBtn">📌 Aktif Görünümü Notla Ekle</button>
-              <button id="exportNotesBtn" class="sm" data-i18n="exportNotesBtn">⬇ Notları CSV İndir</button>
-            </div>
-          </div>
-
-          <div class="table-scroll" style="max-height:220px">
-            <table id="events">
-              <thead>
-                <tr>
-                  <th data-i18n="thMarkRange">Aralık (nominal s)</th>
-                  <th data-i18n="thMarkCh">Kanal · Kare / Örnek</th>
-                  <th data-i18n="thMarkVerdict">Değerlendirme</th>
-                  <th data-i18n="thMarkNote">Not</th>
-                  <th data-i18n="thMarkAction">İşlem</th>
+                  <th data-i18n="thSeparation">Ayrışma / Bağlam</th>
+                  <th data-i18n="thStrokeZone">Tekrarlanan / Strok Konumu</th>
+                  <th data-i18n="thNote">İnceleme Notu</th>
+                  <th data-i18n="thAction">İşlemler</th>
                 </tr>
               </thead>
               <tbody></tbody>

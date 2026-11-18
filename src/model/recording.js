@@ -53,7 +53,9 @@ export function createRecordingSession(recording, options = {}) {
         vMaxV: null,
         fullScaleV: null,
         strokeReversed: false,
-        toleranceMv: null
+        toleranceMv: null,
+        toleranceMvCh1: null,
+        toleranceMvCh2: null
       };
   let blockSize = SUPPORTED_BLOCK_SIZES.includes(options.blockSize)
     ? options.blockSize
@@ -201,6 +203,18 @@ export function createRecordingSession(recording, options = {}) {
         vMinV = vMinV !== null ? vMinV : 0;
         vMaxV = vMinV + fullScaleV;
       }
+      const legacyTol =
+        newConfig && Number.isFinite(Number(newConfig.toleranceMv)) && Number(newConfig.toleranceMv) > 0
+          ? Number(newConfig.toleranceMv)
+          : null;
+      const parseChanTol = (rawVal) =>
+        rawVal !== '' && rawVal !== null && rawVal !== undefined && Number.isFinite(Number(rawVal)) && Number(rawVal) > 0
+          ? Number(rawVal)
+          : null;
+      const hasCh1Key = Boolean(newConfig && Object.prototype.hasOwnProperty.call(newConfig, 'toleranceMvCh1'));
+      const hasCh2Key = Boolean(newConfig && Object.prototype.hasOwnProperty.call(newConfig, 'toleranceMvCh2'));
+      const toleranceMvCh1 = hasCh1Key ? parseChanTol(newConfig.toleranceMvCh1) : legacyTol;
+      const toleranceMvCh2 = hasCh2Key ? parseChanTol(newConfig.toleranceMvCh2) : legacyTol;
       productConfig = {
         productModel: newConfig && typeof newConfig.productModel === 'string' ? newConfig.productModel.trim() : productConfig.productModel || '',
         serialNumber: newConfig && typeof newConfig.serialNumber === 'string' ? newConfig.serialNumber.trim() : productConfig.serialNumber || '',
@@ -212,10 +226,9 @@ export function createRecordingSession(recording, options = {}) {
         vMaxV,
         fullScaleV,
         strokeReversed: Boolean(newConfig && newConfig.strokeReversed),
-        toleranceMv:
-          newConfig && Number.isFinite(Number(newConfig.toleranceMv)) && Number(newConfig.toleranceMv) > 0
-            ? Number(newConfig.toleranceMv)
-            : null
+        toleranceMv: legacyTol,
+        toleranceMvCh1,
+        toleranceMvCh2
       };
       runCandidateScan();
       return { ...productConfig };
@@ -247,7 +260,16 @@ export function createRecordingSession(recording, options = {}) {
       const prov = candidateScan ? candidateScan.provisionalRange : null;
       let effCfg = productConfig;
       if ((!effCfg.fullScaleV && !(effCfg.vMaxV > effCfg.vMinV)) && prov && prov.usable && prov.vSpanV > 0) {
-        effCfg = { ...productConfig, vMinV: prov.vMinV, vMaxV: prov.vMaxV, fullScaleV: prov.vSpanV };
+        effCfg = { ...effCfg, vMinV: prov.vMinV, vMaxV: prov.vMaxV, fullScaleV: prov.vSpanV };
+      }
+      const chTol =
+        channelIndex === 0
+          ? effCfg.toleranceMvCh1 ?? effCfg.toleranceMv
+          : channelIndex === 1
+            ? effCfg.toleranceMvCh2 ?? effCfg.toleranceMv
+            : effCfg.toleranceMv;
+      if (chTol !== effCfg.toleranceMv) {
+        effCfg = { ...effCfg, toleranceMv: chTol };
       }
       return computeEquivalentPosition(deltaMv, effCfg, role, lang);
     },

@@ -65,13 +65,15 @@ def run_browser_smoke_tests():
         y_ui_check = driver.execute_script("""
             const p = document.getElementById('plot');
             const st = document.getElementById('prodStrokeMm');
-            const tol = document.getElementById('prodTolMv');
+            const tol1 = document.getElementById('prodTolCh1Mv');
+            const tol2 = document.getElementById('prodTolCh2Mv');
             const tabNav = document.querySelector('.main-tabs');
             const topRight = document.querySelector('.topbar-right');
             const subbarGroup = document.getElementById('reviewSubbarGroup');
             const hTabs = ['tabBtnReview', 'tabBtnFindings', 'tabBtnInfo'].map(id => document.getElementById(id).getBoundingClientRect().height);
-            const hBtns = ['reset', 'autoY', 'cursorABtn', 'mark', 'marksMenuBtn', 'exportMenuBtn'].map(id => document.getElementById(id).getBoundingClientRect().height);
+            const hBtns = ['reset', 'autoY', 'cursorABtn', 'mark', 'exportMenuBtn'].map(id => document.getElementById(id).getBoundingClientRect().height);
             const stBox = st ? st.getBoundingClientRect() : null;
+            const tol2Box = tol2 ? tol2.getBoundingClientRect() : null;
             const curABox = document.getElementById('cursorABtn')?.getBoundingClientRect();
             return {
                 hasAutoY: Boolean(document.getElementById('autoY')),
@@ -85,19 +87,26 @@ def run_browser_smoke_tests():
                 hasSpikeInput: Boolean(document.getElementById('scanSpikeMv')),
                 hasCalGroup: Boolean(document.getElementById('calGroup')),
                 hasProdReversed: Boolean(document.getElementById('prodStrokeReversed')),
+                hasMarksMenuBtn: Boolean(document.getElementById('marksMenuBtn')),
+                hasOldEventsTable: Boolean(document.getElementById('events')),
                 hasLowerVarBtn: Boolean(document.getElementById('lowerModeVarBtn')),
                 hasLowerOutBtn: Boolean(document.getElementById('lowerModeOutBtn')),
                 hasClueToggle: Boolean(document.getElementById('toggleCluePinsBtn')),
+                hasRefToggle: Boolean(document.getElementById('toggleRefPinsBtn')),
+                hasMarkToggle: Boolean(document.getElementById('toggleMarkPinsBtn')),
                 hasBoundsToggle: Boolean(document.getElementById('toggleBoundsBtn')),
                 clueToggleCls: document.getElementById('toggleCluePinsBtn')?.className || '',
+                refToggleCls: document.getElementById('toggleRefPinsBtn')?.className || '',
+                markToggleCls: document.getElementById('toggleMarkPinsBtn')?.className || '',
                 hasQuickPng: Boolean(document.getElementById('quickPngBtn')),
                 strokeInSubbar: Boolean(st && subbarGroup && subbarGroup.contains(st)),
-                tolInSubbar: Boolean(tol && subbarGroup && subbarGroup.contains(tol)),
-                strokeLeftOfCursorA: Boolean(stBox && curABox && stBox.right < curABox.left),
+                tolInSubbar: Boolean(tol1 && tol2 && subbarGroup && subbarGroup.contains(tol1) && subbarGroup.contains(tol2)),
+                strokeLeftOfCursorA: Boolean(stBox && tol2Box && curABox && tol2Box.right < curABox.left && stBox.left < tol2Box.left),
                 strokeType: st ? st.type : null,
-                tolType: tol ? tol.type : null,
+                tolType: tol1 && tol2 ? `${tol1.type}/${tol2.type}` : null,
                 confirmStrokeHidden: document.getElementById('confirmStrokeBtn')?.hidden,
-                confirmTolHidden: document.getElementById('confirmTolBtn')?.hidden,
+                confirmTol1Hidden: document.getElementById('confirmTolCh1Btn')?.hidden,
+                confirmTol2Hidden: document.getElementById('confirmTolCh2Btn')?.hidden,
                 confirmStrokeState: document.getElementById('confirmStrokeBtn')?.dataset?.state,
                 tabHeightsAligned: Math.max(...hTabs) - Math.min(...hTabs) <= 1.5,
                 leftBtnHeightsAligned: Math.max(...hBtns) - Math.min(...hBtns) <= 1.5,
@@ -112,12 +121,13 @@ def run_browser_smoke_tests():
         """)
         assert y_ui_check["hasAutoY"] and not y_ui_check["hasCh1Y"] and not y_ui_check["hasCh2Y"] and not y_ui_check["hasAxisToggle"] and not y_ui_check["hasUpperAxisSelect"] and not y_ui_check["hasViewCenter"], f"Legacy axis controls must be removed: {y_ui_check}"
         assert not y_ui_check["hasProdPresetQuick"] and not y_ui_check["hasQuickPng"] and not y_ui_check["hasBlockSizeSel"] and not y_ui_check["hasSpikeInput"] and not y_ui_check["hasCalGroup"] and not y_ui_check["hasProdReversed"], f"Removed controls must stay absent: {y_ui_check}"
-        assert y_ui_check["strokeInSubbar"] and y_ui_check["tolInSubbar"] and y_ui_check["strokeLeftOfCursorA"], f"Stroke & Tol must sit in subbar immediately left of Cursor A: {y_ui_check}"
+        assert not y_ui_check["hasMarksMenuBtn"] and not y_ui_check["hasOldEventsTable"], f"Legacy Marks popover and duplicate #events table must be removed: {y_ui_check}"
+        assert y_ui_check["strokeInSubbar"] and y_ui_check["tolInSubbar"] and y_ui_check["strokeLeftOfCursorA"], f"Stroke & CH1/CH2 Tol must sit in subbar immediately left of Cursor A: {y_ui_check}"
         assert y_ui_check["tabHeightsAligned"] and y_ui_check["leftBtnHeightsAligned"], f"Tabs and left toolbar buttons must align in equal height: {y_ui_check}"
-        assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasBoundsToggle"], f"Missing quick subbar/legend controls: {y_ui_check}"
-        assert "plot-legend-toggle" in y_ui_check["clueToggleCls"], f"Legend toggles must use flat legend-style class: {y_ui_check}"
-        assert y_ui_check["strokeType"] == "text" and y_ui_check["tolType"] == "text", f"Stroke/Tol must be spinner-free decimal text inputs: {y_ui_check}"
-        assert y_ui_check["confirmStrokeHidden"] is True and y_ui_check["confirmTolHidden"] is True and y_ui_check["confirmStrokeState"] == "empty", f"Empty Set button must start hidden: {y_ui_check}"
+        assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasRefToggle"] and y_ui_check["hasMarkToggle"] and y_ui_check["hasBoundsToggle"], f"Missing quick subbar/legend controls: {y_ui_check}"
+        assert "plot-legend-toggle" in y_ui_check["clueToggleCls"] and "plot-legend-toggle" in y_ui_check["refToggleCls"] and "plot-legend-toggle" in y_ui_check["markToggleCls"], f"All legend toggles must use flat legend-style class: {y_ui_check}"
+        assert y_ui_check["strokeType"] == "text" and y_ui_check["tolType"] == "text/text", f"Stroke & CH1/CH2 Tol must be spinner-free decimal text inputs: {y_ui_check}"
+        assert y_ui_check["confirmStrokeHidden"] is True and y_ui_check["confirmTol1Hidden"] is True and y_ui_check["confirmTol2Hidden"] is True and y_ui_check["confirmStrokeState"] == "empty", f"Empty Set buttons must start hidden: {y_ui_check}"
         assert y_ui_check["tabNavInSubbar"] and y_ui_check["tabsRightSide"] and y_ui_check["settingsInTopRight"], f"Header/tabs placement check failed: {y_ui_check}"
         assert y_ui_check["noVerticalOverflow"], f"Review tab must fit viewport without vertical scrollbar: {y_ui_check}"
         assert y_ui_check["modebarBtnCount"] == 0, f"Floating Plotly modebar must be hidden: {y_ui_check}"
@@ -152,12 +162,13 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "lowerModeVarBtn").click()
         time.sleep(0.2)
 
-        driver.find_element(By.ID, "toggleBoundsBtn").click()
-        time.sleep(0.15)
-        assert driver.find_element(By.ID, "toggleBoundsBtn").get_attribute("aria-pressed") == "false"
-        driver.find_element(By.ID, "toggleBoundsBtn").click()
-        time.sleep(0.15)
-        assert driver.find_element(By.ID, "toggleBoundsBtn").get_attribute("aria-pressed") == "true"
+        for tid in ("toggleBoundsBtn", "toggleRefPinsBtn", "toggleMarkPinsBtn"):
+            driver.find_element(By.ID, tid).click()
+            time.sleep(0.12)
+            assert driver.find_element(By.ID, tid).get_attribute("aria-pressed") == "false"
+            driver.find_element(By.ID, tid).click()
+            time.sleep(0.12)
+            assert driver.find_element(By.ID, tid).get_attribute("aria-pressed") == "true"
         bad_hover_tags = driver.execute_script("""
             const p = document.getElementById('plot');
             const bad = [];
@@ -199,23 +210,42 @@ def run_browser_smoke_tests():
         st_comm = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, text: b.textContent };")
         assert not st_comm["hidden"] and st_comm["state"] == "committed" and st_comm["text"] == "✓", f"Expected visible green ✓ active indicator when Stroke set: {st_comm}"
 
-        tol_in = driver.find_element(By.ID, "prodTolMv")
-        tol_in.clear()
-        tol_in.send_keys("500")
+        tol1_in = driver.find_element(By.ID, "prodTolCh1Mv")
+        tol1_in.clear()
+        tol1_in.send_keys("500")
         time.sleep(0.1)
-        assert driver.execute_script("return document.getElementById('confirmTolBtn').dataset.state;") == "dirty"
-        driver.find_element(By.ID, "confirmTolBtn").click()
+        assert driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state;") == "dirty"
+        driver.find_element(By.ID, "confirmTolCh1Btn").click()
         time.sleep(0.25)
-        assert driver.execute_script("const b=document.getElementById('confirmTolBtn'); return b.dataset.state==='committed' && document.getElementById('scanModeSelect').disabled===true;"), "Committed Tol must lock adaptive sensitivity & show active state"
+        assert driver.execute_script("const b=document.getElementById('confirmTolCh1Btn'); return b.dataset.state==='committed' && document.getElementById('scanModeSelect').disabled===false;"), "Setting ONLY CH1 Tol must commit CH1 while leaving scanModeSelect active for CH2 Auto"
         tol500_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
-        assert tol500_cnt < default_badge_cnt, f"Tol=500 mV must dynamically narrow findings below adaptive count ({tol500_cnt} vs {default_badge_cnt})"
+        assert tol500_cnt < default_badge_cnt, f"CH1 Tol=500 mV must dynamically narrow findings below adaptive count ({tol500_cnt} vs {default_badge_cnt})"
+
+        tol2_in = driver.find_element(By.ID, "prodTolCh2Mv")
+        tol2_in.clear()
+        tol2_in.send_keys("500")
+        driver.find_element(By.ID, "confirmTolCh2Btn").click()
+        time.sleep(0.2)
+        assert driver.execute_script("return document.getElementById('confirmTolCh2Btn').dataset.state==='committed' && document.getElementById('scanModeSelect').disabled===true;"), "Setting BOTH CH1 & CH2 Tol must lock Auto sensitivity"
 
         pills = driver.find_elements(By.CSS_SELECTOR, "#compactChannelStrip .ch-pill")
         assert len(pills) == 2
         assert "mm eşdeğer" not in pills[0].text, f"Noise channel must NEVER be converted to mm: {pills[0].text}"
         assert "mm eşdeğer" in pills[1].text, f"Wiper channel must show auto observed mm once Stroke is set: {pills[1].text}"
 
-        # Clear Strok & Tol back cleanly via keyboard + Set button so defaults resume
+        # Verify CH1 Noise cursor shows synchronized Strok mm/%, while CH1 & CH2 Tol clear back cleanly
+        driver.find_element(By.ID, "cursorABtn").click()
+        driver.execute_script("""
+            const p = document.getElementById('plot');
+            const r = p.getBoundingClientRect();
+            const fl = p._fullLayout;
+            p.dispatchEvent(new MouseEvent('click', { button: 0, clientX: r.left + fl.xaxis._offset + fl.xaxis._length * 0.2, clientY: r.top + fl.yaxis._offset + fl.yaxis._length * 0.4, bubbles: true, cancelable: true }));
+        """)
+        time.sleep(0.15)
+        ch1_cur_txt = driver.find_element(By.ID, "cursorReadout").text
+        assert "mm (" in ch1_cur_txt, f"Synchronized Strok mm/(%) must show on cursor readout: {ch1_cur_txt}"
+
+        # Clear Strok & CH1/CH2 Tol back cleanly via keyboard + Set button so defaults resume
         stroke_in.click()
         stroke_in.send_keys(Keys.CONTROL, "a")
         stroke_in.send_keys(Keys.BACKSPACE)
@@ -225,14 +255,18 @@ def run_browser_smoke_tests():
         time.sleep(0.2)
         assert driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;")
 
-        tol_in.click()
-        tol_in.send_keys(Keys.CONTROL, "a")
-        tol_in.send_keys(Keys.BACKSPACE)
-        driver.find_element(By.ID, "confirmTolBtn").click()
+        tol1_in.click()
+        tol1_in.send_keys(Keys.CONTROL, "a")
+        tol1_in.send_keys(Keys.BACKSPACE)
+        driver.find_element(By.ID, "confirmTolCh1Btn").click()
+        tol2_in.click()
+        tol2_in.send_keys(Keys.CONTROL, "a")
+        tol2_in.send_keys(Keys.BACKSPACE)
+        driver.find_element(By.ID, "confirmTolCh2Btn").click()
         time.sleep(0.2)
         assert not driver.execute_script("return document.getElementById('scanModeSelect').disabled;"), "Clearing Tol must re-enable Auto sensitivity"
 
-        # Single-cursor Cursor A -> % auto readout -> Unified Point Mark -> Popover & Clear All
+        # Single-cursor Cursor A -> % synchronized position -> Unified Point Mark in #findingsTable -> Clear All
         driver.find_element(By.ID, "cursorABtn").click()
         driver.execute_script("""
             const p = document.getElementById('plot');
@@ -241,22 +275,40 @@ def run_browser_smoke_tests():
             p.dispatchEvent(new MouseEvent('click', { button: 0, clientX: r.left + fl.xaxis._offset + fl.xaxis._length * 0.2, clientY: r.top + fl.yaxis._offset + fl.yaxis._length * 0.4, bubbles: true, cancelable: true }));
         """)
         time.sleep(0.15)
+        ch1_pct_txt = driver.find_element(By.ID, "cursorReadout").text
+        assert "%" in ch1_pct_txt, f"When Strok is unset, synchronized Strok % must show on cursor readout: {ch1_pct_txt}"
         driver.find_element(By.ID, "mark").click()
         time.sleep(0.1)
         assert "Nokta (A)" in driver.find_element(By.ID, "markTargetBadge").text, "Single Cursor A must default mark mode to Point (A)"
         driver.find_element(By.ID, "markSaveBtn").click()
         time.sleep(0.2)
-        assert driver.find_element(By.ID, "marksCountBadge").text == "1" and "(1)" in driver.find_element(By.ID, "openReportModalBtn").get_attribute("textContent"), "Unified mark must sync Marks popover and Report queue"
-        driver.find_element(By.ID, "marksMenuBtn").click()
-        time.sleep(0.1)
-        assert len(driver.find_elements(By.CSS_SELECTOR, "#marksPopoverList .marks-pop-row")) == 1
-        driver.find_element(By.ID, "marksClearAllBtn").click()
+        assert "(1)" in driver.find_element(By.ID, "openReportModalBtn").get_attribute("textContent"), "Unified mark must sync Report queue"
+
+        # Verify Findings tab unified table includes Yellow Manual Marks & manual-only Verdict dropdown on card
+        driver.find_element(By.ID, "tabBtnFindings").click()
         time.sleep(0.2)
-        assert driver.find_element(By.ID, "marksCountBadge").text == "0" and "(0)" in driver.find_element(By.ID, "openReportModalBtn").get_attribute("textContent")
-        driver.find_element(By.ID, "marksMenuBtn").click()
+        Select(driver.find_element(By.ID, "candFilterSource")).select_by_value("manual")
+        time.sleep(0.15)
+        manual_rows = driver.find_elements(By.CSS_SELECTOR, "#findingsTable tbody tr.finding-row")
+        assert len(manual_rows) == 1, f"Manual mark must appear inside unified Findings table: {len(manual_rows)}"
+        assert "Manuel Nokta" in manual_rows[0].text
+        # Inspect manual mark -> verdict dropdown must be visible
+        manual_rows[0].find_element(By.CSS_SELECTOR, "button.primary").click()
+        time.sleep(0.25)
+        assert driver.execute_script("const c=document.getElementById('selectedCandidateCard'); const s=document.getElementById('candCardVerdictSelect'); return c.classList.contains('open') && s.style.display !== 'none';"), "Manual mark card MUST show verdict dropdown"
+
+        # Clear manual marks from Findings tab cleanly
+        driver.find_element(By.ID, "tabBtnFindings").click()
+        time.sleep(0.15)
+        driver.find_element(By.ID, "clearAllMarksBtn").click()
+        time.sleep(0.2)
+        assert "(0)" in driver.find_element(By.ID, "openReportModalBtn").get_attribute("textContent")
+        Select(driver.find_element(By.ID, "candFilterSource")).select_by_value("all")
+        driver.find_element(By.ID, "tabBtnReview").click()
+        time.sleep(0.15)
         driver.find_element(By.ID, "cursorClearBtn").click()
         time.sleep(0.1)
-        print("  [PASS] Fixture loading, Set/✓ states, Tol threshold, unified point marking & Noise/Wiper separation verified")
+        print("  [PASS] Fixture loading, Set/✓ states, CH1/CH2 Tol, unified Findings table & synchronized Strok cursors verified")
 
         # 4. Exact Mathematical Inverse Mouse Wheel Zoom, Shift+Wheel (X-only), Ctrl+Wheel (Y-only), Middle-Drag Pan, Double-Click
         # First narrow to an interior view [2.0, 12.0] and [2.0, 8.0] so clamping doesn't clip edges during inverse test
@@ -406,6 +458,7 @@ def run_browser_smoke_tests():
         time.sleep(0.4)
         card = driver.find_element(By.ID, "selectedCandidateCard")
         assert "open" in card.get_attribute("class")
+        assert driver.execute_script("return document.getElementById('candCardVerdictSelect').style.display === 'none';"), "Automatic finding card must HIDE manual verdict dropdown"
         x_zoomed = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         assert (x_zoomed[1] - x_zoomed[0]) < 1.0, f"nextClue should zoom onto region, got span {x_zoomed}"
 
@@ -618,12 +671,12 @@ def run_browser_smoke_tests():
         stroke_in.clear()
         stroke_in.send_keys("100")
         driver.find_element(By.ID, "confirmStrokeBtn").click()
-        tol_in = driver.find_element(By.ID, "prodTolMv")
+        tol_in = driver.find_element(By.ID, "prodTolCh1Mv")
         tol_in.clear()
         tol_in.send_keys("120")
         tol_in.send_keys(Keys.ENTER)
         time.sleep(0.35)
-        assert driver.execute_script("return document.getElementById('confirmTolBtn').dataset.state === 'committed';"), "Enter key must commit Tolerance and switch button to committed state"
+        assert driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state === 'committed';"), "Enter key must commit CH1 Tolerance and switch button to committed state"
         driver.find_element(By.ID, "tabBtnFindings").click()
         time.sleep(0.25)
         map_info = driver.execute_script("""

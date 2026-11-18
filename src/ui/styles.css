@@ -551,6 +551,24 @@ main {
   display: inline-block;
 }
 
+.legend-swatch-ref {
+  width: 20px;
+  height: 10px;
+  background: rgba(147, 51, 234, 0.16);
+  border-left: 2px solid rgba(147, 51, 234, 0.85);
+  border-right: 2px solid rgba(147, 51, 234, 0.85);
+  display: inline-block;
+}
+
+.legend-swatch-mark {
+  width: 20px;
+  height: 10px;
+  background: rgba(234, 179, 8, 0.22);
+  border-left: 2px solid rgba(202, 138, 4, 0.9);
+  border-right: 2px solid rgba(202, 138, 4, 0.9);
+  display: inline-block;
+}
+
 .legend-swatch-dotted {
   width: 22px;
   height: 0;
@@ -587,8 +605,8 @@ main {
 }
 
 .compact-top-num {
-  width: 54px;
-  padding: 0 6px !important;
+  width: 46px;
+  padding: 0 5px !important;
   text-align: right;
   border-color: #94a3b8 !important;
   background: #ffffff !important;
@@ -651,58 +669,6 @@ main {
   padding: 0 6px !important;
 }
 
-.marks-dropdown-wrap {
-  position: relative;
-  display: inline-flex;
-}
-
-.marks-popover {
-  min-width: 340px;
-  max-width: 460px;
-}
-
-.marks-popover-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-
-.marks-pop-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 6px;
-  border: 1px solid #e2e8f0;
-  border-radius: 4px;
-  background: #f8fafc;
-  font-size: 11.5px;
-}
-
-.marks-pop-info {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.marks-pop-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-}
-
-.marks-pop-actions button {
-  width: auto !important;
-  padding: 2px 6px !important;
-  height: 22px !important;
-  font-size: 11px !important;
-}
-
 .badge-ref {
   background: #f3e8ff;
   color: #6b21a8;
@@ -713,6 +679,16 @@ main {
   background: #fef9c3;
   color: #854d0e;
   border: 1px solid #eab308;
+}
+
+.table-note-input {
+  width: 155px;
+  max-width: 100%;
+  padding: 2px 6px;
+  font-size: 11.5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #ffffff;
 }
 
 #plot {
@@ -738,7 +714,7 @@ main {
 }
 
 .findings-table-wrap {
-  max-height: 440px;
+  max-height: 540px;
 }
 
 .stroke-cluster-bar {
@@ -1446,8 +1422,25 @@ summary {
     padding: 0 5px !important;
   }
   .compact-top-num {
-    width: 40px;
-    padding: 0 4px !important;
+    width: 36px;
+    padding: 0 3px !important;
+  }
+  .plot-legend-toggles {
+    right: 10px;
+    gap: 8px;
+  }
+  #plotWrap button.plot-legend-toggle,
+  #plotWrap button.plot-legend-toggle.active-mode,
+  #plotWrap button.plot-legend-toggle:hover:not(:disabled) {
+    gap: 4px;
+    padding: 2px;
+    font-size: 11px;
+  }
+  .legend-swatch-band,
+  .legend-swatch-ref,
+  .legend-swatch-mark,
+  .legend-swatch-dotted {
+    width: 14px;
   }
   .readout-strip {
     padding: 3px 8px;
@@ -1472,6 +1465,59 @@ summary {
   }
   .subbar-sep {
     display: none;
+  }
+  .scope-subbar {
+    padding: 3px 6px;
+    gap: 3px;
+  }
+  #reviewSubbarGroup {
+    gap: 2px;
+  }
+  #reviewSubbarGroup button,
+  #reviewSubbarGroup select,
+  #reviewSubbarGroup input[type="text"],
+  .tab-btn {
+    font-size: 10px;
+    padding: 0 3px;
+    height: 24px;
+  }
+  #reviewSubbarGroup .segmented-switch,
+  #reviewSubbarGroup .ctrl-inline-light {
+    height: 24px;
+    font-size: 10px;
+    gap: 2px;
+  }
+  #reviewSubbarGroup .segmented-switch button {
+    padding: 0 4px;
+    font-size: 10px;
+  }
+  #viewDiv {
+    max-width: 60px;
+  }
+  #scanModeSelect {
+    max-width: 78px;
+  }
+  .compact-top-num {
+    width: 28px;
+    padding: 0 2px !important;
+  }
+  .tiny-set-btn {
+    height: 24px;
+    min-width: 20px;
+    padding: 0 3px !important;
+    font-size: 9.5px !important;
+  }
+  .main-tabs {
+    height: 24px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .tab-btn {
+    height: 18px;
+    padding: 0 4px;
+  }
+  .readout-strip {
+    font-size: 11px;
   }
 }
 

@@ -638,16 +638,36 @@ export function formatSpatialGroupTexts(sg, lang = 'tr') {
 
 export function formatLayerEvalTexts(layerEvalMeta, referenceProfile, productConfig, lang = 'tr') {
   const l = normalizeLang(lang);
-  const { priorityCounts, rawTriggersCount, groupedCount, layerBMeta, tolExceedCount, prodTolMv } = layerEvalMeta;
+  const {
+    priorityCounts,
+    rawTriggersCount,
+    groupedCount,
+    layerBMeta,
+    tolExceedCount,
+    prodTolMv,
+    ch1TolMv = null,
+    ch2TolMv = null,
+    ch1AutoMv = null,
+    ch2AutoMv = null
+  } = layerEvalMeta;
   const strokeMm = Number(productConfig && productConfig.strokeMm);
   const isLongStroke = Number.isFinite(strokeMm) && strokeMm >= 300;
+  const effCh1Tol = ch1TolMv ?? prodTolMv ?? null;
+  const effCh2Tol = ch2TolMv ?? prodTolMv ?? null;
+  const hasAnyTol = Boolean((effCh1Tol && effCh1Tol > 0) || (effCh2Tol && effCh2Tol > 0));
+  const autoTag =
+    ch1AutoMv || ch2AutoMv
+      ? l === 'en'
+        ? ` · Auto CH1 ~${ch1AutoMv ?? '—'} / CH2 ~${ch2AutoMv ?? '—'} mV`
+        : ` · Oto CH1 ~${ch1AutoMv ?? '—'} / CH2 ~${ch2AutoMv ?? '—'} mV`
+      : '';
 
   const layerA = {
     ...layerEvalMeta.layerA,
     label:
       l === 'en'
-        ? `Layer A (In-Recording Adaptive): ${priorityCounts.high} high, ${priorityCounts.medium} medium, ${priorityCounts.low} low priority zones (${rawTriggersCount} raw triggers → ${groupedCount} grouped)`
-        : `Katman A (Kayıt İçi Adaptif): ${priorityCounts.high} yüksek, ${priorityCounts.medium} orta, ${priorityCounts.low} düşük öncelikli bölge (${rawTriggersCount} ham tetik → ${groupedCount} birleşik bölge)`
+        ? `Layer A (In-Recording Independent): ${priorityCounts.high} high, ${priorityCounts.medium} medium, ${priorityCounts.low} low priority zones (${rawTriggersCount} triggers → ${groupedCount} grouped${autoTag})`
+        : `Katman A (Kayıt İçi Kanal Bazlı): ${priorityCounts.high} yüksek, ${priorityCounts.medium} orta, ${priorityCounts.low} düşük öncelikli bölge (${rawTriggersCount} tetik → ${groupedCount} bölge${autoTag})`
   };
 
   let layerB;
@@ -703,22 +723,32 @@ export function formatLayerEvalTexts(layerEvalMeta, referenceProfile, productCon
     };
   }
 
+  const tolDescParts = [];
+  if (effCh1Tol) tolDescParts.push(`CH1 ${effCh1Tol} mV`);
+  else if (hasAnyTol && ch1AutoMv) tolDescParts.push(`CH1 ${l === 'en' ? 'Auto' : 'Oto'} ~${ch1AutoMv} mV`);
+  if (effCh2Tol) tolDescParts.push(`CH2 ${effCh2Tol} mV`);
+  else if (hasAnyTol && ch2AutoMv) tolDescParts.push(`CH2 ${l === 'en' ? 'Auto' : 'Oto'} ~${ch2AutoMv} mV`);
+  const tolDesc = tolDescParts.join(' · ') || (prodTolMv ? `${prodTolMv} mV` : '');
+
   const layerC = {
-    hasTolerance: Boolean(prodTolMv),
-    toleranceMv: prodTolMv,
+    hasTolerance: hasAnyTol,
+    toleranceMv: effCh1Tol || effCh2Tol || prodTolMv || null,
+    ch1TolMv: effCh1Tol,
+    ch2TolMv: effCh2Tol,
+    tolDesc,
     exceededCount: tolExceedCount,
-    status: prodTolMv ? (tolExceedCount > 0 ? 'exceeds_tolerance' : 'within_tolerance') : 'tolerance_unknown',
-    label: prodTolMv
+    status: hasAnyTol ? (tolExceedCount > 0 ? 'exceeds_tolerance' : 'within_tolerance') : 'tolerance_unknown',
+    label: hasAnyTol
       ? tolExceedCount > 0
         ? l === 'en'
-          ? `Layer C (Tolerance ${prodTolMv} mV): ${tolExceedCount} finding(s) exceed limit`
-          : `Katman C (Mutlak Tolerans ${prodTolMv} mV): ${tolExceedCount} bulgu/özet tolerans üzerinde`
+          ? `Layer C (Tolerance ${tolDesc}): ${tolExceedCount} finding(s) exceed limit`
+          : `Katman C (Mutlak Tolerans ${tolDesc}): ${tolExceedCount} bulgu/özet sınır üzerinde`
         : l === 'en'
-          ? `Layer C (Tolerance ${prodTolMv} mV): All regions within limit`
-          : `Katman C (Mutlak Tolerans ${prodTolMv} mV): Tüm bölgeler sınır içinde`
+          ? `Layer C (Tolerance ${tolDesc}): All regions within limit`
+          : `Katman C (Mutlak Tolerans ${tolDesc}): Tüm bölgeler sınır içinde`
       : l === 'en'
-        ? 'Layer C (Tolerance): No product tolerance set — no pass/fail verdict generated'
-        : 'Katman C (Mutlak Tolerans): Ürün toleransı tanımlı değil — otomatik sağlam/arıza kararı üretilmedi'
+        ? `Layer C (Tolerance): Unset (Auto CH1 ~${ch1AutoMv ?? '—'} / CH2 ~${ch2AutoMv ?? '—'} mV)`
+        : `Katman C (Mutlak Tolerans): Tanımsız (Oto CH1 ~${ch1AutoMv ?? '—'} / CH2 ~${ch2AutoMv ?? '—'} mV)`
   };
 
   return { layerA, layerB, layerC };
@@ -743,12 +773,14 @@ export const UI_I18N = Object.freeze({
     strokeQuickTitle: 'Etkin ölçüm stroku L (mm) — değiştirdikten sonra Set veya Enter ile uygulayın',
     strokeSetBtnTitle: 'Strok değerini uygula (Enter)',
     strokeCommittedTitle: 'Strok değeri aktif (değiştirince Set belirecek)',
-    tolQuickLabel: 'Tol:',
-    tolQuickTitle: 'Teknik tolerans eşiği (mV) — girildiğinde bulgular doğrudan bu eşiğe göre çıkarılır',
+    tolCh1QuickLabel: 'CH1 Tol:',
+    tolCh1QuickTitle: 'CH1 mutlak tolerans eşiği (mV) — boş bırakılırsa CH1 kendi verisinden otomatik eşik çıkarır',
+    tolCh2QuickLabel: 'CH2 Tol:',
+    tolCh2QuickTitle: 'CH2 mutlak tolerans eşiği (mV) — boş bırakılırsa CH2 kendi verisinden otomatik eşik çıkarır',
     tolSetBtnTitle: 'Tolerans eşiğini uygula (Enter)',
     tolCommittedTitle: 'Tolerans eşiği aktif',
-    scanModeAutoTitle: 'Tolerans girilmediğinde otomatik adaptif hassasiyet',
-    scanModeTolActiveTitle: 'Tolerans (mV) girildiği için eşik doğrudan Tol değerine göre çalışır',
+    scanModeAutoTitle: 'Tolerans girilmeyen kanallar için otomatik adaptif hassasiyet',
+    scanModeTolActiveTitle: 'Her iki kanal için de sabit Tol (mV) eşiği aktif — otomatik hassasiyet devre dışı',
     openSettingsBtn: '⚙ Ayarlar',
     openSettingsTitle: 'Kanal rolleri ve sağlam referans profilleri',
     openHelpBtn: '📖 Kılavuz / Help',
@@ -775,6 +807,10 @@ export const UI_I18N = Object.freeze({
     lowerModeOutBtn: 'Sıçrama',
     toggleCluePinsBtn: 'Şüpheliler',
     toggleCluePinsTitle: 'Şüpheli bölge bant ve işaretçilerini göster/gizle',
+    toggleRefPinsBtn: 'Referanslar',
+    toggleRefPinsTitle: 'Sağlam referanstan sapan mor bölgeleri ve işaretçileri göster/gizle',
+    toggleMarkPinsBtn: 'İşaretler',
+    toggleMarkPinsTitle: 'Manuel eklenen sarı işaretleri göster/gizle',
     toggleBoundsBtn: 'Kare Sınırları',
     toggleBoundsTitle: 'Kare sınır çizgilerini göster/gizle',
     cursorABtn: 'İmleç A',
@@ -783,14 +819,11 @@ export const UI_I18N = Object.freeze({
     cursorBTitle: 'Grafik üzerinde tıklanan noktaya B imlecini koy (Alt+Tık)',
     cursorClearTitle: 'A/B ölçüm imleçlerini temizle',
     prevClueBtn: '◀ Bulgu',
-    prevClueTitle: 'Önceki öncelikli inceleme bölgesine git',
+    prevClueTitle: 'Önceki işaret/bulgu/referans bölgesine git',
     nextClueBtn: 'Bulgu ▶',
-    nextClueTitle: 'Sonraki öncelikli inceleme bölgesine git',
+    nextClueTitle: 'Sonraki işaret/bulgu/referans bölgesine git',
     markBtn: '📌 İşaretle',
-    markTitle: 'Seçili imleç/aralığı sarı işaret olarak ekle (not & rapor ile birlikte)',
-    marksBtnPrefix: '📌 İşaretler',
-    marksBtnTitle: 'Koyulan manuel işaretleri görüntüle, konuma git veya temizle',
-    marksClearAllBtn: 'Tümünü Temizle',
+    markTitle: 'Seçili imleç/aralığı sarı işaret olarak ekle (Bulgular sekmesinde listelenir)',
     exportMenuBtn: '📤 Dışa Aktar ▾',
     exportMenuTitle: 'Grafik veya seçili inceleme bölgesini PNG/PDF kanıt olarak dışa aktar',
     exportVisiblePngBtn: '🖼 Görünür Aralığı PNG Kaydet',
@@ -823,27 +856,23 @@ export const UI_I18N = Object.freeze({
     legendUnmeasured: 'Ölçülmemiş bölge (sağlıklı varsayılmaz)',
     legendHigh: 'Yüksek öncelikli inceleme',
     legendMed: 'Orta/tekrarlı inceleme',
-    temporalZonesHeading: 'Zamansal İnceleme Bölgeleri (Orijinal Kayıt Aralıkları)',
+    temporalZonesHeading: 'Birleşik İnceleme Bölgeleri (Şüpheliler · Referans Sapmaları · Manuel İşaretler)',
+    filterSourceLabel: 'Kaynak / Renk',
     filterTierLabel: 'Öncelik Görünümü',
     filterChLabel: 'Kanal',
     filterCatLabel: 'Bulgu Türü',
-    thPriority: 'Öncelik',
+    thPriority: 'Öncelik / Sınıf',
     thChannels: 'Kanal(lar)',
-    thType: 'Bulgu Türü',
+    thType: 'Bulgu / İşaret Türü',
     thRange: 'Kare / Örnek Aralığı',
     thDeviation: 'Ölçülen Sapma',
-    thSeparation: 'Normal Karakteristikten Ayrışma',
-    thStrokeZone: 'Tekrarlanan / Tahmini Strok Bölgesi',
-    thAction: 'İncele & Not',
-    manualNotesTitle: 'Manuel İşaretlemeler ve İnceleme Notları',
-    manualNotesHint: 'Görünür aralığı veya seçilen bulguyu işaretleyin; tek tıkla grafikte konuma gidin veya CSV olarak aktarın.',
-    addMarkFromFindingsBtn: '📌 Aktif Görünümü Notla Ekle',
-    exportNotesBtn: '⬇ Notları CSV İndir',
-    thMarkRange: 'Aralık (nominal s)',
-    thMarkCh: 'Kanal · Kare / Örnek',
-    thMarkVerdict: 'Değerlendirme',
-    thMarkNote: 'Not',
-    thMarkAction: 'İşlem',
+    thSeparation: 'Ayrışma / Bağlam',
+    thStrokeZone: 'Tekrarlanan / Strok Konumu',
+    thNote: 'İnceleme Notu',
+    thAction: 'İşlemler',
+    addMarkFromFindingsBtn: '📌 Aktif Görünümü İşaretle',
+    clearAllMarksBtn: '🧹 İşaretleri Temizle',
+    exportNotesBtn: '⬇ Not / Bulgu CSV İndir',
 
     // Tab 3 Info
     flagsHeading: 'Kare Sınırları, Ölçek Değişiklikleri ve Zaman Sayacı Farkları',
@@ -912,6 +941,12 @@ export const UI_I18N = Object.freeze({
 
     // Options
     options: {
+      candFilterSource: {
+        all: 'Tümü (Kırmızı + Mor + Sarı)',
+        finding: 'Kırmızı/Turuncu: Otomatik Bulgular',
+        reference: 'Mor: Referans Sapmaları',
+        manual: 'Sarı: Manuel İşaretler'
+      },
       candFilterTier: {
         priority: 'Öncelikli Bulgular (Yüksek + Orta)',
         high: 'Yalnızca Yüksek Öncelikli',
@@ -957,7 +992,8 @@ export const UI_I18N = Object.freeze({
         'Şüpheli Temas / Noise': 'Şüpheli Temas / Noise',
         'Tekrarlanan Strok Bölgesi': 'Tekrarlanan Strok Bölgesi',
         'Kayıt / Cihaz Ayar Artefaktı': 'Kayıt / Cihaz Ayar Artefaktı',
-        'Normal Değişim': 'Normal Değişim'
+        'Normal Değişim': 'Normal Değişim',
+        'Çözüldü': 'Çözüldü'
       },
       reportAssessmentSelect: {
         not_evaluated: 'Değerlendirme yapılmadı (Varsayılan)',
@@ -981,12 +1017,14 @@ export const UI_I18N = Object.freeze({
     strokeQuickTitle: 'Effective stroke length L (mm) — click Set or press Enter to apply',
     strokeSetBtnTitle: 'Apply stroke length (Enter)',
     strokeCommittedTitle: 'Stroke length active (edit to reveal Set)',
-    tolQuickLabel: 'Tol:',
-    tolQuickTitle: 'Technical tolerance threshold (mV) — findings follow this threshold directly when set',
+    tolCh1QuickLabel: 'CH1 Tol:',
+    tolCh1QuickTitle: 'CH1 tolerance limit (mV) — leave empty to derive CH1 adaptive floor from CH1 data',
+    tolCh2QuickLabel: 'CH2 Tol:',
+    tolCh2QuickTitle: 'CH2 tolerance limit (mV) — leave empty to derive CH2 adaptive floor from CH2 data',
     tolSetBtnTitle: 'Apply tolerance threshold (Enter)',
     tolCommittedTitle: 'Tolerance threshold active',
-    scanModeAutoTitle: 'Auto adaptive sensitivity when Tolerance is unset',
-    scanModeTolActiveTitle: 'Direct Tol (mV) threshold overrides adaptive sensitivity',
+    scanModeAutoTitle: 'Auto adaptive sensitivity for channels without explicit Tol',
+    scanModeTolActiveTitle: 'Both CH1 and CH2 use explicit Tol (mV) thresholds',
     openSettingsBtn: '⚙ Settings',
     openSettingsTitle: 'Channel roles and healthy reference profiles',
     openHelpBtn: '📖 Manual / Help',
@@ -1013,6 +1051,10 @@ export const UI_I18N = Object.freeze({
     lowerModeOutBtn: 'Outliers',
     toggleCluePinsBtn: 'Suspected',
     toggleCluePinsTitle: 'Show/hide inspection bands and pins',
+    toggleRefPinsBtn: 'References',
+    toggleRefPinsTitle: 'Show/hide purple healthy-reference deviation zones and pins',
+    toggleMarkPinsBtn: 'Marks',
+    toggleMarkPinsTitle: 'Show/hide yellow manual inspection marks',
     toggleBoundsBtn: 'Frame Bounds',
     toggleBoundsTitle: 'Show/hide frame boundary vertical lines',
     cursorABtn: 'Cursor A',
@@ -1021,14 +1063,11 @@ export const UI_I18N = Object.freeze({
     cursorBTitle: 'Place Cursor B anywhere on plot (Alt+Click)',
     cursorClearTitle: 'Clear A/B measurement cursors',
     prevClueBtn: '◀ Finding',
-    prevClueTitle: 'Jump to previous prioritized inspection zone',
+    prevClueTitle: 'Jump to previous mark / finding / reference region',
     nextClueBtn: 'Finding ▶',
-    nextClueTitle: 'Jump to next prioritized inspection zone',
+    nextClueTitle: 'Jump to next mark / finding / reference region',
     markBtn: '📌 Mark',
-    markTitle: 'Mark selected cursor/range on graph (synced with note & report)',
-    marksBtnPrefix: '📌 Marks',
-    marksBtnTitle: 'View, jump to, toggle, or clear manual inspection marks',
-    marksClearAllBtn: 'Clear All',
+    markTitle: 'Mark selected cursor/range on graph (listed in Findings tab)',
     exportMenuBtn: '📤 Export ▾',
     exportMenuTitle: 'Export graph or selected zone as high-DPI PNG / PDF evidence',
     exportVisiblePngBtn: '🖼 Save Visible Range PNG',
@@ -1061,27 +1100,23 @@ export const UI_I18N = Object.freeze({
     legendUnmeasured: 'Unmeasured region (NOT assumed healthy)',
     legendHigh: 'High-priority review',
     legendMed: 'Medium / recurring review',
-    temporalZonesHeading: 'Temporal Inspection Regions (Original Recording Ranges)',
+    temporalZonesHeading: 'Unified Inspection Regions (Findings · Reference Deviations · Manual Marks)',
+    filterSourceLabel: 'Source / Color',
     filterTierLabel: 'Priority View',
     filterChLabel: 'Channel',
     filterCatLabel: 'Finding Type',
-    thPriority: 'Priority',
+    thPriority: 'Priority / Class',
     thChannels: 'Channel(s)',
-    thType: 'Finding Type',
+    thType: 'Finding / Mark Type',
     thRange: 'Frame / Sample Span',
     thDeviation: 'Measured Deviation',
-    thSeparation: 'Separation vs Baseline',
-    thStrokeZone: 'Recurring / Estimated Stroke Zone',
-    thAction: 'Inspect & Note',
-    manualNotesTitle: 'Manual Bookmarks & Inspection Notes',
-    manualNotesHint: 'Mark visible ranges or findings; jump back to exact position in one click or export as CSV.',
+    thSeparation: 'Separation / Context',
+    thStrokeZone: 'Recurring / Stroke Position',
+    thNote: 'Inspection Note',
+    thAction: 'Actions',
     addMarkFromFindingsBtn: '📌 Bookmark Active View',
-    exportNotesBtn: '⬇ Download Notes CSV',
-    thMarkRange: 'Span (nominal s)',
-    thMarkCh: 'Channel · Frame / Sample',
-    thMarkVerdict: 'Classification',
-    thMarkNote: 'Note',
-    thMarkAction: 'Action',
+    clearAllMarksBtn: '🧹 Clear Manual Marks',
+    exportNotesBtn: '⬇ Download Notes & Findings CSV',
 
     // Tab 3 Info
     flagsHeading: 'Frame Boundaries, Scale Changes & Timestamp Gaps',
@@ -1150,6 +1185,12 @@ export const UI_I18N = Object.freeze({
 
     // Options
     options: {
+      candFilterSource: {
+        all: 'All (Red + Purple + Gold)',
+        finding: 'Red/Orange: Auto Findings',
+        reference: 'Purple: Reference Deviations',
+        manual: 'Gold: Manual Marks'
+      },
       candFilterTier: {
         priority: 'Prioritized Findings (High + Medium)',
         high: 'High Priority Only',
@@ -1195,7 +1236,8 @@ export const UI_I18N = Object.freeze({
         'Şüpheli Temas / Noise': 'Suspected Contact / Noise',
         'Tekrarlanan Strok Bölgesi': 'Recurring Stroke Region',
         'Kayıt / Cihaz Ayar Artefaktı': 'Recording / Scale Artifact',
-        'Normal Değişim': 'Normal Variation'
+        'Normal Değişim': 'Normal Variation',
+        'Çözüldü': 'Resolved'
       },
       reportAssessmentSelect: {
         not_evaluated: 'Not evaluated (Default)',

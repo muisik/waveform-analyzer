@@ -89,8 +89,7 @@ def run_browser_smoke_tests():
                 hasProdReversed: Boolean(document.getElementById('prodStrokeReversed')),
                 hasMarksMenuBtn: Boolean(document.getElementById('marksMenuBtn')),
                 hasOldEventsTable: Boolean(document.getElementById('events')),
-                hasLowerVarBtn: Boolean(document.getElementById('lowerModeVarBtn')),
-                hasLowerOutBtn: Boolean(document.getElementById('lowerModeOutBtn')),
+                hasLowerModeFlip: Boolean(document.getElementById('lowerModeToggleBtn')),
                 hasClueToggle: Boolean(document.getElementById('toggleCluePinsBtn')),
                 hasRefToggle: Boolean(document.getElementById('toggleRefPinsBtn')),
                 hasMarkToggle: Boolean(document.getElementById('toggleMarkPinsBtn')),
@@ -104,15 +103,17 @@ def run_browser_smoke_tests():
                 strokeLeftOfCursorA: Boolean(stBox && tol2Box && curABox && tol2Box.right < curABox.left && stBox.left < tol2Box.left),
                 strokeType: st ? st.type : null,
                 tolType: tol1 && tol2 ? `${tol1.type}/${tol2.type}` : null,
-                confirmStrokeHidden: document.getElementById('confirmStrokeBtn')?.hidden,
-                confirmTol1Hidden: document.getElementById('confirmTolCh1Btn')?.hidden,
-                confirmTol2Hidden: document.getElementById('confirmTolCh2Btn')?.hidden,
+                confirmStrokeVisible: !document.getElementById('confirmStrokeBtn')?.hidden,
+                confirmTol1Visible: !document.getElementById('confirmTolCh1Btn')?.hidden,
+                confirmTol2Visible: !document.getElementById('confirmTolCh2Btn')?.hidden,
                 confirmStrokeState: document.getElementById('confirmStrokeBtn')?.dataset?.state,
                 tabHeightsAligned: Math.max(...hTabs) - Math.min(...hTabs) <= 1.5,
                 leftBtnHeightsAligned: Math.max(...hBtns) - Math.min(...hBtns) <= 1.5,
-                tabNavInSubbar: Boolean(tabNav && tabNav.closest('.scope-subbar')),
-                tabsRightSide: tabNav ? tabNav.getBoundingClientRect().right >= window.innerWidth - 30 : false,
-                settingsInTopRight: Boolean(topRight && topRight.querySelector('#file') && topRight.querySelector('#openSettingsBtn') && topRight.querySelector('#openHelpBtn') && topRight.querySelector('#fullscreen')),
+                tabNavInTopbarCenter: Boolean(tabNav && tabNav.closest('.scope-topbar') && document.querySelector('.topbar-left').getBoundingClientRect().right <= tabNav.getBoundingClientRect().left + 2 && tabNav.getBoundingClientRect().right <= topRight.getBoundingClientRect().left + 2),
+                helpIconOnly: document.getElementById('openHelpBtn')?.textContent.trim() === '?',
+                langMenuPresent: Boolean(document.getElementById('langMenuBtn') && document.getElementById('activeLangFlag')?.querySelector('svg')),
+                fullscreenIconOnly: Boolean(document.getElementById('fullscreen')?.querySelector('svg') && document.getElementById('fullscreen')?.textContent.trim() === ''),
+                settingsInTopRight: Boolean(topRight && topRight.querySelector('#file') && topRight.querySelector('#openSettingsBtn') && topRight.querySelector('#openHelpBtn') && topRight.querySelector('#langMenuBtn') && topRight.querySelector('#fullscreen')),
                 noVerticalOverflow: document.documentElement.scrollHeight <= document.documentElement.clientHeight + 2,
                 modebarBtnCount: document.querySelectorAll('#plot .modebar-btn').length,
                 hasY3: Boolean(p.layout && p.layout.yaxis3),
@@ -124,11 +125,11 @@ def run_browser_smoke_tests():
         assert not y_ui_check["hasMarksMenuBtn"] and not y_ui_check["hasOldEventsTable"], f"Legacy Marks popover and duplicate #events table must be removed: {y_ui_check}"
         assert y_ui_check["strokeInSubbar"] and y_ui_check["tolInSubbar"] and y_ui_check["strokeLeftOfCursorA"], f"Stroke & CH1/CH2 Tol must sit in subbar immediately left of Cursor A: {y_ui_check}"
         assert y_ui_check["tabHeightsAligned"] and y_ui_check["leftBtnHeightsAligned"], f"Tabs and left toolbar buttons must align in equal height: {y_ui_check}"
-        assert y_ui_check["hasLowerVarBtn"] and y_ui_check["hasLowerOutBtn"] and y_ui_check["hasClueToggle"] and y_ui_check["hasRefToggle"] and y_ui_check["hasMarkToggle"] and y_ui_check["hasBoundsToggle"], f"Missing quick subbar/legend controls: {y_ui_check}"
+        assert y_ui_check["hasLowerModeFlip"] and y_ui_check["hasClueToggle"] and y_ui_check["hasRefToggle"] and y_ui_check["hasMarkToggle"] and y_ui_check["hasBoundsToggle"], f"Missing quick subbar/legend controls: {y_ui_check}"
         assert "plot-legend-toggle" in y_ui_check["clueToggleCls"] and "plot-legend-toggle" in y_ui_check["refToggleCls"] and "plot-legend-toggle" in y_ui_check["markToggleCls"], f"All legend toggles must use flat legend-style class: {y_ui_check}"
         assert y_ui_check["strokeType"] == "text" and y_ui_check["tolType"] == "text/text", f"Stroke & CH1/CH2 Tol must be spinner-free decimal text inputs: {y_ui_check}"
-        assert y_ui_check["confirmStrokeHidden"] is True and y_ui_check["confirmTol1Hidden"] is True and y_ui_check["confirmTol2Hidden"] is True and y_ui_check["confirmStrokeState"] == "empty", f"Empty Set buttons must start hidden: {y_ui_check}"
-        assert y_ui_check["tabNavInSubbar"] and y_ui_check["tabsRightSide"] and y_ui_check["settingsInTopRight"], f"Header/tabs placement check failed: {y_ui_check}"
+        assert y_ui_check["confirmStrokeVisible"] and y_ui_check["confirmTol1Visible"] and y_ui_check["confirmTol2Visible"] and y_ui_check["confirmStrokeState"] == "empty", f"Inline status icon must ALWAYS stay visible in empty state: {y_ui_check}"
+        assert y_ui_check["tabNavInTopbarCenter"] and y_ui_check["helpIconOnly"] and y_ui_check["langMenuPresent"] and y_ui_check["fullscreenIconOnly"] and y_ui_check["settingsInTopRight"], f"Header center tabs and right icon buttons check failed: {y_ui_check}"
         assert y_ui_check["noVerticalOverflow"], f"Review tab must fit viewport without vertical scrollbar: {y_ui_check}"
         assert y_ui_check["modebarBtnCount"] == 0, f"Floating Plotly modebar must be hidden: {y_ui_check}"
         assert not y_ui_check["hasY3"] and y_ui_check["yRange"] and y_ui_check["yRange"][0] <= 0.0 and y_ui_check["yRange"][1] >= 10.0, f"Single shared Y axis must span full CH1/CH2 range: {y_ui_check}"
@@ -154,13 +155,15 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "tabBtnReview").click()
         time.sleep(0.2)
 
-        # Verify lower mode 2-state switch & legend-row toggles work cleanly
-        driver.find_element(By.ID, "lowerModeOutBtn").click()
+        # Verify single lower mode flip toggle (Dalgalanma <-> Sıçrama) & legend-row toggles work cleanly
+        assert driver.find_element(By.ID, "lowerModeCurVal").text.strip() == "Dalgalanma"
+        driver.find_element(By.ID, "lowerModeToggleBtn").click()
         time.sleep(0.2)
         y2_out_title = driver.execute_script("const ya2 = document.getElementById('plot').layout.yaxis2; return (typeof ya2.title === 'string' ? ya2.title : ya2.title?.text) || '';")
-        assert "Sıçrama" in y2_out_title, f"Lower mode switch to Outlier failed: {y2_out_title}"
-        driver.find_element(By.ID, "lowerModeVarBtn").click()
+        assert "Sıçrama" in y2_out_title and driver.find_element(By.ID, "lowerModeCurVal").text.strip() == "Sıçrama", f"Lower mode flip to Outlier failed: {y2_out_title}"
+        driver.find_element(By.ID, "lowerModeToggleBtn").click()
         time.sleep(0.2)
+        assert driver.find_element(By.ID, "lowerModeCurVal").text.strip() == "Dalgalanma"
 
         for tid in ("toggleBoundsBtn", "toggleRefPinsBtn", "toggleMarkPinsBtn"):
             driver.find_element(By.ID, tid).click()
@@ -197,20 +200,20 @@ def run_browser_smoke_tests():
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
         assert "STALE_HOVER" not in driver.find_element(By.ID, "hoverReadout").text, "New file load must reset stale hoverReadout"
-        assert "Ham blok P5–P95 med 120 / P95 200 mV · Ham blok maks P-P 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
+        assert "Zemin 120 (P95: 200) mV · En büyük darbe 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
 
-        # 3. Strok (mm) & Tol (mV) 3-state Set/Committed workflow + Dynamic Tolerance threshold + Auto Wiper %/mm + Unified Point Mark
+        # 3. Strok (mm) & CH1/CH2 Tol (mV) always-visible ↵ / Set / ✓↔✕ workflow + Oto:[Manuel/Hassas/Dengeli/Yüksek Eşik]
         default_badge_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
         stroke_in = driver.find_element(By.ID, "prodStrokeMm")
         stroke_in.clear()
         stroke_in.send_keys("100")
         time.sleep(0.1)
-        st_dirty = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, text: b.textContent };")
-        assert not st_dirty["hidden"] and st_dirty["state"] == "dirty" and st_dirty["text"] == "Set", f"Expected dirty Set button: {st_dirty}"
+        st_dirty = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, main: b.querySelector('.set-main').textContent };")
+        assert not st_dirty["hidden"] and st_dirty["state"] == "dirty" and st_dirty["main"] == "Set", f"Expected dirty Set button: {st_dirty}"
         driver.find_element(By.ID, "confirmStrokeBtn").click()
         time.sleep(0.25)
-        st_comm = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, text: b.textContent };")
-        assert not st_comm["hidden"] and st_comm["state"] == "committed" and st_comm["text"] == "✓", f"Expected visible green ✓ active indicator when Stroke set: {st_comm}"
+        st_comm = driver.execute_script("const b=document.getElementById('confirmStrokeBtn'); return { hidden: b.hidden, state: b.dataset.state, main: b.querySelector('.set-main').textContent, hov: b.querySelector('.set-hover').textContent };")
+        assert not st_comm["hidden"] and st_comm["state"] == "committed" and st_comm["main"] == "✓" and st_comm["hov"] == "✕", f"Expected ✓ with hover ✕ clear cue when Stroke set: {st_comm}"
 
         tol1_in = driver.find_element(By.ID, "prodTolCh1Mv")
         tol1_in.clear()
@@ -219,23 +222,28 @@ def run_browser_smoke_tests():
         assert driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state;") == "dirty"
         driver.find_element(By.ID, "confirmTolCh1Btn").click()
         time.sleep(0.25)
-        assert driver.execute_script("const b=document.getElementById('confirmTolCh1Btn'); return b.dataset.state==='committed' && document.getElementById('scanModeSelect').disabled===false;"), "Setting ONLY CH1 Tol must commit CH1 while leaving scanModeSelect active for CH2 Auto"
+        assert driver.execute_script("const b=document.getElementById('confirmTolCh1Btn'); return b.dataset.state==='committed' && document.getElementById('scanModeSelect').value==='manual' && document.getElementById('scanModeSelect').disabled===false;"), "Setting Tol must switch Oto dropdown to 'manual' while keeping it selectable"
         tol500_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
         assert tol500_cnt < default_badge_cnt, f"CH1 Tol=500 mV must dynamically narrow findings below adaptive count ({tol500_cnt} vs {default_badge_cnt})"
+
+        # Selecting an Auto mode from #scanModeSelect must clear Tol inputs & restore Auto sensitivity
+        Select(driver.find_element(By.ID, "scanModeSelect")).select_by_value("sensitive")
+        time.sleep(0.25)
+        assert tol1_in.get_attribute("value") == "" and driver.execute_script("return document.getElementById('confirmTolCh1Btn').dataset.state;") == "empty", "Choosing Auto option from Oto dropdown must clear entered Tol values"
 
         tol2_in = driver.find_element(By.ID, "prodTolCh2Mv")
         tol2_in.clear()
         tol2_in.send_keys("500")
         driver.find_element(By.ID, "confirmTolCh2Btn").click()
         time.sleep(0.2)
-        assert driver.execute_script("return document.getElementById('confirmTolCh2Btn').dataset.state==='committed' && document.getElementById('scanModeSelect').disabled===true;"), "Setting BOTH CH1 & CH2 Tol must lock Auto sensitivity"
+        assert driver.execute_script("return document.getElementById('confirmTolCh2Btn').dataset.state==='committed' && document.getElementById('scanModeSelect').value==='manual';")
 
         pills = driver.find_elements(By.CSS_SELECTOR, "#compactChannelStrip .ch-pill")
         assert len(pills) == 2
         assert "mm eşdeğer" not in pills[0].text, f"Noise channel must NEVER be converted to mm: {pills[0].text}"
         assert "mm eşdeğer" in pills[1].text, f"Wiper channel must show auto observed mm once Stroke is set: {pills[1].text}"
 
-        # Verify CH1 Noise cursor shows synchronized Strok mm/%, while CH1 & CH2 Tol clear back cleanly
+        # Verify CH1 Noise cursor shows synchronized Strok mm/%, then click committed ✓ (✕) buttons directly to clear!
         driver.find_element(By.ID, "cursorABtn").click()
         driver.execute_script("""
             const p = document.getElementById('plot');
@@ -247,26 +255,16 @@ def run_browser_smoke_tests():
         ch1_cur_txt = driver.find_element(By.ID, "cursorReadout").text
         assert "mm (" in ch1_cur_txt, f"Synchronized Strok mm/(%) must show on cursor readout: {ch1_cur_txt}"
 
-        # Clear Strok & CH1/CH2 Tol back cleanly via keyboard + Set button so defaults resume
-        stroke_in.click()
-        stroke_in.send_keys(Keys.CONTROL, "a")
-        stroke_in.send_keys(Keys.BACKSPACE)
-        time.sleep(0.1)
-        assert driver.execute_script("return document.getElementById('confirmStrokeBtn').dataset.state;") == "dirty"
+        # Click active ✓ (hover ✕) buttons directly to clear Strok & CH2 Tol & reset back to Auto balanced cleanly
         driver.find_element(By.ID, "confirmStrokeBtn").click()
         time.sleep(0.2)
-        assert driver.execute_script("return document.getElementById('confirmStrokeBtn').hidden;")
+        assert stroke_in.get_attribute("value") == "" and driver.execute_script("return document.getElementById('confirmStrokeBtn').dataset.state === 'empty';")
 
-        tol1_in.click()
-        tol1_in.send_keys(Keys.CONTROL, "a")
-        tol1_in.send_keys(Keys.BACKSPACE)
-        driver.find_element(By.ID, "confirmTolCh1Btn").click()
-        tol2_in.click()
-        tol2_in.send_keys(Keys.CONTROL, "a")
-        tol2_in.send_keys(Keys.BACKSPACE)
         driver.find_element(By.ID, "confirmTolCh2Btn").click()
         time.sleep(0.2)
-        assert not driver.execute_script("return document.getElementById('scanModeSelect').disabled;"), "Clearing Tol must re-enable Auto sensitivity"
+        assert tol2_in.get_attribute("value") == "" and driver.execute_script("return document.getElementById('scanModeSelect').value === 'sensitive';")
+        Select(driver.find_element(By.ID, "scanModeSelect")).select_by_value("balanced")
+        time.sleep(0.2)
 
         # Single-cursor Cursor A -> % synchronized position -> Unified Point Mark in #findingsTable -> Clear All
         driver.find_element(By.ID, "cursorABtn").click()
@@ -296,7 +294,7 @@ def run_browser_smoke_tests():
         assert "Manuel Nokta" in manual_rows[0].text
         # Inspect manual mark -> verdict dropdown must be visible
         manual_rows[0].find_element(By.CSS_SELECTOR, "button.primary").click()
-        time.sleep(0.25)
+        time.sleep(0.45)
         assert driver.execute_script("const c=document.getElementById('selectedCandidateCard'); const s=document.getElementById('candCardVerdictSelect'); return c.classList.contains('open') && s.style.display !== 'none';"), "Manual mark card MUST show verdict dropdown"
 
         # Clear manual marks from Findings tab cleanly
@@ -641,7 +639,7 @@ def run_browser_smoke_tests():
             const evVis = window.__WF_TEST_HOOKS__.getEvidenceModel('visible').channels[0];
             const rpt = window.__WF_TEST_HOOKS__.getReportModel('tr', 'not_evaluated').channelStability[0];
             return {
-                visMatchesStrip: strip.includes(`P5–P95 med ${Math.round(evVis.blockP90MedianMv)} / P95 ${Math.round(evVis.blockP90P95Mv)} mV`),
+                visMatchesStrip: strip.includes(`Zemin ${Math.round(evVis.blockP90MedianMv)} (P95: ${Math.round(evVis.blockP90P95Mv)}) mV`),
                 evMed: Math.round(evFull.blockP90MedianMv), evP95: Math.round(evFull.blockP90P95Mv), evMax: Math.round(evFull.blockPpMaxMv),
                 rptMed: Math.round(rpt.medianRippleMv), rptP95: Math.round(rpt.p95RippleMv), rptMax: Math.round(rpt.blockMaxPpMv)
             };
@@ -745,7 +743,9 @@ def run_browser_smoke_tests():
         x_after_fs = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
         assert abs(x_after_fs[0] - x_before_fs[0]) < 1e-6
 
-        # Global Topbar EN / TR bidirectional language switch check across all tabs, Help manual & Evidence model
+        # Global Topbar Globe+Flag Language dropdown EN / TR bidirectional switch check across all tabs, Help manual & Evidence model
+        driver.find_element(By.ID, "langMenuBtn").click()
+        time.sleep(0.1)
         driver.find_element(By.ID, "appLangEnBtn").click()
         time.sleep(0.3)
         en_checks = driver.execute_script("""
@@ -762,7 +762,7 @@ def run_browser_smoke_tests():
             };
         """)
         assert en_checks["lang"] == "en" and "Review" in en_checks["tab1"] and "Full Span" in en_checks["resetBtn"], f"Topbar EN switch failed: {en_checks}"
-        assert "Noise Monitor" in en_checks["strip"] and "Position Output" in en_checks["strip"], f"Summary strip EN role failed: {en_checks}"
+        assert "Noise Monitor" in en_checks["strip"] and "Position Output" in en_checks["strip"] and "Baseline" in en_checks["strip"], f"Summary strip EN role failed: {en_checks}"
         assert "Local variation" in en_checks["y2Title"], f"Lower plot axis EN failed: {en_checks}"
         assert en_checks["evRole0"] == "Noise Monitor" and en_checks["evRole1"] == "Position Output"
 
@@ -772,6 +772,8 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "closeHelpTopBtn").click()
         time.sleep(0.1)
 
+        driver.find_element(By.ID, "langMenuBtn").click()
+        time.sleep(0.1)
         driver.find_element(By.ID, "appLangTrBtn").click()
         time.sleep(0.3)
         assert driver.execute_script("return document.documentElement.lang;") == "tr"

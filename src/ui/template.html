@@ -1,6 +1,6 @@
 <main id="dropZone">
   <div id="scopeShell">
-    <!-- Üst Çubuk: Marka + Örnek Seçimi (Sol) | Dosya Aç, Ayarlar, Kılavuz, Dil, Tam Ekran (Sağ Üst) -->
+    <!-- Üst Çubuk: Marka + Örnek Seçimi (Sol) | 3 Sekme (Orta) | Dosya Aç, Ayarlar, ?, Dil, Tam Ekran (Sağ) -->
     <header class="scope-topbar">
       <div class="topbar-left">
         <div class="brand-group">
@@ -19,6 +19,18 @@
         </span>
       </div>
 
+      <nav class="main-tabs topbar-tabs" role="tablist" aria-label="Ana çalışma sekmeleri">
+        <button id="tabBtnReview" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabReview" data-i18n="tabReview">
+          📊 İnceleme
+        </button>
+        <button id="tabBtnFindings" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFindings">
+          <span data-i18n="tabFindingsPrefix">🔎 Bulgular</span> <span id="clueCountBadge" class="badge badge-warn">0</span>
+        </button>
+        <button id="tabBtnInfo" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabInfo" data-i18n="tabInfo">
+          📋 Kayıt Bilgileri
+        </button>
+      </nav>
+
       <div class="topbar-right">
         <label class="file-btn-label" data-i18n-title="openFileTitle" title="Bilgisayardan .REC veya .CSV osiloskop kaydı aç (Sürükle-bırak destekli)">
           <span data-i18n="openFileBtn">📂 Dosya Aç</span>
@@ -27,19 +39,43 @@
         <button id="openSettingsBtn" class="settings-btn" data-i18n="openSettingsBtn" data-i18n-title="openSettingsTitle" title="Kanal rolleri ve sağlam referans profilleri">
           ⚙ Ayarlar
         </button>
-        <button id="openHelpBtn" class="help-btn" data-i18n="openHelpBtn" data-i18n-title="openHelpTitle" title="Uygulama Kullanım ve Osiloskop Ölçüm Kılavuzu (TR / EN)">
-          📖 Kılavuz / Help
-        </button>
-        <div class="lang-switch topbar-lang" role="group" aria-label="Language / Dil">
-          <button id="appLangTrBtn" class="sm active-mode" type="button" title="Türkçe arayüz">TR</button>
-          <button id="appLangEnBtn" class="sm" type="button" title="English interface">EN</button>
+        <button id="openHelpBtn" class="help-btn help-icon-btn" type="button" data-i18n-title="openHelpTitle" title="Yardım / Help" aria-label="Yardım / Help">?</button>
+        <div class="lang-dropdown-wrap">
+          <button id="langMenuBtn" class="lang-icon-btn" type="button" aria-haspopup="true" aria-expanded="false" data-i18n-title="langMenuTitle" title="Dil / Language" aria-label="Dil / Language">
+            <svg class="globe-svg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.2"></circle>
+              <ellipse cx="8" cy="8" rx="3" ry="6.2"></ellipse>
+              <line x1="1.8" y1="8" x2="14.2" y2="8"></line>
+            </svg>
+            <span id="activeLangFlag" class="flag-slot" aria-hidden="true">
+              <svg viewBox="0 0 18 12" width="16" height="11"><rect width="18" height="12" rx="1.5" fill="#e30a17"/><circle cx="7.4" cy="6" r="3" fill="#fff"/><circle cx="8.2" cy="6" r="2.4" fill="#e30a17"/><polygon points="11.2,6 12.8,5.5 12.2,6 12.8,6.5" fill="#fff"/></svg>
+            </span>
+            <span style="font-size:10px;line-height:1">▾</span>
+          </button>
+          <div id="langMenuPopover" class="export-popover lang-popover" role="menu">
+            <button id="appLangTrBtn" class="active-mode" type="button" role="menuitem" title="Türkçe">
+              <svg viewBox="0 0 18 12" width="16" height="11" aria-hidden="true"><rect width="18" height="12" rx="1.5" fill="#e30a17"/><circle cx="7.4" cy="6" r="3" fill="#fff"/><circle cx="8.2" cy="6" r="2.4" fill="#e30a17"/><polygon points="10.8,6 12.9,5.3 12.1,6 12.9,6.7" fill="#fff"/></svg>
+              <span>Türkçe (TR)</span>
+            </button>
+            <button id="appLangEnBtn" type="button" role="menuitem" title="English">
+              <svg viewBox="0 0 18 12" width="16" height="11" aria-hidden="true"><rect width="18" height="12" rx="1.5" fill="#012169"/><path d="M0 0 L18 12 M18 0 L0 12" stroke="#fff" stroke-width="2.2"/><path d="M0 0 L18 12 M18 0 L0 12" stroke="#c8102e" stroke-width="1"/><path d="M9 0 V12 M0 6 H18" stroke="#fff" stroke-width="3.2"/><path d="M9 0 V12 M0 6 H18" stroke="#c8102e" stroke-width="1.8"/></svg>
+              <span>English (EN)</span>
+            </button>
+          </div>
         </div>
-        <button id="fullscreen" aria-pressed="false" data-i18n-title="fullscreenTitle" title="Grafik ekranını tam ekrana al (ESC ile çık)">⛶ Tam ekran</button>
+        <button id="fullscreen" class="fs-icon-btn" type="button" aria-pressed="false" data-i18n-title="fullscreenTitle" title="Tam ekran (ESC ile çık)" aria-label="Tam ekran">
+          <svg id="fullscreenSvg" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="2 6 2 2 6 2"></polyline>
+            <polyline points="10 2 14 2 14 6"></polyline>
+            <polyline points="14 10 14 14 10 14"></polyline>
+            <polyline points="6 14 2 14 2 10"></polyline>
+          </svg>
+        </button>
       </div>
     </header>
 
-    <!-- Alt Satır: İnceleme Kontrolleri (Sol) | 3 Sekmeli Gezinti (Sağ) -->
-    <div class="scope-subbar">
+    <!-- Alt Satır: İnceleme Kontrolleri -->
+    <div id="scopeSubbar" class="scope-subbar">
       <div id="reviewSubbarGroup" class="row">
         <button id="reset" data-i18n="resetBtn" data-i18n-title="resetTitle" title="Tüm kayıt görünümüne dön (Kısayol: R)">⟲ Tüm Kayıt</button>
         <button id="autoY" data-i18n="autoYBtn" data-i18n-title="autoYTitle" title="Görünür sinyale otomatik dikey sığdır (Kısayol: F)">↕ Oto Y</button>
@@ -61,34 +97,42 @@
           </select>
         </span>
 
-        <div id="lowerModeSwitch" class="segmented-switch" role="group" data-i18n-title="lowerModeSwitchTitle" title="Alt grafik modu: Yerel Dalgalanma veya Anlık Sıçrama Farkı">
-          <button id="lowerModeVarBtn" class="sm active-mode" type="button" data-i18n="lowerModeVarBtn">Dalgalanma</button>
-          <button id="lowerModeOutBtn" class="sm" type="button" data-i18n="lowerModeOutBtn">Sıçrama</button>
-        </div>
+        <button id="lowerModeToggleBtn" class="mode-flip-btn" type="button" title="Şu anki alt grafik: Dalgalanma (P5–P95) · Tıklayınca Sıçrama moduna geçer">
+          <span class="mode-prefix" data-i18n="lowerModePrefix">Tanım:</span>
+          <span id="lowerModeCurVal" class="mode-cur">Dalgalanma</span>
+          <span id="lowerModeNextVal" class="mode-next">→ Sıçrama</span>
+        </button>
 
         <span class="subbar-sep"></span>
 
         <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm) — değiştirdikten sonra Set veya Enter ile uygulayın">
           <span data-i18n="prodQuickLabel">Strok:</span>
           <input id="prodStrokeMm" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mm">
-          <button id="confirmStrokeBtn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="strokeSetBtnTitle" title="Strok değerini uygula (Enter)">Set</button>
+          <button id="confirmStrokeBtn" class="tiny-set-btn" type="button" data-state="empty" title="Değer yazıp Set veya Enter ile uygulayın">
+            <span class="set-main">↵</span><span class="set-hover">↵</span>
+          </button>
         </span>
 
         <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="tolCh1QuickTitle" title="CH1 mutlak tolerans eşiği (mV) — boş bırakılırsa CH1 kendi verisinden otomatik eşik çıkarır">
           <span data-i18n="tolCh1QuickLabel">CH1 Tol:</span>
           <input id="prodTolCh1Mv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
-          <button id="confirmTolCh1Btn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="tolSetBtnTitle" title="Tolerans eşiğini uygula (Enter)">Set</button>
+          <button id="confirmTolCh1Btn" class="tiny-set-btn" type="button" data-state="empty" title="Değer yazıp Set veya Enter ile uygulayın">
+            <span class="set-main">↵</span><span class="set-hover">↵</span>
+          </button>
         </span>
 
         <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="tolCh2QuickTitle" title="CH2 mutlak tolerans eşiği (mV) — boş bırakılırsa CH2 kendi verisinden otomatik eşik çıkarır">
           <span data-i18n="tolCh2QuickLabel">CH2 Tol:</span>
           <input id="prodTolCh2Mv" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mV">
-          <button id="confirmTolCh2Btn" class="tiny-set-btn" type="button" hidden data-state="empty" data-i18n-title="tolSetBtnTitle" title="Tolerans eşiğini uygula (Enter)">Set</button>
+          <button id="confirmTolCh2Btn" class="tiny-set-btn" type="button" data-state="empty" title="Değer yazıp Set veya Enter ile uygulayın">
+            <span class="set-main">↵</span><span class="set-hover">↵</span>
+          </button>
         </span>
 
         <select id="scanModeSelect" class="subbar-compact-sel" data-i18n-title="scanModeAutoTitle" title="Tolerans girilmediğinde otomatik adaptif hassasiyet">
-          <option value="balanced" selected>Oto: Dengeli</option>
+          <option value="manual">Oto: Manuel</option>
           <option value="sensitive">Oto: Hassas</option>
+          <option value="balanced" selected>Oto: Dengeli</option>
           <option value="strict">Oto: Yüksek Eşik</option>
         </select>
 
@@ -117,18 +161,6 @@
           </div>
         </div>
       </div>
-
-      <nav class="main-tabs" role="tablist" aria-label="Ana çalışma sekmeleri">
-        <button id="tabBtnReview" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabReview" data-i18n="tabReview">
-          📊 İnceleme
-        </button>
-        <button id="tabBtnFindings" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabFindings">
-          <span data-i18n="tabFindingsPrefix">🔎 Bulgular</span> <span id="clueCountBadge" class="badge badge-warn">0</span>
-        </button>
-        <button id="tabBtnInfo" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabInfo" data-i18n="tabInfo">
-          📋 Kayıt Bilgileri
-        </button>
-      </nav>
     </div>
 
     <div id="err" role="alert"></div>

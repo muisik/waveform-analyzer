@@ -88,6 +88,7 @@ let lowerMode = 'variation'; // 'variation' | 'outlier'
 let committedStrokeRaw = '';
 let committedTolCh1Raw = '';
 let committedTolCh2Raw = '';
+let lastAutoScanMode = 'balanced';
 let showFrameBounds = true;
 let showCluePins = true;
 let showRefPins = true;
@@ -146,28 +147,39 @@ function parseOptionalPositiveNum(raw) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+function setInlineBtnLabels(btn, mainTxt, hoverTxt) {
+  const m = btn.querySelector('.set-main');
+  const h = btn.querySelector('.set-hover');
+  if (m && h) {
+    m.textContent = mainTxt;
+    h.textContent = hoverTxt;
+  } else {
+    btn.textContent = mainTxt;
+  }
+}
+
 function syncSingleInputSetUi(inp, btn, committedRaw, committedTitleKey, setTitleKey) {
   if (!inp || !btn) return;
   const cur = inp.value.trim();
   const hasCommit = Boolean(committedRaw);
   const isDirty = cur !== committedRaw;
+  btn.hidden = false;
   if (isDirty) {
-    btn.hidden = false;
     btn.dataset.state = 'dirty';
-    btn.textContent = 'Set';
+    setInlineBtnLabels(btn, 'Set', 'Set');
     btn.title = t()[setTitleKey] || 'Uygula (Enter)';
     inp.classList.remove('is-committed');
     inp.classList.add('is-dirty');
   } else if (hasCommit) {
-    btn.hidden = false;
     btn.dataset.state = 'committed';
-    btn.textContent = '✓';
-    btn.title = t()[committedTitleKey] || 'Aktif';
+    setInlineBtnLabels(btn, '✓', '✕');
+    btn.title = t().inputClearTitle || t()[committedTitleKey] || 'Temizle / sıfırla';
     inp.classList.remove('is-dirty');
     inp.classList.add('is-committed');
   } else {
-    btn.hidden = true;
     btn.dataset.state = 'empty';
+    setInlineBtnLabels(btn, '↵', '↵');
+    btn.title = t().inputEmptyTitle || 'Değer yazıp Set veya Enter ile uygulayın';
     inp.classList.remove('is-dirty', 'is-committed');
   }
 }
@@ -178,12 +190,13 @@ function syncProdConfirmButtons() {
   syncSingleInputSetUi($('prodTolCh2Mv'), $('confirmTolCh2Btn'), committedTolCh2Raw, 'tolCommittedTitle', 'tolSetBtnTitle');
   const sel = $('scanModeSelect');
   if (sel) {
-    const hasBothTol =
-      parseOptionalPositiveNum(committedTolCh1Raw) !== null &&
+    const hasAnyTol =
+      parseOptionalPositiveNum(committedTolCh1Raw) !== null ||
       parseOptionalPositiveNum(committedTolCh2Raw) !== null;
-    sel.disabled = hasBothTol;
-    sel.classList.toggle('tol-overridden', hasBothTol);
-    sel.title = hasBothTol ? t().scanModeTolActiveTitle : t().scanModeAutoTitle;
+    sel.disabled = false;
+    sel.classList.toggle('tol-overridden', hasAnyTol);
+    sel.value = hasAnyTol ? 'manual' : lastAutoScanMode;
+    sel.title = hasAnyTol ? t().scanModeTolActiveTitle : t().scanModeAutoTitle;
   }
 }
 
@@ -238,11 +251,18 @@ function syncSelectOptions(selectId, map) {
 }
 
 function syncPlotOverlayUiButtons() {
-  if ($('lowerModeVarBtn')) {
-    $('lowerModeVarBtn').classList.toggle('active-mode', lowerMode === 'variation');
-  }
-  if ($('lowerModeOutBtn')) {
-    $('lowerModeOutBtn').classList.toggle('active-mode', lowerMode === 'outlier');
+  const tr = t();
+  const modeBtn = $('lowerModeToggleBtn');
+  if (modeBtn) {
+    const isOut = lowerMode === 'outlier';
+    if ($('lowerModeCurVal')) {
+      $('lowerModeCurVal').textContent = isOut ? tr.lowerModeOutBtn : tr.lowerModeVarBtn;
+    }
+    if ($('lowerModeNextVal')) {
+      $('lowerModeNextVal').textContent = isOut ? tr.lowerModeToVarHint : tr.lowerModeToOutHint;
+    }
+    modeBtn.title = isOut ? tr.lowerModeToVarTitle : tr.lowerModeToOutTitle;
+    modeBtn.setAttribute('aria-pressed', String(isOut));
   }
   if ($('toggleCluePinsBtn')) {
     $('toggleCluePinsBtn').classList.toggle('active-mode', showCluePins);
@@ -259,6 +279,26 @@ function syncPlotOverlayUiButtons() {
   if ($('toggleBoundsBtn')) {
     $('toggleBoundsBtn').classList.toggle('active-mode', showFrameBounds);
     $('toggleBoundsBtn').setAttribute('aria-pressed', String(showFrameBounds));
+  }
+}
+
+const FLAG_SVGS = Object.freeze({
+  tr: '<svg viewBox="0 0 18 12" width="16" height="11"><rect width="18" height="12" rx="1.5" fill="#e30a17"/><circle cx="7.4" cy="6" r="3" fill="#fff"/><circle cx="8.2" cy="6" r="2.4" fill="#e30a17"/><polygon points="10.8,6 12.9,5.3 12.1,6 12.9,6.7" fill="#fff"/></svg>',
+  en: '<svg viewBox="0 0 18 12" width="16" height="11"><rect width="18" height="12" rx="1.5" fill="#012169"/><path d="M0 0 L18 12 M18 0 L0 12" stroke="#fff" stroke-width="2.2"/><path d="M0 0 L18 12 M18 0 L0 12" stroke="#c8102e" stroke-width="1"/><path d="M9 0 V12 M0 6 H18" stroke="#fff" stroke-width="3.2"/><path d="M9 0 V12 M0 6 H18" stroke="#c8102e" stroke-width="1.8"/></svg>'
+});
+
+function syncFullscreenButtonVisual(isFs) {
+  const tr = t();
+  const fsBtn = $('fullscreen');
+  if (!fsBtn) return;
+  fsBtn.setAttribute('aria-pressed', String(isFs));
+  fsBtn.title = isFs ? tr.fullscreenOn : tr.fullscreenOff;
+  fsBtn.setAttribute('aria-label', isFs ? tr.fullscreenOn : tr.fullscreenOff);
+  const svg = $('fullscreenSvg');
+  if (svg) {
+    svg.innerHTML = isFs
+      ? '<polyline points="5 2 5 5 2 5"></polyline><polyline points="14 5 11 5 11 2"></polyline><polyline points="11 14 11 11 14 11"></polyline><polyline points="2 11 5 11 5 14"></polyline>'
+      : '<polyline points="2 6 2 2 6 2"></polyline><polyline points="10 2 14 2 14 6"></polyline><polyline points="14 10 14 14 10 14"></polyline><polyline points="6 14 2 14 2 10"></polyline>';
   }
 }
 
@@ -336,13 +376,12 @@ function applyStaticUiTranslations(lang) {
 
   if ($('appLangTrBtn')) $('appLangTrBtn').classList.toggle('active-mode', l === 'tr');
   if ($('appLangEnBtn')) $('appLangEnBtn').classList.toggle('active-mode', l === 'en');
+  if ($('activeLangFlag')) $('activeLangFlag').innerHTML = FLAG_SVGS[l] || FLAG_SVGS.tr;
 
-  const fsBtn = $('fullscreen');
-  if (fsBtn) {
-    const ss = $('scopeShell');
-    const isFs = Boolean(document.fullscreenElement === ss || (ss && ss.classList.contains('scope-expanded')));
-    fsBtn.textContent = isFs ? tr.fullscreenOn : tr.fullscreenOff;
-  }
+  const ss = $('scopeShell');
+  const isFs = Boolean(document.fullscreenElement === ss || (ss && ss.classList.contains('scope-expanded')));
+  syncFullscreenButtonVisual(isFs);
+  syncPlotOverlayUiButtons();
 
   if (!$('hoverReadout').dataset.hasData) {
     $('hoverReadout').textContent = tr.hoverDefault;
@@ -369,7 +408,7 @@ function persistSettings() {
       showCluePins,
       showRefPins,
       showMarkPins,
-      scanMode: $('scanModeSelect').value,
+      scanMode: lastAutoScanMode,
       prodStrokeMm: parseOptionalPositiveNum(committedStrokeRaw),
       prodTolCh1Mv: parseOptionalPositiveNum(committedTolCh1Raw),
       prodTolCh2Mv: parseOptionalPositiveNum(committedTolCh2Raw),
@@ -390,7 +429,8 @@ function applySettingsToDom(cfg) {
   showCluePins = cfg.showCluePins !== false;
   showRefPins = cfg.showRefPins !== false;
   showMarkPins = cfg.showMarkPins !== false;
-  $('scanModeSelect').value = cfg.scanMode || 'balanced';
+  lastAutoScanMode = cfg.scanMode && cfg.scanMode !== 'manual' ? cfg.scanMode : 'balanced';
+  $('scanModeSelect').value = lastAutoScanMode;
   $('prodStrokeMm').value = cfg.prodStrokeMm ? String(cfg.prodStrokeMm) : '';
   const initTol1 = cfg.prodTolCh1Mv !== undefined ? cfg.prodTolCh1Mv : cfg.prodTolMv;
   const initTol2 = cfg.prodTolCh2Mv !== undefined ? cfg.prodTolCh2Mv : cfg.prodTolMv;
@@ -1341,31 +1381,18 @@ function updateCompactSummaryStrip() {
       role === CHANNEL_ROLES.WIPER && s.maxBlockPpMv !== null
         ? formatEquivSuffix(s.maxBlockPpMv, c)
         : '';
-    const metricPrefix =
-      role === CHANNEL_ROLES.WIPER
-        ? isEn
-          ? 'Detrended P5–P95'
-          : 'Trend arınd. P5–P95'
-        : isEn
-          ? 'Raw block P5–P95'
-          : 'Ham blok P5–P95';
-    const ppLabel =
-      role === CHANNEL_ROLES.WIPER
-        ? isEn
-          ? 'Detrended max P-P'
-          : 'Trend arınd. maks P-P'
-        : isEn
-          ? 'Raw block max P-P'
-          : 'Ham blok maks P-P';
+    const tr = t();
+    const metricPrefix = role === CHANNEL_ROLES.WIPER ? tr.stripWiperBase : tr.stripNoiseBase;
+    const ppLabel = role === CHANNEL_ROLES.WIPER ? tr.stripWiperPeak : tr.stripNoisePeak;
     const tipText = isEn
-      ? `Toggle channel (Visible span: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · Full raw P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString(loc)} samples)`
-      : `Kanalı aç/kapa (Görünür aralık: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · Tüm aralık ham P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString(loc)} örnek)`;
+      ? `Toggle channel · Visible: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ${role === CHANNEL_ROLES.WIPER ? 'Detrended' : 'Raw'} 64-pt P5–P95 med ${typMv} / P95 ${p95Mv} mV · Block max P-P ${maxMv} mV (Full span raw P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString(loc)} pts)`
+      : `Kanalı aç/kapa · Görünür: ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ${role === CHANNEL_ROLES.WIPER ? 'Trend arındırılmış' : 'Ham'} 64 örnekli blok P5–P95 med ${typMv} / P95 ${p95Mv} mV · Blok maks P-P ${maxMv} mV (Tüm aralık ham P-P: ${s.deltaMv.toFixed(0)} mV · ${s.n.toLocaleString(loc)} örnek)`;
 
     return (
       `<span class="${pillClass}" data-toggle-ch="${c}" title="${tipText}">` +
       `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
       `<strong>${roleLabel}:</strong> ${s.min.toFixed(2)}–${s.max.toFixed(2)} V · ` +
-      `${metricPrefix} med ${typMv} / P95 ${p95Mv} mV · ${ppLabel} ${maxMv} mV${maxEq}` +
+      `${metricPrefix} ${typMv} (P95: ${p95Mv}) mV · ${ppLabel} ${maxMv} mV${maxEq}` +
       `</span>`
     );
   });
@@ -2424,6 +2451,7 @@ function renderFindingsTab() {
     btnGo.textContent = isEn ? 'Inspect' : 'İncele';
     btnGo.onclick = async e => {
       e.stopPropagation();
+      showCandidateCard(item);
       await switchTab('review');
       await zoomToFinding(item);
     };
@@ -2471,6 +2499,7 @@ function renderFindingsTab() {
     }
 
     tr.onclick = async () => {
+      showCandidateCard(item);
       await switchTab('review');
       await zoomToFinding(item);
     };
@@ -2574,6 +2603,9 @@ async function switchTab(tabName) {
 
   if ($('reviewSubbarGroup')) {
     $('reviewSubbarGroup').style.display = tabName === 'review' ? '' : 'none';
+  }
+  if ($('scopeSubbar')) {
+    $('scopeSubbar').style.display = tabName === 'review' ? '' : 'none';
   }
 
   $('tabBtnReview').classList.toggle('active', tabName === 'review');
@@ -3187,7 +3219,7 @@ function getCurrentProductConfigFromDom() {
 }
 
 function getCurrentScannerOptionsFromDom() {
-  const mode = ($('scanModeSelect') && $('scanModeSelect').value) || 'balanced';
+  const mode = lastAutoScanMode && SENSITIVITY_PRESETS[lastAutoScanMode] ? lastAutoScanMode : 'balanced';
   const preset = SENSITIVITY_PRESETS[mode] || SENSITIVITY_PRESETS.balanced;
   return { ...preset };
 }
@@ -3368,8 +3400,27 @@ export async function initApp() {
   helpController.setLanguage(appLang, { notify: false });
   notifyHostLanguage(appLang);
 
-  if ($('appLangTrBtn')) $('appLangTrBtn').onclick = () => setAppLanguage('tr');
-  if ($('appLangEnBtn')) $('appLangEnBtn').onclick = () => setAppLanguage('en');
+  const langMenuBtn = $('langMenuBtn');
+  const langPopover = $('langMenuPopover');
+  const closeLangPopover = () => {
+    if (langPopover) langPopover.classList.remove('open');
+    if (langMenuBtn) langMenuBtn.setAttribute('aria-expanded', 'false');
+  };
+  if (langMenuBtn && langPopover) {
+    langMenuBtn.onclick = e => {
+      e.stopPropagation();
+      const next = !langPopover.classList.contains('open');
+      langPopover.classList.toggle('open', next);
+      langMenuBtn.setAttribute('aria-expanded', String(next));
+    };
+    document.addEventListener('click', e => {
+      if (langPopover.classList.contains('open') && !e.target.closest('.lang-dropdown-wrap')) {
+        closeLangPopover();
+      }
+    });
+  }
+  if ($('appLangTrBtn')) $('appLangTrBtn').onclick = () => { closeLangPopover(); void setAppLanguage('tr'); };
+  if ($('appLangEnBtn')) $('appLangEnBtn').onclick = () => { closeLangPopover(); void setAppLanguage('en'); };
 
   $('tabBtnReview').onclick = () => switchTab('review');
   $('tabBtnFindings').onclick = () => switchTab('findings');
@@ -3477,15 +3528,27 @@ export async function initApp() {
     await applyProductConfigQuickUpdate();
   };
 
+  const handleInlineIconClick = (inp, btn, commitFn) => {
+    if (!inp || !btn) return;
+    if (btn.dataset.state === 'committed') {
+      inp.value = '';
+      void commitFn();
+    } else if (btn.dataset.state === 'dirty') {
+      void commitFn();
+    } else {
+      inp.focus();
+    }
+  };
+
   $('prodStrokeMm').addEventListener('input', syncProdConfirmButtons);
   $('prodStrokeMm').addEventListener('change', syncProdConfirmButtons);
   $('prodTolCh1Mv').addEventListener('input', syncProdConfirmButtons);
   $('prodTolCh1Mv').addEventListener('change', syncProdConfirmButtons);
   $('prodTolCh2Mv').addEventListener('input', syncProdConfirmButtons);
   $('prodTolCh2Mv').addEventListener('change', syncProdConfirmButtons);
-  $('confirmStrokeBtn').onclick = () => void commitStrokeInput();
-  $('confirmTolCh1Btn').onclick = () => void commitTolCh1Input();
-  $('confirmTolCh2Btn').onclick = () => void commitTolCh2Input();
+  $('confirmStrokeBtn').onclick = () => handleInlineIconClick($('prodStrokeMm'), $('confirmStrokeBtn'), commitStrokeInput);
+  $('confirmTolCh1Btn').onclick = () => handleInlineIconClick($('prodTolCh1Mv'), $('confirmTolCh1Btn'), commitTolCh1Input);
+  $('confirmTolCh2Btn').onclick = () => handleInlineIconClick($('prodTolCh2Mv'), $('confirmTolCh2Btn'), commitTolCh2Input);
   $('prodStrokeMm').addEventListener('keydown', e => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -3637,9 +3700,23 @@ export async function initApp() {
     persistSettings();
   };
 
-  // Subbar Auto Sensitivity Preset Live Update (active when Tol mV is unset)
+  // Subbar Sensitivity Selector (Oto: Manuel / Hassas / Dengeli / Yüksek Eşik)
   $('scanModeSelect').onchange = async () => {
+    const val = $('scanModeSelect').value;
+    if (val === 'manual') {
+      if (parseOptionalPositiveNum(committedTolCh1Raw) === null && parseOptionalPositiveNum(committedTolCh2Raw) === null) {
+        if ($('prodTolCh1Mv')) $('prodTolCh1Mv').focus();
+      }
+      return;
+    }
+    lastAutoScanMode = SENSITIVITY_PRESETS[val] ? val : 'balanced';
+    committedTolCh1Raw = '';
+    committedTolCh2Raw = '';
+    if ($('prodTolCh1Mv')) $('prodTolCh1Mv').value = '';
+    if ($('prodTolCh2Mv')) $('prodTolCh2Mv').value = '';
+    syncProdConfirmButtons();
     if (session) {
+      session.setProductConfig(getCurrentProductConfigFromDom());
       session.updateScannerOptions(getCurrentScannerOptionsFromDom());
       currentClueCursorIndex = -1;
       updateMetadataAndHeader();
@@ -3739,18 +3816,21 @@ export async function initApp() {
   $('autoY').onclick = () => fitY();
   $('viewDiv').onchange = applyDisplayScale;
 
-  // Compact Lower Mode 2-State Switch + Plot Legend-Row Overlay Toggles
-  const setLowerMode = mode => {
-    const next = mode === 'outlier' ? 'outlier' : 'variation';
-    if (next === lowerMode) return;
-    lowerMode = next;
-    y2range = null;
-    syncPlotOverlayUiButtons();
-    void refreshPlotPreservingViewport();
-    persistSettings();
-  };
-  $('lowerModeVarBtn').onclick = () => setLowerMode('variation');
-  $('lowerModeOutBtn').onclick = () => setLowerMode('outlier');
+  // Compact Lower Mode Single Flip Toggle (shows current mode, previews next on hover, swaps on click)
+  const lowerModeBtn = $('lowerModeToggleBtn');
+  if (lowerModeBtn) {
+    lowerModeBtn.onclick = () => {
+      lowerMode = lowerMode === 'outlier' ? 'variation' : 'outlier';
+      y2range = null;
+      lowerModeBtn.classList.add('just-toggled');
+      syncPlotOverlayUiButtons();
+      void refreshPlotPreservingViewport();
+      persistSettings();
+    };
+    lowerModeBtn.addEventListener('mouseleave', () => {
+      lowerModeBtn.classList.remove('just-toggled');
+    });
+  }
 
   $('toggleBoundsBtn').onclick = () => {
     showFrameBounds = !showFrameBounds;
@@ -4403,8 +4483,7 @@ export async function initApp() {
   }
   function updateScopeFullscreenState() {
     const on = scopeExpanded();
-    fullscreenButton.textContent = on ? t().fullscreenOn : t().fullscreenOff;
-    fullscreenButton.setAttribute('aria-pressed', String(on));
+    syncFullscreenButtonVisual(on);
     resizeScope();
   }
   fullscreenButton.onclick = async () => {

@@ -63,8 +63,27 @@ main {
   flex-wrap: wrap;
 }
 
-.topbar-right {
-  margin-left: auto;
+.topbar-tabs {
+  margin: 0 auto !important;
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  height: 26px !important;
+}
+
+.topbar-tabs .tab-btn {
+  color: #cbd5e1;
+  height: 20px;
+}
+
+.topbar-tabs .tab-btn:hover {
+  background: #334155;
+  color: #ffffff;
+}
+
+.topbar-tabs .tab-btn.active {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #3b82f6;
 }
 
 .brand-group {
@@ -210,6 +229,75 @@ main {
 
 .topbar-right button.help-btn:hover {
   background: #1d4ed8;
+}
+
+.topbar-right button.help-icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 13.5px;
+  border-color: #60a5fa;
+}
+
+.topbar-right button.fs-icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+.lang-dropdown-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.topbar-right button.lang-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  height: 26px;
+}
+
+.flag-slot {
+  display: inline-flex;
+  align-items: center;
+}
+
+.lang-popover {
+  min-width: 136px;
+  right: 0;
+}
+
+#langMenuPopover button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: auto;
+  padding: 6px 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 4px;
+}
+
+#langMenuPopover button:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1e40af;
+}
+
+#langMenuPopover button.active-mode {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  font-weight: 700;
 }
 
 /* Secondary Action Bar */
@@ -610,6 +698,46 @@ main {
   font-weight: 600;
 }
 
+.mode-flip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mode-flip-btn .mode-prefix {
+  color: #64748b;
+}
+
+.mode-flip-btn .mode-cur {
+  color: #1d4ed8;
+}
+
+.mode-flip-btn .mode-next {
+  display: none;
+  color: #0369a1;
+}
+
+.mode-flip-btn:hover:not(.just-toggled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.mode-flip-btn:hover:not(.just-toggled) .mode-cur {
+  display: none;
+}
+
+.mode-flip-btn:hover:not(.just-toggled) .mode-next {
+  display: inline;
+}
+
 .compact-top-num {
   width: 46px;
   padding: 0 5px !important;
@@ -645,17 +773,30 @@ main {
   align-items: center;
   justify-content: center;
   height: 28px;
-  min-width: 26px;
-  padding: 0 7px !important;
+  min-width: 24px;
+  padding: 0 6px !important;
   border-radius: 4px;
   font-size: 11px !important;
   font-weight: 700 !important;
   cursor: pointer;
 }
 
-.tiny-set-btn[data-state="empty"],
-.tiny-set-btn[hidden] {
-  display: none !important;
+.tiny-set-btn .set-hover {
+  display: none;
+}
+
+.tiny-set-btn[data-state="empty"] {
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  color: #94a3b8 !important;
+  width: 22px;
+  min-width: 22px;
+  padding: 0 !important;
+}
+
+.tiny-set-btn[data-state="empty"]:hover {
+  background: #f1f5f9 !important;
+  color: #475569 !important;
 }
 
 .tiny-set-btn[data-state="dirty"] {
@@ -672,7 +813,23 @@ main {
   background: #dcfce7 !important;
   border: 1px solid #16a34a !important;
   color: #15803d !important;
-  padding: 0 6px !important;
+  width: 24px;
+  min-width: 24px;
+  padding: 0 !important;
+}
+
+.tiny-set-btn[data-state="committed"]:hover {
+  background: #fee2e2 !important;
+  border: 1px solid #fca5a5 !important;
+  color: #dc2626 !important;
+}
+
+.tiny-set-btn[data-state="committed"]:hover .set-main {
+  display: none;
+}
+
+.tiny-set-btn[data-state="committed"]:hover .set-hover {
+  display: inline;
 }
 
 .badge-ref {
@@ -1501,26 +1658,28 @@ summary {
     max-width: 60px;
   }
   #scanModeSelect {
-    max-width: 78px;
+    max-width: 84px;
   }
   .compact-top-num {
-    width: 28px;
-    padding: 0 2px !important;
+    width: 32px;
+    padding: 0 3px !important;
+  }
+  .topbar-tabs .tab-btn {
+    height: 18px;
+    padding: 0 5px;
+    font-size: 10.5px;
   }
   .tiny-set-btn {
     height: 24px;
-    min-width: 20px;
-    padding: 0 3px !important;
-    font-size: 9.5px !important;
+    min-width: 22px;
+    padding: 0 4px !important;
+    font-size: 10px !important;
   }
-  .main-tabs {
-    height: 24px;
-    padding: 2px;
-    gap: 2px;
-  }
-  .tab-btn {
-    height: 18px;
-    padding: 0 4px;
+  .tiny-set-btn[data-state="empty"],
+  .tiny-set-btn[data-state="committed"] {
+    width: 22px;
+    min-width: 22px;
+    padding: 0 !important;
   }
   .readout-strip {
     font-size: 11px;

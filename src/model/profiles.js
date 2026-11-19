@@ -231,7 +231,7 @@ export const STROKE_GROUPS = Object.freeze([
   { id: 'g_0_300', minMm: 0, maxMm: 300, labelTr: '0 – 300 mm', labelEn: '0 – 300 mm' },
   { id: 'g_301_500', minMm: 300, maxMm: 500, labelTr: '301 – 500 mm', labelEn: '301 – 500 mm' },
   { id: 'g_501_1250', minMm: 500, maxMm: 1250, labelTr: '501 – 1250 mm', labelEn: '501 – 1250 mm' },
-  { id: 'g_1251_plus', minMm: 1250, maxMm: Infinity, labelTr: '1251+ mm (1250–2000+)', labelEn: '1251+ mm (1250–2000+)' }
+  { id: 'g_1251_plus', minMm: 1250, maxMm: Infinity, labelTr: '1251 mm ve Üstü', labelEn: '1251 mm & Above' }
 ]);
 
 export function getStrokeGroupId(strokeMm) {

@@ -89,8 +89,9 @@ main {
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
+
 
 .brand-title {
   font-size: 14.5px;

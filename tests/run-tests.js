@@ -970,4 +970,25 @@ test('Per-channel toleranceMvCh1/Ch2 isolate evaluation and stay strictly monoto
   assert.equal(ch2Hits.length, 0, 'CH2 must stay on independent auto evaluation when only CH1 Tol is set');
 });
 
+test('Tab 3 getNotableFindingBlocks & isNotable align with active CH1/CH2 tolerance findings', () => {
+  const s = createRecordingSession(rec1);
+  s.setProductConfig({ toleranceMvCh1: 600, toleranceMvCh2: 600 });
+  const blocks600 = s.getNotableFindingBlocks();
+  assert.equal(blocks600.length, 1, 'Expected strictly 1 flagged block when CH1/CH2 Tol = 600 mV');
+  assert.equal(blocks600[0].frameIndex, 31);
+  const f32Rows = s.getSampleNeighborhood(31, blocks600[0].startSampleIndex, 64);
+  const f32Notables = f32Rows.filter(r => r.isNotable);
+  assert.ok(f32Notables.length >= 1 && f32Notables.some(r => r.sampleNumber === 1543));
+
+  // Quiet Frame 1 has zero notable samples under 600 mV Tol
+  const f1Rows = s.getSampleNeighborhood(0, 0, 64);
+  assert.equal(f1Rows.filter(r => r.isNotable).length, 0);
+
+  // Increasing Tol to 700 mV clears all flagged blocks & notable flags cleanly
+  s.setProductConfig({ toleranceMvCh1: 700, toleranceMvCh2: 700 });
+  assert.equal(s.getNotableFindingBlocks().length, 0);
+  const f32After700 = s.getSampleNeighborhood(31, blocks600[0].startSampleIndex, 64);
+  assert.equal(f32After700.filter(r => r.isNotable).length, 0);
+});
+
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

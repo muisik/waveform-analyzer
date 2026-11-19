@@ -462,6 +462,7 @@
         <!-- Grup 2: Sağlam Referans Profilleri (Katman B) -->
         <fieldset class="settings-group">
           <legend data-i18n="grpRefLegend">2. Sağlam Referans Profilleri (Katman B)</legend>
+          <div id="refActiveSessionBar" class="ref-session-status"></div>
           <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:6px"></div>
 
           <div class="ref-form-row">
@@ -477,9 +478,29 @@
 
           <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
             <button id="createRefProfileBtn" class="sm primary" type="button" data-i18n="createRefBtn">➕ Aktif Kaydı Kaydet</button>
-            <button id="importRefProfileBtn" class="sm" type="button" data-i18n="importRefBtn">📂 Toplu / Tekli İçe Aktar (.json / .rec)</button>
-            <input id="importRefFileInput" type="file" accept=".json,.JSON,.jsonl,.JSONL,.REC,.rec,.CSV,.csv" style="display:none">
+            <button id="importRefProfileBtn" class="sm" type="button" data-i18n="importRefBtn">📂 İçe Aktar (.json / .rec / .csv)</button>
+            <input id="importRefFileInput" type="file" multiple accept=".json,.JSON,.jsonl,.JSONL,.REC,.rec,.CSV,.csv" style="display:none">
             <button id="exportAllRefProfilesBtn" class="sm" type="button" data-i18n="exportAllRefBtn">💾 Toplu JSON Dışa Aktar</button>
+          </div>
+
+          <div id="refPendingImportCard" class="ref-pending-card" style="display:none;">
+            <div class="ref-pending-head">
+              <strong data-i18n="refPendingTitle">Tekil Kayıt İçe Aktarma (Ad & Strok Onayı)</strong>
+              <span id="refPendingImportFile" class="badge badge-status"></span>
+            </div>
+            <div class="ref-form-row">
+              <label style="flex:1;min-width:190px"><span data-i18n="refPendingNameLabel">Referans Adı *</span>
+                <input id="refPendingNameInput" type="text" placeholder="Örn: LIN-400 Sağlam #1">
+              </label>
+              <label style="width:170px"><span data-i18n="refPendingStrokeLabel">Strok (mm · Zorunlu) *</span>
+                <input id="refPendingStrokeInput" type="number" step="any" min="1" list="strokeSuggestions" placeholder="mm (Zorunlu)">
+              </label>
+              <span id="refPendingGroupPreview" class="badge badge-muted ref-group-preview">—</span>
+            </div>
+            <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
+              <button id="confirmPendingRefImportBtn" class="sm primary" type="button" data-i18n="confirmRefImportBtn">✓ Referans Olarak Kaydet</button>
+              <button id="cancelPendingRefImportBtn" class="sm" type="button" data-i18n="cancelRefImportBtn">✕ İptal</button>
+            </div>
           </div>
 
           <div id="refProfileFeedback" class="ref-feedback" role="status"></div>

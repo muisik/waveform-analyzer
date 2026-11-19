@@ -125,6 +125,8 @@ let savedRefProfiles = [];
 let selectedRefProfileId = '';
 let openRefAccordionIds = new Set(['g_0_300']);
 let renamingRefId = null;
+let pendingRecImportQueue = [];
+let renderPendingRecImportCard = () => {};
 let desktopRefStorePath = '';
 let desktopRefStoreReady = false;
 let suppressPlotClickUntil = 0;
@@ -518,9 +520,12 @@ function setRefFeedback(message = '', tone = '') {
   el.textContent = message || '';
 }
 
-function updateStrokeGroupPreview() {
-  const badge = $('refStrokeGroupPreview');
-  const inp = $('refProfileStrokeInput');
+function updateStrokeGroupPreview(
+  inpEl = $('refProfileStrokeInput'),
+  badgeEl = $('refStrokeGroupPreview')
+) {
+  const inp = inpEl && typeof inpEl.value === 'string' ? inpEl : $('refProfileStrokeInput');
+  const badge = badgeEl && badgeEl.nodeType === 1 ? badgeEl : $('refStrokeGroupPreview');
   if (!badge || !inp) return;
   const n = parseOptionalPositiveNum(inp.value);
   const meta = n !== null ? getStrokeGroupMeta(n, appLang) : null;
@@ -531,6 +536,24 @@ function updateStrokeGroupPreview() {
   }
   badge.className = 'badge badge-status ref-group-preview';
   badge.textContent = `${appLang === 'en' ? 'Group' : 'Grup'}: ${meta.label}`;
+}
+
+function updateRefActiveSessionBar() {
+  const bar = $('refActiveSessionBar');
+  if (!bar) return;
+  const isEn = appLang === 'en';
+  if (session && session.recording) {
+    const fc = session.recording.frames ? session.recording.frames.length : 0;
+    bar.className = 'ref-session-status has-session';
+    bar.textContent = isEn
+      ? `✓ Active Recording: ${session.recording.name} (${fc} ${fc === 1 ? 'frame' : 'frames'})`
+      : `✓ Aktif Kayıt: ${session.recording.name} (${fc} kare)`;
+  } else {
+    bar.className = 'ref-session-status no-session';
+    bar.textContent = isEn
+      ? '⚠ No recording loaded — to use "Save Active Recording", open a .REC/.CSV via Open File first, or click "Import" below to load one directly.'
+      : '⚠ Aktif kayıt yüklü değil — "Aktif Kaydı Kaydet" için önce Dosya Aç ile .REC/.CSV açın veya alttaki "İçe Aktar" tuşunu kullanın.';
+  }
 }
 
 function downloadSingleReferenceProfile(prof) {
@@ -545,6 +568,8 @@ function downloadSingleReferenceProfile(prof) {
 
 function renderRefProfileLibrary() {
   const isEn = appLang === 'en';
+  updateRefActiveSessionBar();
+  updateStrokeGroupPreview($('refPendingStrokeInput'), $('refPendingGroupPreview'));
   const activeProf = resolveActiveReferenceProfile();
   if (selectedRefProfileId && !activeProf) selectedRefProfileId = '';
 
@@ -556,6 +581,7 @@ function renderRefProfileLibrary() {
       session.setReferenceProfile(resolveActiveReferenceProfile());
       updateMetadataAndHeader();
       renderFindingsTab();
+      refreshSampleInspectorIfActive();
       await refreshPlotPreservingViewport();
     }
     persistSettings();
@@ -1782,7 +1808,11 @@ function updateCompactSummaryStrip() {
 }
 
 function updateProductSummary() {
-  if (!session) return;
+  updateRefActiveSessionBar();
+  if (!session) {
+    if ($('prodSummaryText')) $('prodSummaryText').textContent = '';
+    return;
+  }
   const el = $('prodSummaryText');
   const isEn = appLang === 'en';
   const cfg = session.productConfig;
@@ -2017,6 +2047,16 @@ async function stepClue(delta) {
   await zoomToFinding(item);
 }
 
+function refreshSampleInspectorIfActive() {
+  if (!session) return;
+  renderSampleInspector(
+    inspectedNeighborhood.frameIndex,
+    inspectedNeighborhood.startSampleIndex,
+    inspectedNeighborhood.count,
+    inspectedNeighborhood.peakSampleNumber
+  );
+}
+
 function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNumber = null) {
   if (!session) return;
   const totalFrames = session.recording.frames.length;
@@ -2032,6 +2072,7 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
 
   const rows = session.getSampleNeighborhood(clampedFrame, clampedStart, count);
   const onlyNotable = $('onlyNotableSamples').checked;
+  const notableBlocks = typeof session.getNotableFindingBlocks === 'function' ? session.getNotableFindingBlocks() : [];
   const tbody = $('sampleInspectorTable').querySelector('tbody');
   tbody.replaceChildren();
 
@@ -2045,6 +2086,9 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
     : `Kare ${clampedFrame + 1}/${totalFrames} · Blok ${curBlock}/${totalBlocks} · Noktalar #${clampedStart + 1}–${sEnd}` +
       (peakSampleNumber ? ` (Seçili #${peakSampleNumber})` : '');
 
+  if ($('prevNotableBlockBtn')) $('prevNotableBlockBtn').disabled = notableBlocks.length === 0;
+  if ($('nextNotableBlockBtn')) $('nextNotableBlockBtn').disabled = notableBlocks.length === 0;
+
   let maxRes0 = 0;
   let maxRes1 = 0;
   let notableCnt = 0;
@@ -2057,11 +2101,11 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
   if (peakBadge) {
     peakBadge.className = notableCnt > 0 ? 'badge badge-warn' : 'badge badge-muted';
     peakBadge.textContent = isEn
-      ? `CH1 Max ±${maxRes0.toFixed(0)} mV · CH2 Max ±${maxRes1.toFixed(0)} mV · ${notableCnt} high-dev`
-      : `CH1 Maks ±${maxRes0.toFixed(0)} mV · CH2 Maks ±${maxRes1.toFixed(0)} mV · ${notableCnt} sapmalı`;
+      ? `CH1 Max ±${maxRes0.toFixed(0)} mV · CH2 Max ±${maxRes1.toFixed(0)} mV · ${notableCnt} notable (${notableBlocks.length} blocks)`
+      : `CH1 Maks ±${maxRes0.toFixed(0)} mV · CH2 Maks ±${maxRes1.toFixed(0)} mV · ${notableCnt} sapmalı (${notableBlocks.length} blok)`;
   }
 
-  const filteredRows = onlyNotable ? rows.filter(r => r.isNotable || r.sampleNumber === peakSampleNumber) : rows;
+  const filteredRows = onlyNotable ? rows.filter(r => r.isNotable) : rows;
   const fPref = isEn ? 'F' : 'K';
   const rowTip = isEn ? 'Click row to open this sample on the Review waveform plot' : 'Bu örneği İnceleme grafiğinde açmak için satıra tıklayın';
 
@@ -2139,9 +2183,16 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
     const tr = tbody.insertRow();
     const td = tr.insertCell();
     td.colSpan = 11;
-    td.textContent = appLang === 'en'
-      ? 'No high-deviation samples in this block. Click "Notable ▶" or uncheck filter.'
-      : 'Bu blokta yüksek sapmalı örnek yok. "Sapmalı ▶" tuşuyla doğrudan sapmalı bloka geçebilirsiniz.';
+    td.className = 'sample-empty-msg';
+    if (notableBlocks.length === 0) {
+      td.textContent = isEn
+        ? 'No sample across the entire recording exceeds the active tolerance / detection threshold.'
+        : 'Seçili tolerans veya tarama eşiğine göre tüm kayıtta yüksek sapmalı bulgu bulunmadı.';
+    } else {
+      td.textContent = isEn
+        ? `No samples in this block exceed the active threshold (${notableBlocks.length} flagged block(s) exist). Click "Notable ▶" to jump there.`
+        : `Bu blokta aktif toleransı / tarama eşiğini aşan örnek yok (toplam ${notableBlocks.length} bulgulu blok mevcut). "Sapmalı ▶" tuşuyla doğrudan oraya geçebilirsiniz.`;
+    }
   }
   if (scroller) scroller.scrollTop = prevScrollTop;
 }
@@ -2186,45 +2237,31 @@ function stepBlockInTab3(delta) {
 }
 
 function stepNotableBlockInTab3(delta) {
-  if (!session) return;
-  const blocks0 = session.blockMetrics && session.blockMetrics[0];
-  const blocks1 = session.blockMetrics && session.blockMetrics[1];
-  const totalBlocks = blocks0 ? blocks0.length : 0;
-  if (!totalBlocks) return;
+  if (!session || typeof session.getNotableFindingBlocks !== 'function') return;
+  const notableBlocks = session.getNotableFindingBlocks();
+  if (!notableBlocks.length) return;
 
   const bs = Math.max(1, session.blockSize);
   const curFi = inspectedNeighborhood.frameIndex;
   const curSi = Math.floor(inspectedNeighborhood.startSampleIndex / bs) * bs;
-  let curIdx = blocks0.findIndex(b => b.frameIndex === curFi && Math.abs(b.startSampleIndex - curSi) < bs);
-  if (curIdx < 0) curIdx = 0;
 
-  const ch0Base = session.candidateScan?.channelBaselines?.[0];
-  const ch1Base = session.candidateScan?.channelBaselines?.[1];
-  const thr0 = Math.max(ch0Base?.typicalStepMv ? ch0Base.typicalStepMv * 2.2 : 100, 50);
-  const thr1 = Math.max(ch1Base?.typicalStepMv ? ch1Base.typicalStepMv * 2.2 : 100, 50);
-
-  for (let step = 1; step <= totalBlocks; step++) {
-    const idx = (curIdx + delta * step + totalBlocks * 2) % totalBlocks;
-    const b0 = blocks0[idx];
-    const b1 = blocks1 ? blocks1[idx] : null;
-    if ((b0 && b0.maxAbsQuadResMv < thr0 && (!b1 || b1.maxAbsQuadResMv < thr1))) {
-      continue;
-    }
-    const rows = session.getSampleNeighborhood(b0.frameIndex, b0.startSampleIndex, bs);
-    let peakRow = null;
-    let peakScore = -1;
-    for (const r of rows) {
-      if (!r.isNotable) continue;
-      const sc = Math.max(Math.abs(r.ch1ResMv || 0), Math.abs(r.ch2ResMv || 0));
-      if (sc > peakScore) {
-        peakScore = sc;
-        peakRow = r;
+  let target = null;
+  if (delta >= 0) {
+    target =
+      notableBlocks.find(b => b.frameIndex > curFi || (b.frameIndex === curFi && b.startSampleIndex > curSi)) ||
+      notableBlocks[0];
+  } else {
+    for (let i = notableBlocks.length - 1; i >= 0; i--) {
+      const b = notableBlocks[i];
+      if (b.frameIndex < curFi || (b.frameIndex === curFi && b.startSampleIndex < curSi)) {
+        target = b;
+        break;
       }
     }
-    if (peakRow) {
-      renderSampleInspector(b0.frameIndex, b0.startSampleIndex, bs, peakRow.sampleNumber);
-      return;
-    }
+    if (!target) target = notableBlocks[notableBlocks.length - 1];
+  }
+  if (target) {
+    renderSampleInspector(target.frameIndex, target.startSampleIndex, target.count, target.peakSampleNumber);
   }
 }
 
@@ -3840,6 +3877,8 @@ export async function initApp() {
   const openSettings = () => {
     setRefFeedback('');
     renamingRefId = null;
+    pendingRecImportQueue = [];
+    renderPendingRecImportCard();
     if ($('refProfileStrokeInput') && !$('refProfileStrokeInput').value && committedStrokeRaw) {
       $('refProfileStrokeInput').value = committedStrokeRaw;
     }
@@ -3879,6 +3918,7 @@ export async function initApp() {
       renderFindingsTab();
       updateCursorReadout();
       if (selectedCandidate) showCandidateCard(selectedCandidate);
+      refreshSampleInspectorIfActive();
       await refreshPlotPreservingViewport();
     }
     persistSettings();
@@ -3915,6 +3955,7 @@ export async function initApp() {
         const refreshed = getAllFindings().find(x => x.id === selectedCandidate.id) || selectedCandidate;
         showCandidateCard(refreshed);
       }
+      refreshSampleInspectorIfActive();
       await refreshPlotPreservingViewport();
     }
     persistSettings();
@@ -3995,15 +4036,130 @@ export async function initApp() {
     }
   }
   if ($('refProfileStrokeInput')) {
-    $('refProfileStrokeInput').addEventListener('input', updateStrokeGroupPreview);
-    $('refProfileStrokeInput').addEventListener('change', updateStrokeGroupPreview);
+    $('refProfileStrokeInput').addEventListener('input', () => updateStrokeGroupPreview());
+    $('refProfileStrokeInput').addEventListener('change', () => updateStrokeGroupPreview());
+  }
+
+  async function addAndActivateReferenceProfiles(profilesList, feedbackMessage) {
+    const validItems = Array.isArray(profilesList) ? profilesList.filter(Boolean) : [];
+    if (!validItems.length) return;
+    for (const item of validItems) {
+      savedRefProfiles.push(item);
+      if (item.strokeGroupId) openRefAccordionIds.add(item.strokeGroupId);
+    }
+    const lastAdded = validItems[validItems.length - 1];
+    selectedRefProfileId = lastAdded.id;
+    renderRefProfileLibrary();
+    persistSettings();
+    if (feedbackMessage) setRefFeedback(feedbackMessage, 'ok');
+    if (session) {
+      session.setReferenceProfile(lastAdded);
+      renderFindingsTab();
+      updateMetadataAndHeader();
+      refreshSampleInspectorIfActive();
+      await refreshPlotPreservingViewport();
+    }
+  }
+
+  renderPendingRecImportCard = () => {
+    const card = $('refPendingImportCard');
+    if (!card) return;
+    if (!pendingRecImportQueue.length) {
+      card.style.display = 'none';
+      return;
+    }
+    const cur = pendingRecImportQueue[0];
+    const totalLeft = pendingRecImportQueue.length;
+    card.style.display = '';
+    if ($('refPendingImportFile')) {
+      $('refPendingImportFile').textContent = totalLeft > 1 ? `${cur.fileName} (+${totalLeft - 1})` : cur.fileName;
+    }
+    if ($('refPendingNameInput')) {
+      $('refPendingNameInput').value = cur.defaultName || '';
+    }
+    if ($('refPendingStrokeInput')) {
+      const formStroke = parseOptionalPositiveNum($('refProfileStrokeInput') ? $('refProfileStrokeInput').value : '');
+      const fallbackStroke = formStroke ?? parseOptionalPositiveNum(committedStrokeRaw);
+      $('refPendingStrokeInput').value = fallbackStroke !== null ? String(fallbackStroke) : '';
+    }
+    updateStrokeGroupPreview($('refPendingStrokeInput'), $('refPendingGroupPreview'));
+    if ($('refPendingStrokeInput') && !$('refPendingStrokeInput').value) {
+      $('refPendingStrokeInput').focus();
+    } else if ($('refPendingNameInput')) {
+      $('refPendingNameInput').focus();
+      $('refPendingNameInput').select();
+    }
+  };
+
+  if ($('refPendingStrokeInput')) {
+    const syncPendingGroup = () => updateStrokeGroupPreview($('refPendingStrokeInput'), $('refPendingGroupPreview'));
+    $('refPendingStrokeInput').addEventListener('input', syncPendingGroup);
+    $('refPendingStrokeInput').addEventListener('change', syncPendingGroup);
+  }
+
+  if ($('confirmPendingRefImportBtn')) {
+    $('confirmPendingRefImportBtn').onclick = async () => {
+      if (!pendingRecImportQueue.length) return;
+      const cur = pendingRecImportQueue[0];
+      try {
+        setRefFeedback('');
+        const rawName = $('refPendingNameInput') ? $('refPendingNameInput').value.trim() : '';
+        if (!rawName) {
+          if ($('refPendingNameInput')) $('refPendingNameInput').focus();
+          throw new Error(
+            appLang === 'en'
+              ? 'Please enter a Reference Name for this imported recording.'
+              : 'İçe aktarılan bu kayıt için bir Referans Adı girin.'
+          );
+        }
+        const rawStroke = $('refPendingStrokeInput') ? $('refPendingStrokeInput').value.trim() : '';
+        const strokeMm = parseOptionalPositiveNum(rawStroke);
+        const cfg = { ...getCurrentProductConfigFromDom(), strokeMm };
+        const prof = buildReferenceProfileFromSession(cur.tmpSession, {
+          ...cfg,
+          strokeMm,
+          requireStroke: true,
+          lang: appLang,
+          name: rawName
+        });
+        pendingRecImportQueue.shift();
+        renderPendingRecImportCard();
+        await addAndActivateReferenceProfiles(
+          [prof],
+          appLang === 'en'
+            ? `Saved "${prof.name}" (${prof.strokeMm} mm) to group ${getStrokeGroupMeta(prof.strokeMm, 'en')?.label}.`
+            : `"${prof.name}" (${prof.strokeMm} mm) kaydedildi → Grup: ${getStrokeGroupMeta(prof.strokeMm, 'tr')?.label}.`
+        );
+      } catch (err) {
+        setRefFeedback(err.message || String(err), 'error');
+        if ($('refPendingStrokeInput') && !$('refPendingStrokeInput').value.trim()) {
+          $('refPendingStrokeInput').focus();
+        }
+      }
+    };
+  }
+
+  if ($('cancelPendingRefImportBtn')) {
+    $('cancelPendingRefImportBtn').onclick = () => {
+      if (pendingRecImportQueue.length) pendingRecImportQueue.shift();
+      setRefFeedback('');
+      renderPendingRecImportCard();
+    };
   }
 
   // Healthy Reference Profile Library (Mandatory Stroke, 4 Stroke Accordions, Batch JSON/JSONL Import & Export)
   $('createRefProfileBtn').onclick = async () => {
-    if (!session) return;
+    setRefFeedback('');
+    if (!session) {
+      setRefFeedback(
+        appLang === 'en'
+          ? 'No active .REC or .CSV recording is open — click "Open File" first, or use "Import" next to this button to pick a file directly.'
+          : 'Aktif bir .REC veya .CSV kaydı açık değil — önce üstten "Dosya Aç" ile sağlam bir kayıt yükleyin veya yanındaki "İçe Aktar" ile dosya seçin.',
+        'error'
+      );
+      return;
+    }
     try {
-      setRefFeedback('');
       const cfg = getCurrentProductConfigFromDom();
       const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
       const rawStrokeInp = $('refProfileStrokeInput') ? $('refProfileStrokeInput').value.trim() : '';
@@ -4015,21 +4171,12 @@ export async function initApp() {
         lang: appLang,
         name: customName || undefined
       });
-      savedRefProfiles.push(prof);
-      selectedRefProfileId = prof.id;
-      if (prof.strokeGroupId) openRefAccordionIds.add(prof.strokeGroupId);
       if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
-      renderRefProfileLibrary();
-      session.setReferenceProfile(prof);
-      persistSettings();
-      renderFindingsTab();
-      updateMetadataAndHeader();
-      await refreshPlotPreservingViewport();
-      setRefFeedback(
+      await addAndActivateReferenceProfiles(
+        [prof],
         appLang === 'en'
           ? `Saved "${prof.name}" (${prof.strokeMm} mm) to group ${getStrokeGroupMeta(prof.strokeMm, 'en')?.label}.`
-          : `"${prof.name}" (${prof.strokeMm} mm) kaydedildi → Grup: ${getStrokeGroupMeta(prof.strokeMm, 'tr')?.label}.`,
-        'ok'
+          : `"${prof.name}" (${prof.strokeMm} mm) kaydedildi → Grup: ${getStrokeGroupMeta(prof.strokeMm, 'tr')?.label}.`
       );
     } catch (err) {
       setRefFeedback(err.message || String(err), 'error');
@@ -4043,80 +4190,80 @@ export async function initApp() {
   };
 
   $('importRefFileInput').onchange = async e => {
-    const f = e.target.files && e.target.files[0];
-    if (!f) return;
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
     try {
       setRefFeedback('');
       $('err').textContent = '';
       const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
-      const formStroke = parseOptionalPositiveNum($('refProfileStrokeInput') ? $('refProfileStrokeInput').value : '');
-      const fallbackStroke = formStroke ?? parseOptionalPositiveNum(committedStrokeRaw);
-      let importedList = [];
+      const jsonProfiles = [];
+      const recQueueItems = [];
 
-      if (/\.(json|jsonl)$/i.test(f.name)) {
-        importedList = parseImportedReferenceEntries(await f.text(), {
-          overrideName: customName,
-          requireName: true,
-          requireStroke: true,
-          lang: appLang
-        });
-      } else if (/\.rec$/i.test(f.name) || /\.csv$/i.test(f.name)) {
-        if (fallbackStroke === null) {
-          throw new Error(
-            appLang === 'en'
-              ? 'Enter Stroke (mm) above before importing a .REC / .CSV recording as a healthy reference.'
-              : 'Bir .REC / .CSV dosyasını referans olarak içe aktarmadan önce yukarıdan Strok (mm) girin.'
-          );
-        }
-        const isRec = /\.rec$/i.test(f.name);
-        const rec = isRec
-          ? parseREC(await f.arrayBuffer(), f.name, { isDemo: false })
-          : parseCSV(await f.text(), f.name, { isDemo: false });
-        const cfg = { ...getCurrentProductConfigFromDom(), strokeMm: fallbackStroke };
-        const tmpSession = createRecordingSession(rec, {
-          blockSize: FIXED_BLOCK_SIZE,
-          scannerOptions: getCurrentScannerOptionsFromDom(),
-          productConfig: cfg,
-          lang: appLang
-        });
-        importedList = [
+      for (const f of files) {
+        if (/\.(json|jsonl)$/i.test(f.name)) {
+          const parsedEntries = parseImportedReferenceEntries(await f.text(), {
+            overrideName: files.length === 1 ? customName : '',
+            requireName: true,
+            requireStroke: true,
+            lang: appLang
+          });
+          jsonProfiles.push(...parsedEntries);
+        } else if (/\.rec$/i.test(f.name) || /\.csv$/i.test(f.name)) {
+          const isRec = /\.rec$/i.test(f.name);
+          const rec = isRec
+            ? parseREC(await f.arrayBuffer(), f.name, { isDemo: false })
+            : parseCSV(await f.text(), f.name, { isDemo: false });
+          const cfg = { ...getCurrentProductConfigFromDom() };
+          const tmpSession = createRecordingSession(rec, {
+            blockSize: FIXED_BLOCK_SIZE,
+            scannerOptions: getCurrentScannerOptionsFromDom(),
+            productConfig: cfg,
+            lang: appLang
+          });
+          // Verify channel baseline extraction succeeds before queuing
           buildReferenceProfileFromSession(tmpSession, {
             ...cfg,
-            strokeMm: fallbackStroke,
-            requireStroke: true,
+            strokeMm: 100,
+            requireStroke: false,
             lang: appLang,
-            name: customName || undefined
-          })
-        ];
-      } else {
-        throw new Error(
+            name: f.name
+          });
+          recQueueItems.push({
+            fileName: f.name,
+            tmpSession,
+            defaultName: f.name.replace(/\.[^.]+$/, '')
+          });
+        } else {
+          throw new Error(
+            appLang === 'en'
+              ? `Unsupported reference file ("${f.name}"). Use .json, .jsonl, .REC, or .CSV.`
+              : `Desteklenmeyen referans dosyası ("${f.name}"). Yalnızca .json, .jsonl, .REC veya .CSV seçin.`
+          );
+        }
+      }
+
+      if (jsonProfiles.length > 0) {
+        if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
+        await addAndActivateReferenceProfiles(
+          jsonProfiles,
           appLang === 'en'
-            ? `Unsupported reference file ("${f.name}"). Use .json, .jsonl, .REC, or .CSV.`
-            : `Desteklenmeyen referans dosyası ("${f.name}"). Yalnızca .json, .jsonl, .REC veya .CSV seçin.`
+            ? `Imported and stored ${jsonProfiles.length} reference profile(s) automatically.`
+            : `${jsonProfiles.length} referans profili otomatik olarak gruplandırılıp kaydedildi.`
         );
       }
 
-      for (const item of importedList) {
-        savedRefProfiles.push(item);
-        if (item.strokeGroupId) openRefAccordionIds.add(item.strokeGroupId);
+      if (recQueueItems.length > 0) {
+        pendingRecImportQueue.push(...recQueueItems);
+        renderPendingRecImportCard();
+        if (!jsonProfiles.length) {
+          setRefFeedback(
+            appLang === 'en'
+              ? 'Please confirm Reference Name and Stroke (mm) in the confirmation box below.'
+              : 'Aşağıdaki onay kutusundan Referans Adı ve Strok (mm) bilgisini doğrulayıp kaydedin.',
+            'ok'
+          );
+        }
       }
-      const lastAdded = importedList[importedList.length - 1];
-      if (lastAdded) selectedRefProfileId = lastAdded.id;
-      if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
-      renderRefProfileLibrary();
-      if (session && lastAdded) {
-        session.setReferenceProfile(lastAdded);
-        updateMetadataAndHeader();
-        renderFindingsTab();
-        await refreshPlotPreservingViewport();
-      }
-      persistSettings();
-      setRefFeedback(
-        appLang === 'en'
-          ? `Imported and stored ${importedList.length} reference profile(s) automatically.`
-          : `${importedList.length} referans profili otomatik olarak gruplandırılıp kaydedildi.`,
-        'ok'
-      );
     } catch (err) {
       setRefFeedback(err.message || String(err), 'error');
     } finally {
@@ -4152,6 +4299,7 @@ export async function initApp() {
         const refreshed = getAllFindings().find(x => x.id === selectedCandidate.id) || marks.find(m => m.id === selectedCandidate.id) || selectedCandidate;
         showCandidateCard(refreshed);
       }
+      refreshSampleInspectorIfActive();
       await refreshPlotPreservingViewport();
     }
     persistSettings();

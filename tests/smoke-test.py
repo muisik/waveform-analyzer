@@ -893,17 +893,93 @@ def run_prod_html_smoke_test():
             raise AssertionError("Prod HTML did not initialize within timeout.")
 
         assert "Dosya Bekleniyor" in driver.find_element(By.ID, "sourceBadge").text
-        driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_CLEAN.rec"))
+        # Clicking 'Aktif Kaydi Kaydet' with no active recording must surface clear error feedback (never silent no-op)
+        driver.find_element(By.ID, "openSettingsBtn").click()
+        time.sleep(0.15)
+        assert "Aktif kayıt yüklü değil" in driver.find_element(By.ID, "refActiveSessionBar").text
+        driver.find_element(By.ID, "refProfileNameInput").send_keys("BosDurumTest")
+        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400")
+        driver.find_element(By.ID, "createRefProfileBtn").click()
+        time.sleep(0.15)
+        fb_empty = driver.find_element(By.ID, "refProfileFeedback")
+        assert "is-error" in fb_empty.get_attribute("class") and "Aktif" in fb_empty.text, f"Expected explicit error on empty save: {fb_empty.text}"
+
+        # Importing single .rec via #importRefFileInput must open inline Name + Stroke confirmation card
+        driver.find_element(By.ID, "refProfileStrokeInput").clear()
+        driver.find_element(By.ID, "importRefFileInput").send_keys(str(FIXTURES_DIR / "SAMPLE_CLEAN.rec"))
+        time.sleep(0.35)
+        assert driver.find_element(By.ID, "refPendingImportCard").is_displayed(), "Expected inline prompt card for single .rec import"
+        pending_name = driver.find_element(By.ID, "refPendingNameInput")
+        assert pending_name.get_attribute("value") == "SAMPLE_CLEAN"
+        pending_name.clear()
+        pending_name.send_keys("TekilRecReferans")
+        driver.find_element(By.ID, "refPendingStrokeInput").send_keys("400")
+        driver.find_element(By.ID, "confirmPendingRefImportBtn").click()
+        time.sleep(0.25)
+        fb_rec = driver.find_element(By.ID, "refProfileFeedback")
+        assert "is-ok" in fb_rec.get_attribute("class") and "TekilRecReferans" in fb_rec.text, f"Single rec confirm failed: {fb_rec.text}"
+        assert "TekilRecReferans" in driver.find_element(By.ID, "refAccordionsContainer").text
+        driver.find_element(By.ID, "settingsCancelBtn").click()
+        time.sleep(0.15)
+
+        # Upload SAMPLE_NOISY.rec in prod build -> verify Aktif Kaydi Kaydet + Tab 3 tolerance filter
+        driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_NOISY.rec"))
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
         assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
+
+        driver.find_element(By.ID, "openSettingsBtn").click()
+        time.sleep(0.15)
+        assert "SAMPLE_NOISY.rec" in driver.find_element(By.ID, "refActiveSessionBar").text
+        driver.find_element(By.ID, "refProfileNameInput").clear()
+        driver.find_element(By.ID, "refProfileNameInput").send_keys("LIN-100-Saglam")
+        driver.find_element(By.ID, "refProfileStrokeInput").clear()
+        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400")
+        driver.find_element(By.ID, "createRefProfileBtn").click()
+        time.sleep(0.25)
+        fb_save = driver.find_element(By.ID, "refProfileFeedback")
+        assert "is-ok" in fb_save.get_attribute("class") and "LIN-100-Saglam" in fb_save.text, f"Save failed in prod: {fb_save.text}"
+        acc_text = driver.find_element(By.ID, "refAccordionsContainer").text
+        assert "LIN-100-Saglam" in acc_text and "2 kayıt" in acc_text, f"Expected 2 records in 301-500 mm group: {acc_text}"
+        driver.find_element(By.ID, "settingsCancelBtn").click()
+        time.sleep(0.15)
+
+        # Tab 3 tolerance filtering: 600 mV -> strictly 1 block (K32 #1543); 700 mV -> 0 blocks
+        driver.find_element(By.ID, "prodTolCh1Mv").send_keys("600\n")
+        time.sleep(0.2)
+        driver.find_element(By.ID, "prodTolCh2Mv").send_keys("600\n")
+        time.sleep(0.35)
+        driver.find_element(By.ID, "tabBtnInfo").click()
+        time.sleep(0.25)
+        driver.find_element(By.ID, "onlyNotableSamples").click()
+        time.sleep(0.15)
+        driver.find_element(By.ID, "nextNotableBlockBtn").click()
+        time.sleep(0.2)
+        si_title = driver.find_element(By.ID, "sampleInspectorTitle").text
+        assert "Kare 32" in si_title, f"Expected Sapmali to jump to Kare 32 under Tol 600 mV, got: {si_title}"
+        si_rows = driver.find_elements(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr.sample-row")
+        assert len(si_rows) >= 1 and any("#1543" in r.text for r in si_rows), "Expected #1543 inside filtered notable rows"
+
+        driver.find_element(By.ID, "tabBtnReview").click()
+        time.sleep(0.2)
+        driver.find_element(By.ID, "prodTolCh1Mv").clear()
+        driver.find_element(By.ID, "prodTolCh1Mv").send_keys("700\n")
+        time.sleep(0.2)
+        driver.find_element(By.ID, "prodTolCh2Mv").clear()
+        driver.find_element(By.ID, "prodTolCh2Mv").send_keys("700\n")
+        time.sleep(0.35)
+        driver.find_element(By.ID, "tabBtnInfo").click()
+        time.sleep(0.2)
+        assert not driver.find_element(By.ID, "nextNotableBlockBtn").is_enabled(), "Sapmali button must disable when 700 mV Tol has 0 findings"
+        assert "bulgu bulunmadı" in driver.find_element(By.ID, "sampleInspectorTable").text
+
         driver.find_element(By.ID, "openHelpBtn").click()
         time.sleep(0.15)
         assert driver.execute_script("return document.getElementById('helpModalBackdrop').classList.contains('open');")
         driver.find_element(By.ID, "closeHelpTopBtn").click()
         time.sleep(0.1)
         assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
-        print("  [PASS] Fixture-free production HTML (--no-fixtures) empty state, file upload & offline Help modal verified")
+        print("  [PASS] Fixture-free production HTML (--no-fixtures) empty save error, single .rec prompt, active save, Tab 3 Tol filter & Help verified")
     finally:
         driver.quit()
 

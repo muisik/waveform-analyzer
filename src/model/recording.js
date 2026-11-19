@@ -412,12 +412,32 @@ export function createRecordingSession(recording, options = {}) {
       const sStart = Math.max(0, Math.min(n - 1, startSampleIndex));
       const sEnd = Math.min(n - 1, sStart + count - 1);
 
+      const tol0 = candidateScan?.channelBaselines?.[0]?.toleranceMv ?? null;
+      const tol1 = candidateScan?.channelBaselines?.[1]?.toleranceMv ?? null;
+      const thr0 = tol0 > 0 ? tol0 : (candidateScan?.channelBaselines?.[0]?.autoThresholdMv || 100);
+      const thr1 = tol1 > 0 ? tol1 : (candidateScan?.channelBaselines?.[1]?.autoThresholdMv || 100);
+      const frameFindings = (candidateScan?.findings || []).filter(f => {
+        if (!f || f.isSustainedSummary || f.frameIndex !== frameIndex) return false;
+        if (!Number.isFinite(f.startSampleIndex) || !Number.isFinite(f.endSampleIndex)) return false;
+        const tolC = f.channelIndex === 0 ? tol0 : tol1;
+        return !(tolC > 0 && f.exceedsTolerance === false);
+      });
       const rows = [];
       for (let s = sStart; s <= sEnd; s++) {
         const p0 = this.inspectPoint(0, frameIndex, s);
         const p1 = this.inspectPoint(1, frameIndex, s);
-        const isNotableRes0 = p0.localResidualMv !== null && (p0.effectiveStepMv ? Math.abs(p0.localResidualMv) / p0.effectiveStepMv >= 2.2 : Math.abs(p0.localResidualMv) >= 100);
-        const isNotableRes1 = p1.localResidualMv !== null && (p1.effectiveStepMv ? Math.abs(p1.localResidualMv) / p1.effectiveStepMv >= 2.2 : Math.abs(p1.localResidualMv) >= 100);
+        const fMatch0 = frameFindings.filter(f => f.channelIndex === 0 && s >= f.startSampleIndex && s <= f.endSampleIndex);
+        const fMatch1 = frameFindings.filter(f => f.channelIndex === 1 && s >= f.startSampleIndex && s <= f.endSampleIndex);
+        const isNotableRes0 =
+          fMatch0.length > 0 &&
+          (fMatch0.some(f => f.peakSampleNumber === s + 1) ||
+            (p0.localResidualMv !== null && Math.abs(p0.localResidualMv) >= thr0 * 0.45) ||
+            (p0.pairSpreadMv !== null && p0.pairSpreadMv >= thr0 * 0.75));
+        const isNotableRes1 =
+          fMatch1.length > 0 &&
+          (fMatch1.some(f => f.peakSampleNumber === s + 1) ||
+            (p1.localResidualMv !== null && Math.abs(p1.localResidualMv) >= thr1 * 0.45) ||
+            (p1.pairSpreadMv !== null && p1.pairSpreadMv >= thr1 * 0.75));
 
         rows.push({
           frameNumber: frameIndex + 1,
@@ -435,14 +455,74 @@ export function createRecordingSession(recording, options = {}) {
           ch2ResMv: p1.localResidualMv,
           ch2PairSpreadMv: p1.pairSpreadMv,
           ch2PairSpreadLsb: p1.pairSpreadLsb,
-          isNotable:
-            isNotableRes0 ||
-            isNotableRes1 ||
-            (p0.pairSpreadLsb && p0.pairSpreadLsb >= 3.0) ||
-            (p1.pairSpreadLsb && p1.pairSpreadLsb >= 3.0)
+          isNotable: isNotableRes0 || isNotableRes1
         });
       }
       return rows;
+    },
+
+    getNotableFindingBlocks() {
+      const tol0 = candidateScan?.channelBaselines?.[0]?.toleranceMv ?? null;
+      const tol1 = candidateScan?.channelBaselines?.[1]?.toleranceMv ?? null;
+      const eligible = (candidateScan?.findings || []).filter(f => {
+        if (!f || f.isSustainedSummary || !Number.isFinite(f.frameIndex) || !Number.isFinite(f.startSampleIndex)) return false;
+        const tolC = f.channelIndex === 0 ? tol0 : tol1;
+        return !(tolC > 0 && f.exceedsTolerance === false);
+      });
+      const bs = Math.max(1, blockSize);
+      const byBlockKey = new Map();
+      for (const f of eligible) {
+        const fi = f.frameIndex;
+        const frameArr = values[0]?.[fi];
+        if (!frameArr || !frameArr.length) continue;
+        const fStart = Math.max(0, Math.min(frameArr.length - 1, f.startSampleIndex));
+        const fEnd = Math.max(fStart, Math.min(frameArr.length - 1, Number.isFinite(f.endSampleIndex) ? f.endSampleIndex : fStart));
+        const bStartIdx = Math.floor(fStart / bs) * bs;
+        const bEndIdx = Math.floor(fEnd / bs) * bs;
+        for (let bStart = bStartIdx; bStart <= bEndIdx; bStart += bs) {
+          const key = `${fi}:${bStart}`;
+          let entry = byBlockKey.get(key);
+          if (!entry) {
+            entry = { frameIndex: fi, startSampleIndex: bStart, peakSampleNumber: null, maxScore: -1 };
+            byBlockKey.set(key, entry);
+          }
+          const score = f.measuredDeviationMv || 0;
+          if (f.peakSampleNumber && f.peakSampleNumber >= bStart + 1 && f.peakSampleNumber <= bStart + bs && score >= entry.maxScore) {
+            entry.peakSampleNumber = f.peakSampleNumber;
+            entry.maxScore = score;
+          }
+        }
+      }
+      const list = Array.from(byBlockKey.values()).sort(
+        (a, b) => a.frameIndex - b.frameIndex || a.startSampleIndex - b.startSampleIndex
+      );
+      const out = [];
+      for (const item of list) {
+        const rows = this.getSampleNeighborhood(item.frameIndex, item.startSampleIndex, bs);
+        const notableRows = rows.filter(r => r.isNotable);
+        if (!notableRows.length) continue;
+        let peakNum = item.peakSampleNumber;
+        if (!peakNum || !notableRows.some(r => r.sampleNumber === peakNum)) {
+          let best = notableRows[0];
+          let bestAbs = Math.max(Math.abs(best.ch1ResMv || 0), Math.abs(best.ch2ResMv || 0));
+          for (const r of notableRows) {
+            const a = Math.max(Math.abs(r.ch1ResMv || 0), Math.abs(r.ch2ResMv || 0));
+            if (a > bestAbs) {
+              bestAbs = a;
+              best = r;
+            }
+          }
+          peakNum = best.sampleNumber;
+        }
+        out.push({
+          frameIndex: item.frameIndex,
+          startSampleIndex: item.startSampleIndex,
+          count: bs,
+          peakSampleNumber: peakNum,
+          notableCount: notableRows.length
+        });
+      }
+      return out;
     },
 
     computeVisibleStats(channelIndex, viewRange = extent, includeDistribution = false) {

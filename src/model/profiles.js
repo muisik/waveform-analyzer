@@ -292,6 +292,14 @@ export function buildReferenceProfileFromSession(session, meta = {}) {
     else if (r === 'wiper') wiperStats = sum;
   }
 
+  if (!noiseStats && !wiperStats) {
+    throw new Error(
+      l === 'en'
+        ? 'Could not extract baseline noise/wiper statistics from this recording. Check Channel Roles in Section 1.'
+        : 'Bu kayıttan temel Noise/Cetvel istatistiği çıkarılamadı. Bölüm 1 içindeki kanal rollerini kontrol edin.'
+    );
+  }
+
   const baseName = rec.name.replace(/\.[^.]+$/, '');
   const cleanName = String(meta.name || '').trim() || `${baseName}${validStroke ? ' · ' + validStroke + ' mm' : ''}`.trim();
   const suffix = Math.random().toString(36).slice(2, 6);

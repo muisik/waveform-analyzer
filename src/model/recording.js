@@ -461,6 +461,8 @@ export function createRecordingSession(recording, options = {}) {
       return rows;
     },
 
+    // ContextRail: TASK-0009
+    // Invariant: Tab 3 notable blocks and frame skipping align strictly with active CH1/CH2 tolerance or Auto scan findings.
     getNotableFindingBlocks() {
       const tol0 = candidateScan?.channelBaselines?.[0]?.toleranceMv ?? null;
       const tol1 = candidateScan?.channelBaselines?.[1]?.toleranceMv ?? null;

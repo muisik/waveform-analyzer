@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node tests/run-tests.js",
+    "verify": "node scripts/verify.mjs",
     "build": "node scripts/build-bundle.js",
     "build:prod": "node scripts/build-bundle.js --no-fixtures"
   }

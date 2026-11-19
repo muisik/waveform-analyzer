@@ -1,0 +1,89 @@
+# History
+
+The canonical record of completed or cancelled tasks and their completion evidence.
+
+Allowed task statuses: `completed`, `cancelled`.
+
+Each record requires `Status`, `Related`, `Evidence`, and `Outcome`. Completed tasks require `Completed: YYYY-MM-DD`; cancelled tasks require `Cancelled: YYYY-MM-DD`.
+
+Detailed implementation notes, acceptance proof, test evidence, outcome, and any remaining boundary for completed or cancelled work belong here rather than being duplicated in `NOTES.md`.
+
+## TASK-0001 — Remove local HTTP server and migrate desktop host to single-file WebView2 EXE
+- Status: completed
+- Completed: 2026-11-16
+- Related: DEC-0001, REQ-0001, REQ-0002
+- Evidence: Commits `abca4fe`, `ad5f5c3`, `00badc7`; `scripts/Launcher.cs` + `scripts/build-bundle.js` verified via `tests/verify-desktop.py` (isolated single-file EXE opened in native WebView2 with 0 open TCP ports, working drag-drop/CLI file loading, and clean `WM_CLOSE`).
+- Outcome: Replaced the legacy `TcpListener` HTTP desktop launcher with a hardened single-file WinForms + WebView2 x64 EXE (`dist/desktop` and `--no-fixtures` `dist/desktop-prod`). Managed WebView2 DLLs load from RAM via `AssemblyResolve`, native `WebView2Loader.dll` verifies SHA-256 into `%LOCALAPPDATA%\WaveformAnalyzer\native\`, and DevTools/context-menus/status bar are disabled in end-user mode.
+- Remaining boundary: Requires Windows `.NET Framework 4.x` (`csc.exe`) and local `vendor/webview2/pkg` SDK at build time.
+
+## TASK-0002 — Build adaptive multi-scale stability engine, event grouping, and Layer A/B/C scanner
+- Status: completed
+- Completed: 2026-11-16
+- Related: DEC-0002, REQ-0001, REQ-0003, RISK-0001
+- Evidence: Commit `532e1dc`; `node tests/run-tests.js` (fixture regression, negative parser tests, synthetic signal suite, 3.2M-sample 1,000-frame benchmark) and `python verify_fixtures.py` (SHA-256 + 3,200-sample CSV cross-check within `1e-9 V`).
+- Outcome: Implemented modular binary `.REC` and `.CSV` parsers preserving raw codes and `validFrameCount`, quadratic-detrended `W=64` block variation metrics, multi-scale `W=16/64/256` adaptive scanner (`Noise Kanalı` / `Cetvel Çıkışı`), baseline-return event clustering, true physical ADC saturation deviation, and Layer A/B/C evaluation architecture.
+- Remaining boundary: `.REC` format offsets remain empirically reverse-engineered for UNI-T UTD2152S-E (`RISK-0001`).
+
+## TASK-0003 — Implement three-tab workspace, modal settings, and exact proportional mouse interactions
+- Status: completed
+- Completed: 2026-11-16
+- Related: REQ-0001, REQ-0003
+- Evidence: Commit `b97a1ad`; verified by `python tests/smoke-test.py` W3C pointer/wheel tests (exact inverse `1/1.2 <-> 1.2` cursor-centered zoom, `Shift+Wheel` X-only, `Ctrl+Wheel` Y-only, middle-drag pan without triggering box zoom, left-drag box zoom, double-click full reset).
+- Outcome: Delivered single-window 3-tab layout (`İnceleme` / `Bulgular` / `Kayıt Bilgileri`), modal Settings preserving active viewport/zoom, and oscilloscope-grade mouse/keyboard interactions with fullscreen support.
+- Remaining boundary: Subsequent simplification rounds refined subbar controls and Tab 3 pagination (`TASK-0006`, `TASK-0009`).
+
+## TASK-0004 — Add single-source bilingual user manual, scope test guides, and offline PNG/PDF evidence and report export
+- Status: completed
+- Completed: 2026-11-16
+- Related: REQ-0004, REQ-0006
+- Evidence: Commits `a54267c`, `0fdbf94`, `2fad66d`, `a90431e`; `node tests/run-tests.js` position/spatial-grouping/PDF/evidence tests and `tests/smoke-test.py` Help & Report modal tests.
+- Outcome: Built single-source `docs/manual/` compiler feeding both in-app offline Help modal and generated `docs/OSCILLOSCOPE_TEST_GUIDE_TR.md` / `_EN.md`; implemented robust intra-frame Theil-Sen/IRLS stroke position estimation, horizontal Stroke Inspection Map with unmeasured gray spans, spatial repeat clustering, zero-dependency PDF 1.4 writer (`src/export/pdf-writer.js`), high-DPI PNG/1-page evidence export, and semi-automatic multi-section A4 Inspection Report PDF builder.
+- Remaining boundary: Report modal branding, configurable logo placement, and final field set are tracked in `TASK-0011`.
+
+## TASK-0005 — Release v2.1.0 maintenance fixes and full TR/EN bilingual synchronization
+- Status: completed
+- Completed: 2026-11-16
+- Related: REQ-0004, REQ-0006
+- Evidence: Commits `b57ceca`, `45d8935`; verified via `node tests/run-tests.js` canonical metric parity, stationary-wiper pass count, provisional-span separation, and TR/EN session relocalization tests plus `python tests/smoke-test.py`.
+- Outcome: Enforced identical canonical metrics across Main Screen, Evidence PNG, and PDF Report (`SAMPLE_NOISY` CH1 `120/200/600 mV`), prevented false pass counts on stationary wiper recordings, clearly distinguished provisional observed spans from verified `Vmin–Vmax`, purged stale `dist/` root EXEs, hardened V/div and middle-mouse pan, and unified full TR/EN localization across UI, plots, reports, and manual.
+- Remaining boundary: Secondary modal language switchers were later removed in `TASK-0006`.
+
+## TASK-0006 — Simplify UI to shared Y axis, 10-div V/div, compact subbar controls, and HD layout
+- Status: completed
+- Completed: 2026-11-18
+- Related: REQ-0006
+- Evidence: Commits `f5273f7`, `aae4b79`, `8fc51be`, `44c4ce9`, `aae951e`, `f1437b3`, `1155002`, `dd6afc2`; verified via `python tests/smoke-test.py` across HD/FHD viewports.
+- Outcome: Consolidated upper waveform onto one shared auto-fitting Y axis with 10-div `V/div` display scaling, fixed Plotly HTML hover formatting, moved 3 main tabs to topbar center and `Dosya Aç` to topbar right alongside icon-only `?` Help, Globe+Flag language dropdown, and icon-only Fullscreen, removed secondary Help/Report modal language switchers, moved `Oto:` outside sensitivity dropdown with faded `Manuel` override indicator, upgraded inline Stroke/Tol `↵ / Set / ✓ / ✕` icons, introduced single-flip `Tanım: Dalgalanma/Sıçrama` toggle, and fixed `button.active-mode:hover` contrast.
+- Remaining boundary: Configurable topbar logo & brand theme settings tracked in `TASK-0011`.
+
+## TASK-0007 — Split independent CH1/CH2 auto thresholds, monotonic per-channel Tol, unified Findings, and 4 overlay toggles
+- Status: completed
+- Completed: 2026-11-18
+- Related: DEC-0003, REQ-0003
+- Evidence: Commit `d8f78d6`; `node tests/run-tests.js` monotonicity test across `1..900 mV`, CH1/CH2 isolation test (`SAMPLE_CLEAN` omits fake 160 mV baseline noise), and `python tests/smoke-test.py`.
+- Outcome: Separated `toleranceMvCh1` and `toleranceMvCh2` with fixed-pool deterministic NMS ensuring monotonic finding counts; derived CH1 and CH2 automatic thresholds independently from each channel's own distribution; unified red automatic findings, purple reference deviations, and gold manual marks in Tab 2 Findings with source filters and conditional verdict controls (free-text notes only for auto/reference, full verdict+delete for manual marks); added 4 independent plot overlay legend toggles (`Şüpheliler`, `Referanslar`, `İşaretler`, `Kare Sınırları`) and synchronized stroke position readouts on both channels' A/B cursors.
+- Remaining boundary: None for Layer A/C detection; Layer B self-deviation math was refined in `TASK-0010`.
+
+## TASK-0008 — Build persistent 4-stroke-group reference library with batch JSON/JSONL import-export and inline .REC/.CSV confirmation
+- Status: completed
+- Completed: 2026-11-19
+- Related: DEC-0004, REQ-0005, RISK-0002
+- Evidence: Commits `523a186`, `8bdf08d`, `c271a10`; `node tests/run-tests.js`, `python tests/smoke-test.py` (including empty-session explicit error feedback, inline `.rec` confirmation card, active save, group accordion counts, and batch JSON export/import), and `scripts/Launcher.cs` `references.json` persistence check.
+- Outcome: Implemented 4 collapsible stroke accordions (`0 – 300 mm`, `301 – 500 mm`, `501 – 1250 mm`, `1251 mm ve Üstü`) with group median averages, per-row inline Rename/Export/Delete, mandatory Stroke enforcement, explicit `#refActiveSessionBar` status and non-silent empty-session error feedback, inline Name + Stroke confirmation card (`#refPendingImportCard`) for single/multi `.REC`/`.CSV` imports, batch JSON/JSONL auto-import/export, and persistent desktop `%LOCALAPPDATA%\WaveformAnalyzer\references.json` storage.
+- Remaining boundary: Operators should group compatible sensor series/step sizes when using Group Average (`RISK-0002`).
+
+## TASK-0009 — Streamline Tab 3 Recording Info with tolerance-aligned single-frame pagination and smart notable frame stepping
+- Status: completed
+- Completed: 2026-11-19
+- Related: DEC-0006, REQ-0003
+- Evidence: Commits `99848a7`, `8bdf08d`, `50fc424`; `node tests/run-tests.js` (`Tab 3 getNotableFindingBlocks & isNotable` suite verifying `SAMPLE_NOISY` `Tol=600 mV` -> `[31]`/`#1543`, `Tol=700 mV` -> `[]`) and `python tests/smoke-test.py` pagination + clean-frame auto-skip verification.
+- Outcome: Removed `convBadge` and unused side panels from Tab 3 while preserving the 5 recording summary cards; replaced hardcoded `2.2×step / 3 LSB` notable heuristics with active `candidateScan.findings` + `CH1/CH2 Tol` filtering (`getSampleNeighborhood`, `getNotableFindingBlocks`, `getNotableFrameIndices`); removed `◀ Blok / Blok ▶` and `◀ Sapmalı / Sapmalı ▶` buttons in favor of single-frame 64-row bottom-right numbered pagination (`#samplePagination`) and clean-frame auto-skipping on `◀ Kare / Kare ▶` when `Yalnızca yüksek sapmalı örnekler` is checked.
+- Remaining boundary: None.
+
+## TASK-0010 — Fix reference self-deviation via pure-math ceiling, enforce 4-digit integer Stroke inputs, and refine stroke bracket naming
+- Status: completed
+- Completed: 2026-11-19
+- Related: DEC-0005, REQ-0005
+- Evidence: Commits `50fc424`, `42998c3`, `c271a10`; `node tests/run-tests.js` (30/30 suites including `SAMPLE_CLEAN` vs `SAMPLE_CLEAN` = `0`, `SAMPLE_NOISY` vs `SAMPLE_NOISY` = `0`, `SAMPLE_NOISY` vs `SAMPLE_CLEAN` >= 1 reference findings without any fingerprint bypass), `python verify_fixtures.py` PASS, `python tests/smoke-test.py` (5/5 suites including `400,5.2abc` -> `4005` sanitization), and headless Edge visual inspection.
+- Outcome: Fixed Layer B Noise metric parity (`rawP90Mv` vs `rawP90Mv`) and stored reference `maxRawP90Mv` / `maxQuadP90Mv` ceilings with `+1.25×stepMv` quantization margin, removing all self-reference fingerprint bypass logic; removed datalist and number spinner arrows across Stroke fields and enforced strict 4-digit integer (`0–9`) input; updated the top stroke bracket label to `1251 mm ve Üstü`.
+- Remaining boundary: User requested adding configurable frameless topbar logo and brand/report headers (`TASK-0011`).

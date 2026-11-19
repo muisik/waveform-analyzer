@@ -683,6 +683,8 @@ export function evaluateAgainstReferenceProfile(
 /**
  * Detect localized contiguous block zones exceeding a selected healthy reference profile.
  * Merges consecutive exceeding blocks strictly inside the same frame.
+ * ContextRail: TASK-0010
+ * Invariant: Layer B compares same-metric rawP90/quadP90 against reference maxP90 ceiling + step margin with no fingerprint bypass.
  */
 export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, referenceProfile) {
   if (!referenceProfile || !Array.isArray(blockMetrics)) return [];

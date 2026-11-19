@@ -610,6 +610,8 @@ namespace WaveformAnalyzer
                 core.Settings.AreBrowserAcceleratorKeysEnabled = _enableDevTools;
                 core.Settings.IsBuiltInErrorPageEnabled = true;
 
+                // ContextRail: TASK-0001
+                // Invariant: Desktop host serves embedded HTML purely from RAM via WebResourceRequested with zero local HTTP/TCP server.
                 // Serve embedded HTML purely from RAM via WebResourceRequested (no HTTP server, no 2MB NavigateToString cap)
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 core.WebResourceRequested += delegate(object s, CoreWebView2WebResourceRequestedEventArgs args)
@@ -820,6 +822,8 @@ namespace WaveformAnalyzer
             _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(resp));
         }
 
+        // ContextRail: TASK-0008
+        // Invariant: Healthy reference library persists atomically to %LOCALAPPDATA%\WaveformAnalyzer\references.json without DB dependencies.
         private void HandleRefStoreSave(Dictionary<string, object> msg)
         {
             string storePath = GetReferenceStorePath();

@@ -850,6 +850,8 @@ export function scanInspectionCandidates(
       }
     }
 
+    // ContextRail: TASK-0007
+    // Invariant: Explicit CH1/CH2 tolerance pools run deterministic NMS before thresholding so raising Tol never increases finding count.
     // B. Fixed Intra-Frame NMS Tolerance Pool (when CH Tolerance mV is explicitly set -> monotonic in Tol!)
     //    or Independent Channel Adaptive Multi-Scale Detection (when CH Tolerance is unset)
     if (chTolMv !== null && chTolMv > 0) {

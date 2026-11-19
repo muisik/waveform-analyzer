@@ -21,7 +21,6 @@ import {
   SENSITIVITY_PRESETS
 } from '../analysis/events.js';
 import {
-  STANDARD_STROKES_MM,
   STROKE_GROUPS,
   getStrokeGroupId,
   getStrokeGroupMeta,
@@ -109,7 +108,8 @@ let cursorA = null;
 let cursorB = null;
 let currentBlockCursorIndex = 0;
 let currentClueCursorIndex = -1;
-let inspectedNeighborhood = { frameIndex: 0, startSampleIndex: 0, count: 64, peakSampleNumber: null };
+const SAMPLE_PAGE_SIZE = 64;
+let inspectedNeighborhood = { frameIndex: 0, startSampleIndex: 0, count: SAMPLE_PAGE_SIZE, pageIndex: 0, peakSampleNumber: null };
 let cachedSampleFrame1Csv = null;
 let activeTab = 'review'; // 'review' | 'findings' | 'info'
 let plotDirty = false;
@@ -2047,65 +2047,147 @@ async function stepClue(delta) {
   await zoomToFinding(item);
 }
 
+function buildPaginationItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i);
+  }
+  const pages = new Set([0, totalPages - 1, currentPage]);
+  if (currentPage - 1 >= 0) pages.add(currentPage - 1);
+  if (currentPage + 1 < totalPages) pages.add(currentPage + 1);
+  if (currentPage <= 2) {
+    pages.add(1);
+    pages.add(2);
+    pages.add(3);
+  }
+  if (currentPage >= totalPages - 3) {
+    pages.add(totalPages - 2);
+    pages.add(totalPages - 3);
+    pages.add(totalPages - 4);
+  }
+  const sorted = Array.from(pages).filter(p => p >= 0 && p < totalPages).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
 function refreshSampleInspectorIfActive() {
   if (!session) return;
+  const onlyNotable = Boolean($('onlyNotableSamples') && $('onlyNotableSamples').checked);
   renderSampleInspector(
     inspectedNeighborhood.frameIndex,
     inspectedNeighborhood.startSampleIndex,
-    inspectedNeighborhood.count,
-    inspectedNeighborhood.peakSampleNumber
+    SAMPLE_PAGE_SIZE,
+    inspectedNeighborhood.peakSampleNumber,
+    { pageIndex: inspectedNeighborhood.pageIndex, autoJumpNotable: onlyNotable }
   );
 }
 
-function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNumber = null) {
+function renderSampleInspector(
+  frameIndex,
+  startSampleIndex = 0,
+  _count = SAMPLE_PAGE_SIZE,
+  peakSampleNumber = null,
+  opts = {}
+) {
   if (!session) return;
+  const pageSize = SAMPLE_PAGE_SIZE;
   const totalFrames = session.recording.frames.length;
-  const clampedFrame = Math.max(0, Math.min(totalFrames - 1, frameIndex));
+  let clampedFrame = Math.max(0, Math.min(totalFrames - 1, frameIndex));
+  const onlyNotable = Boolean($('onlyNotableSamples') && $('onlyNotableSamples').checked);
+  const notableFrames = typeof session.getNotableFrameIndices === 'function' ? session.getNotableFrameIndices() : [];
+
+  if (onlyNotable && opts.autoJumpNotable && notableFrames.length > 0 && !notableFrames.includes(clampedFrame)) {
+    const nextNotable = notableFrames.find(fi => fi >= clampedFrame);
+    clampedFrame = nextNotable !== undefined ? nextNotable : notableFrames[0];
+    startSampleIndex = 0;
+    peakSampleNumber = null;
+  }
+
   const frameLen = Math.max(1, session.values[0][clampedFrame].length);
   const bs = Math.max(1, session.blockSize);
-  const clampedStart = Math.max(0, Math.min(Math.max(0, frameLen - 1), startSampleIndex));
-  inspectedNeighborhood = { frameIndex: clampedFrame, startSampleIndex: clampedStart, count, peakSampleNumber };
-  if ($('frame')) $('frame').value = clampedFrame + 1;
-
   const scroller = $('sampleInspectorScroll');
   const prevScrollTop = scroller ? scroller.scrollTop : 0;
 
-  const rows = session.getSampleNeighborhood(clampedFrame, clampedStart, count);
-  const onlyNotable = $('onlyNotableSamples').checked;
-  const notableBlocks = typeof session.getNotableFindingBlocks === 'function' ? session.getNotableFindingBlocks() : [];
+  const allFrameRows = session.getSampleNeighborhood(clampedFrame, 0, frameLen);
+  let maxRes0 = 0;
+  let maxRes1 = 0;
+  const notableRows = [];
+  for (const r of allFrameRows) {
+    if (r.ch1ResMv !== null) maxRes0 = Math.max(maxRes0, Math.abs(r.ch1ResMv));
+    if (r.ch2ResMv !== null) maxRes1 = Math.max(maxRes1, Math.abs(r.ch2ResMv));
+    if (r.isNotable) notableRows.push(r);
+  }
+
+  const activeRows = onlyNotable ? notableRows : allFrameRows;
+  const totalPages = Math.max(1, Math.ceil(activeRows.length / pageSize));
+  let resolvedPage = 0;
+  if (Number.isInteger(opts.pageIndex)) {
+    resolvedPage = Math.max(0, Math.min(totalPages - 1, opts.pageIndex));
+  } else if (peakSampleNumber) {
+    const pos = activeRows.findIndex(r => r.sampleNumber === peakSampleNumber);
+    resolvedPage = pos >= 0 ? Math.floor(pos / pageSize) : 0;
+  } else if (!onlyNotable && startSampleIndex > 0) {
+    resolvedPage = Math.max(0, Math.min(totalPages - 1, Math.floor(startSampleIndex / pageSize)));
+  }
+
+  const pageOffset = resolvedPage * pageSize;
+  const pageRows = activeRows.slice(pageOffset, pageOffset + pageSize);
+  const firstSampleIdx = pageRows.length ? pageRows[0].sampleIndex : 0;
+  inspectedNeighborhood = {
+    frameIndex: clampedFrame,
+    startSampleIndex: firstSampleIdx,
+    count: pageSize,
+    pageIndex: resolvedPage,
+    peakSampleNumber
+  };
+  if ($('frame')) $('frame').value = clampedFrame + 1;
+
   const tbody = $('sampleInspectorTable').querySelector('tbody');
   tbody.replaceChildren();
 
   const isEn = appLang === 'en';
-  const totalBlocks = Math.max(1, Math.ceil(frameLen / bs));
-  const curBlock = Math.floor(clampedStart / bs) + 1;
-  const sEnd = clampedStart + rows.length;
-  $('sampleInspectorTitle').textContent = isEn
-    ? `Frame ${clampedFrame + 1}/${totalFrames} · Block ${curBlock}/${totalBlocks} · Samples #${clampedStart + 1}–${sEnd}` +
-      (peakSampleNumber ? ` (Peak #${peakSampleNumber})` : '')
-    : `Kare ${clampedFrame + 1}/${totalFrames} · Blok ${curBlock}/${totalBlocks} · Noktalar #${clampedStart + 1}–${sEnd}` +
-      (peakSampleNumber ? ` (Seçili #${peakSampleNumber})` : '');
-
-  if ($('prevNotableBlockBtn')) $('prevNotableBlockBtn').disabled = notableBlocks.length === 0;
-  if ($('nextNotableBlockBtn')) $('nextNotableBlockBtn').disabled = notableBlocks.length === 0;
-
-  let maxRes0 = 0;
-  let maxRes1 = 0;
-  let notableCnt = 0;
-  for (const r of rows) {
-    if (r.ch1ResMv !== null) maxRes0 = Math.max(maxRes0, Math.abs(r.ch1ResMv));
-    if (r.ch2ResMv !== null) maxRes1 = Math.max(maxRes1, Math.abs(r.ch2ResMv));
-    if (r.isNotable) notableCnt++;
+  const prevFrameBtn = $('prevFrame');
+  const nextFrameBtn = $('nextFrame');
+  if (prevFrameBtn && nextFrameBtn) {
+    if (onlyNotable) {
+      prevFrameBtn.disabled = notableFrames.length === 0;
+      nextFrameBtn.disabled = notableFrames.length === 0;
+      prevFrameBtn.title = isEn ? 'Previous flagged frame (clean frames skipped)' : 'Önceki sapmalı kare (temiz kareler otomatik atlanır)';
+      nextFrameBtn.title = isEn ? 'Next flagged frame (clean frames skipped)' : 'Sonraki sapmalı kare (temiz kareler otomatik atlanır)';
+    } else {
+      prevFrameBtn.disabled = clampedFrame <= 0;
+      nextFrameBtn.disabled = clampedFrame >= totalFrames - 1;
+      prevFrameBtn.title = isEn ? 'Previous frame' : 'Önceki kare';
+      nextFrameBtn.title = isEn ? 'Next frame' : 'Sonraki kare';
+    }
   }
+
+  if (onlyNotable) {
+    const nfPos = notableFrames.indexOf(clampedFrame);
+    const nfTag = nfPos >= 0
+      ? (isEn ? ` (${nfPos + 1}/${notableFrames.length} flagged frames)` : ` (${nfPos + 1}/${notableFrames.length} sapmalı kare)`)
+      : '';
+    $('sampleInspectorTitle').textContent = isEn
+      ? `Frame ${clampedFrame + 1}/${totalFrames} · ${notableRows.length} notable${nfTag}`
+      : `Kare ${clampedFrame + 1}/${totalFrames} · ${notableRows.length} sapmalı${nfTag}`;
+  } else {
+    $('sampleInspectorTitle').textContent = isEn
+      ? `Frame ${clampedFrame + 1}/${totalFrames} · ${frameLen} samples` + (peakSampleNumber ? ` (Peak #${peakSampleNumber})` : '')
+      : `Kare ${clampedFrame + 1}/${totalFrames} · ${frameLen} örnek` + (peakSampleNumber ? ` (Seçili #${peakSampleNumber})` : '');
+  }
+
   const peakBadge = $('sampleInspectorPeakBadge');
   if (peakBadge) {
-    peakBadge.className = notableCnt > 0 ? 'badge badge-warn' : 'badge badge-muted';
+    peakBadge.className = notableRows.length > 0 ? 'badge badge-warn' : 'badge badge-muted';
     peakBadge.textContent = isEn
-      ? `CH1 Max ±${maxRes0.toFixed(0)} mV · CH2 Max ±${maxRes1.toFixed(0)} mV · ${notableCnt} notable (${notableBlocks.length} blocks)`
-      : `CH1 Maks ±${maxRes0.toFixed(0)} mV · CH2 Maks ±${maxRes1.toFixed(0)} mV · ${notableCnt} sapmalı (${notableBlocks.length} blok)`;
+      ? `CH1 Max ±${maxRes0.toFixed(0)} mV · CH2 Max ±${maxRes1.toFixed(0)} mV · ${notableRows.length} notable (${notableFrames.length} frames)`
+      : `CH1 Maks ±${maxRes0.toFixed(0)} mV · CH2 Maks ±${maxRes1.toFixed(0)} mV · ${notableRows.length} sapmalı (${notableFrames.length} karede)`;
   }
 
-  const filteredRows = onlyNotable ? rows.filter(r => r.isNotable) : rows;
+  const filteredRows = pageRows;
   const fPref = isEn ? 'F' : 'K';
   const rowTip = isEn ? 'Click row to open this sample on the Review waveform plot' : 'Bu örneği İnceleme grafiğinde açmak için satıra tıklayın';
 
@@ -2149,7 +2231,7 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
       cursorA = session.inspectPoint(chToUse, clampedFrame, r.sampleIndex);
       updateCursorReadout();
       plotDirty = true;
-      renderSampleInspector(clampedFrame, clampedStart, count, peakSampleNumber);
+      renderSampleInspector(clampedFrame, firstSampleIdx, pageSize, peakSampleNumber, { pageIndex: resolvedPage });
     };
 
     const btnB = document.createElement('button');
@@ -2164,7 +2246,7 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
       cursorB = session.inspectPoint(chToUse, clampedFrame, r.sampleIndex);
       updateCursorReadout();
       plotDirty = true;
-      renderSampleInspector(clampedFrame, clampedStart, count, peakSampleNumber);
+      renderSampleInspector(clampedFrame, firstSampleIdx, pageSize, peakSampleNumber, { pageIndex: resolvedPage });
     };
 
     tdCur.append(btnA, btnB);
@@ -2184,85 +2266,116 @@ function renderSampleInspector(frameIndex, startSampleIndex, count, peakSampleNu
     const td = tr.insertCell();
     td.colSpan = 11;
     td.className = 'sample-empty-msg';
-    if (notableBlocks.length === 0) {
+    if (notableFrames.length === 0) {
       td.textContent = isEn
         ? 'No sample across the entire recording exceeds the active tolerance / detection threshold.'
-        : 'Seçili tolerans veya tarama eşiğine göre tüm kayıtta yüksek sapmalı bulgu bulunmadı.';
+        : 'Seçili tolerans veya tarama eşiğine göre tüm kayıtta yüksek sapmalı örnek bulunmadı.';
     } else {
       td.textContent = isEn
-        ? `No samples in this block exceed the active threshold (${notableBlocks.length} flagged block(s) exist). Click "Notable ▶" to jump there.`
-        : `Bu blokta aktif toleransı / tarama eşiğini aşan örnek yok (toplam ${notableBlocks.length} bulgulu blok mevcut). "Sapmalı ▶" tuşuyla doğrudan oraya geçebilirsiniz.`;
+        ? `No samples in this frame exceed the active threshold (${notableFrames.length} flagged frame(s) exist). Click "Frame ▶" to jump to the next flagged frame.`
+        : `Bu karede aktif toleransı / tarama eşiğini aşan örnek yok (toplam ${notableFrames.length} sapmalı kare mevcut). "Kare ▶" tuşuyla doğrudan sıradaki sapmalı kareye geçebilirsiniz.`;
     }
   }
-  if (scroller) scroller.scrollTop = prevScrollTop;
+
+  // Bottom-left info + bottom-right numbered pagination bar
+  const pageInfoEl = $('samplePageInfo');
+  if (pageInfoEl) {
+    if (activeRows.length === 0) {
+      pageInfoEl.textContent = isEn ? '0 rows' : '0 satır';
+    } else {
+      const shownFrom = pageOffset + 1;
+      const shownTo = pageOffset + filteredRows.length;
+      const firstNum = filteredRows[0].sampleNumber;
+      const lastNum = filteredRows[filteredRows.length - 1].sampleNumber;
+      pageInfoEl.textContent = onlyNotable
+        ? isEn
+          ? `Showing ${shownFrom}–${shownTo} of ${activeRows.length} notable samples · Page ${resolvedPage + 1} / ${totalPages}`
+          : `Gösterilen: ${shownFrom}–${shownTo} / ${activeRows.length} sapmalı örnek · Sayfa ${resolvedPage + 1} / ${totalPages}`
+        : isEn
+          ? `Samples #${firstNum}–#${lastNum} of ${activeRows.length} · Page ${resolvedPage + 1} / ${totalPages}`
+          : `Noktalar #${firstNum}–#${lastNum} / ${activeRows.length} · Sayfa ${resolvedPage + 1} / ${totalPages}`;
+    }
+  }
+
+  const pagEl = $('samplePagination');
+  if (pagEl) {
+    pagEl.replaceChildren();
+    const goPage = p => {
+      if (scroller) scroller.scrollTop = 0;
+      renderSampleInspector(clampedFrame, 0, pageSize, peakSampleNumber, { pageIndex: p });
+    };
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'page-btn';
+    prevBtn.textContent = '‹';
+    prevBtn.disabled = resolvedPage <= 0 || activeRows.length === 0;
+    prevBtn.title = isEn ? 'Previous page' : 'Önceki sayfa';
+    prevBtn.onclick = () => goPage(resolvedPage - 1);
+    pagEl.append(prevBtn);
+
+    const items = buildPaginationItems(resolvedPage, totalPages);
+    for (const item of items) {
+      if (item === '…') {
+        const ell = document.createElement('span');
+        ell.className = 'page-ellipsis';
+        ell.textContent = '…';
+        pagEl.append(ell);
+      } else {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'page-btn' + (item === resolvedPage ? ' active-page' : '');
+        btn.dataset.page = String(item + 1);
+        btn.textContent = String(item + 1);
+        btn.disabled = activeRows.length === 0;
+        btn.onclick = () => goPage(item);
+        pagEl.append(btn);
+      }
+    }
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'page-btn';
+    nextBtn.textContent = '›';
+    nextBtn.disabled = resolvedPage >= totalPages - 1 || activeRows.length === 0;
+    nextBtn.title = isEn ? 'Next page' : 'Sonraki sayfa';
+    nextBtn.onclick = () => goPage(resolvedPage + 1);
+    pagEl.append(nextBtn);
+  }
+
+  if (scroller) scroller.scrollTop = opts.resetScroll ? 0 : prevScrollTop;
 }
 
 function inspectFrameInTab3(frameIdx) {
   if (!session) return;
   const idx = Math.max(0, Math.min(session.recording.frames.length - 1, frameIdx));
-  renderSampleInspector(idx, 0, session.blockSize, null);
+  renderSampleInspector(idx, 0, SAMPLE_PAGE_SIZE, null, { pageIndex: 0, resetScroll: true });
 }
 
-function stepBlockInTab3(delta) {
+function stepFrameInTab3(delta) {
   if (!session) return;
-  const frames = session.recording.frames;
-  const totalFrames = frames.length;
-  const bs = Math.max(1, session.blockSize);
-  let fi = Math.max(0, Math.min(totalFrames - 1, inspectedNeighborhood.frameIndex));
-  let frameLen = Math.max(1, session.values[0][fi].length);
-  let si = Math.floor(Math.max(0, Math.min(frameLen - 1, inspectedNeighborhood.startSampleIndex)) / bs) * bs;
-
-  if (delta >= 0) {
-    if (si + bs < frameLen) {
-      si += bs;
-    } else if (fi + 1 < totalFrames) {
-      fi += 1;
-      si = 0;
+  const onlyNotable = Boolean($('onlyNotableSamples') && $('onlyNotableSamples').checked);
+  if (onlyNotable && typeof session.getNotableFrameIndices === 'function') {
+    const notableFrames = session.getNotableFrameIndices();
+    if (!notableFrames.length) return;
+    const curFi = inspectedNeighborhood.frameIndex;
+    let targetFi = null;
+    if (delta >= 0) {
+      targetFi = notableFrames.find(fi => fi > curFi);
+      if (targetFi === undefined) targetFi = notableFrames[0];
     } else {
-      fi = 0;
-      si = 0;
-    }
-  } else if (si - bs >= 0) {
-    si -= bs;
-  } else if (fi > 0) {
-    fi -= 1;
-    frameLen = Math.max(1, session.values[0][fi].length);
-    si = Math.max(0, Math.floor((frameLen - 1) / bs) * bs);
-  } else {
-    fi = totalFrames - 1;
-    frameLen = Math.max(1, session.values[0][fi].length);
-    si = Math.max(0, Math.floor((frameLen - 1) / bs) * bs);
-  }
-  renderSampleInspector(fi, si, bs, null);
-}
-
-function stepNotableBlockInTab3(delta) {
-  if (!session || typeof session.getNotableFindingBlocks !== 'function') return;
-  const notableBlocks = session.getNotableFindingBlocks();
-  if (!notableBlocks.length) return;
-
-  const bs = Math.max(1, session.blockSize);
-  const curFi = inspectedNeighborhood.frameIndex;
-  const curSi = Math.floor(inspectedNeighborhood.startSampleIndex / bs) * bs;
-
-  let target = null;
-  if (delta >= 0) {
-    target =
-      notableBlocks.find(b => b.frameIndex > curFi || (b.frameIndex === curFi && b.startSampleIndex > curSi)) ||
-      notableBlocks[0];
-  } else {
-    for (let i = notableBlocks.length - 1; i >= 0; i--) {
-      const b = notableBlocks[i];
-      if (b.frameIndex < curFi || (b.frameIndex === curFi && b.startSampleIndex < curSi)) {
-        target = b;
-        break;
+      for (let i = notableFrames.length - 1; i >= 0; i--) {
+        if (notableFrames[i] < curFi) {
+          targetFi = notableFrames[i];
+          break;
+        }
       }
+      if (targetFi === null) targetFi = notableFrames[notableFrames.length - 1];
     }
-    if (!target) target = notableBlocks[notableBlocks.length - 1];
+    renderSampleInspector(targetFi, 0, SAMPLE_PAGE_SIZE, null, { pageIndex: 0, resetScroll: true });
+    return;
   }
-  if (target) {
-    renderSampleInspector(target.frameIndex, target.startSampleIndex, target.count, target.peakSampleNumber);
-  }
+  const nextFi = Math.max(0, Math.min(session.recording.frames.length - 1, inspectedNeighborhood.frameIndex + delta));
+  renderSampleInspector(nextFi, 0, SAMPLE_PAGE_SIZE, null, { pageIndex: 0, resetScroll: true });
 }
 
 function updateMetadataAndHeader() {
@@ -3821,12 +3934,7 @@ export async function initApp() {
         delete $('hoverReadout').dataset.hasData;
         $('hoverReadout').textContent = t().hoverDefault;
       }
-      renderSampleInspector(
-        inspectedNeighborhood.frameIndex,
-        inspectedNeighborhood.startSampleIndex,
-        inspectedNeighborhood.count,
-        inspectedNeighborhood.peakSampleNumber
-      );
+      refreshSampleInspectorIfActive();
       updateCompactSummaryStrip();
       await refreshPlotPreservingViewport();
       if ($('reportModalBackdrop') && $('reportModalBackdrop').classList.contains('open')) {
@@ -3879,8 +3987,8 @@ export async function initApp() {
     renamingRefId = null;
     pendingRecImportQueue = [];
     renderPendingRecImportCard();
-    if ($('refProfileStrokeInput') && !$('refProfileStrokeInput').value && committedStrokeRaw) {
-      $('refProfileStrokeInput').value = committedStrokeRaw;
+    if ($('refProfileStrokeInput')) {
+      $('refProfileStrokeInput').value = committedStrokeRaw || '';
     }
     updateStrokeGroupPreview();
     renderRefProfileLibrary();
@@ -4025,19 +4133,30 @@ export async function initApp() {
     }
   });
 
-  // Populate standard stroke suggestions datalist
-  const strokeDatalist = $('strokeSuggestions');
-  if (strokeDatalist) {
-    strokeDatalist.replaceChildren();
-    for (const sMm of STANDARD_STROKES_MM) {
-      const opt = document.createElement('option');
-      opt.value = String(sMm);
-      strokeDatalist.append(opt);
+  const sanitizeNumericStrokeInput = inp => {
+    if (!inp) return;
+    const raw = String(inp.value || '').replace(/,/g, '.');
+    let clean = '';
+    let seenDot = false;
+    for (const ch of raw) {
+      if (ch >= '0' && ch <= '9') {
+        clean += ch;
+      } else if (ch === '.' && !seenDot) {
+        seenDot = true;
+        clean += '.';
+      }
     }
-  }
+    if (clean !== inp.value) inp.value = clean;
+  };
   if ($('refProfileStrokeInput')) {
-    $('refProfileStrokeInput').addEventListener('input', () => updateStrokeGroupPreview());
-    $('refProfileStrokeInput').addEventListener('change', () => updateStrokeGroupPreview());
+    $('refProfileStrokeInput').addEventListener('input', () => {
+      sanitizeNumericStrokeInput($('refProfileStrokeInput'));
+      updateStrokeGroupPreview();
+    });
+    $('refProfileStrokeInput').addEventListener('change', () => {
+      sanitizeNumericStrokeInput($('refProfileStrokeInput'));
+      updateStrokeGroupPreview();
+    });
   }
 
   async function addAndActivateReferenceProfiles(profilesList, feedbackMessage) {
@@ -4078,9 +4197,7 @@ export async function initApp() {
       $('refPendingNameInput').value = cur.defaultName || '';
     }
     if ($('refPendingStrokeInput')) {
-      const formStroke = parseOptionalPositiveNum($('refProfileStrokeInput') ? $('refProfileStrokeInput').value : '');
-      const fallbackStroke = formStroke ?? parseOptionalPositiveNum(committedStrokeRaw);
-      $('refPendingStrokeInput').value = fallbackStroke !== null ? String(fallbackStroke) : '';
+      $('refPendingStrokeInput').value = committedStrokeRaw || '';
     }
     updateStrokeGroupPreview($('refPendingStrokeInput'), $('refPendingGroupPreview'));
     if ($('refPendingStrokeInput') && !$('refPendingStrokeInput').value) {
@@ -4092,7 +4209,10 @@ export async function initApp() {
   };
 
   if ($('refPendingStrokeInput')) {
-    const syncPendingGroup = () => updateStrokeGroupPreview($('refPendingStrokeInput'), $('refPendingGroupPreview'));
+    const syncPendingGroup = () => {
+      sanitizeNumericStrokeInput($('refPendingStrokeInput'));
+      updateStrokeGroupPreview($('refPendingStrokeInput'), $('refPendingGroupPreview'));
+    };
     $('refPendingStrokeInput').addEventListener('input', syncPendingGroup);
     $('refPendingStrokeInput').addEventListener('change', syncPendingGroup);
   }
@@ -4163,7 +4283,7 @@ export async function initApp() {
       const cfg = getCurrentProductConfigFromDom();
       const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
       const rawStrokeInp = $('refProfileStrokeInput') ? $('refProfileStrokeInput').value.trim() : '';
-      const explicitStroke = parseOptionalPositiveNum(rawStrokeInp) ?? cfg.strokeMm;
+      const explicitStroke = parseOptionalPositiveNum(rawStrokeInp);
       const prof = buildReferenceProfileFromSession(session, {
         ...cfg,
         strokeMm: explicitStroke,
@@ -4389,12 +4509,8 @@ export async function initApp() {
       }
     });
   }
-  $('prevFrame').onclick = () => inspectFrameInTab3(inspectedNeighborhood.frameIndex - 1);
-  $('nextFrame').onclick = () => inspectFrameInTab3(inspectedNeighborhood.frameIndex + 1);
-  $('prevBlock').onclick = () => stepBlockInTab3(-1);
-  $('nextBlock').onclick = () => stepBlockInTab3(1);
-  if ($('prevNotableBlockBtn')) $('prevNotableBlockBtn').onclick = () => stepNotableBlockInTab3(-1);
-  if ($('nextNotableBlockBtn')) $('nextNotableBlockBtn').onclick = () => stepNotableBlockInTab3(1);
+  $('prevFrame').onclick = () => stepFrameInTab3(-1);
+  $('nextFrame').onclick = () => stepFrameInTab3(1);
   $('prevClue').onclick = () => stepClue(-1);
   $('nextClue').onclick = () => stepClue(1);
 
@@ -4453,9 +4569,10 @@ export async function initApp() {
   $('onlyNotableSamples').onchange = () =>
     renderSampleInspector(
       inspectedNeighborhood.frameIndex,
-      inspectedNeighborhood.startSampleIndex,
-      inspectedNeighborhood.count,
-      inspectedNeighborhood.peakSampleNumber
+      0,
+      SAMPLE_PAGE_SIZE,
+      null,
+      { pageIndex: 0, autoJumpNotable: true, resetScroll: true }
     );
 
   // Findings Tab Filters

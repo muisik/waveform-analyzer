@@ -193,17 +193,29 @@ export function estimateStrokePosition(voltageV, productConfig, provisionalRange
 
 function channelSummaryFromBaselines(channelIndex, base, role) {
   if (!base) return null;
+  const medRawP90 = base.medianRawP90Mv ?? base.medianP90Mv;
+  const p95RawP90 = base.p95RawP90Mv ?? base.p95P90Mv;
   return {
     channelIndex,
     role,
     stepMv: base.typicalStepMv ?? null,
-    medianP90Mv: base.medianP90Mv,
-    p95P90Mv: base.p95P90Mv,
+    medianP90Mv: medRawP90,
+    p95P90Mv: p95RawP90,
+    medianRawP90Mv: medRawP90,
+    p95RawP90Mv: p95RawP90,
+    maxRawP90Mv: base.maxRawP90Mv ?? null,
     medianQuadP90Mv: base.medianQuadP90Mv,
     p95QuadP90Mv: base.p95QuadP90Mv,
+    maxQuadP90Mv: base.maxQuadP90Mv ?? null,
     medianPpMv: base.medianPpMv,
     p95PpMv: base.p95PpMv,
-    maxPpMv: base.maxPpMv
+    maxPpMv: base.maxPpMv,
+    medianRawPpMv: base.medianRawPpMv ?? base.medianPpMv,
+    p95RawPpMv: base.p95RawPpMv ?? base.p95PpMv,
+    maxRawPpMv: base.maxRawPpMv ?? base.maxPpMv,
+    medianQuadPpMv: base.medianQuadPpMv ?? base.medianPpMv,
+    p95QuadPpMv: base.p95QuadPpMv ?? base.p95PpMv,
+    maxQuadPpMv: base.maxQuadPpMv ?? base.maxPpMv
   };
 }
 
@@ -251,7 +263,26 @@ function medianNumList(arr) {
 function aggregateChannelStatsList(list, fallbackRole) {
   const valid = list.filter(s => s && typeof s === 'object');
   if (!valid.length) return null;
-  const keys = ['stepMv', 'medianP90Mv', 'p95P90Mv', 'medianQuadP90Mv', 'p95QuadP90Mv', 'medianPpMv', 'p95PpMv', 'maxPpMv'];
+  const keys = [
+    'stepMv',
+    'medianP90Mv',
+    'p95P90Mv',
+    'medianRawP90Mv',
+    'p95RawP90Mv',
+    'maxRawP90Mv',
+    'medianQuadP90Mv',
+    'p95QuadP90Mv',
+    'maxQuadP90Mv',
+    'medianPpMv',
+    'p95PpMv',
+    'maxPpMv',
+    'medianRawPpMv',
+    'p95RawPpMv',
+    'maxRawPpMv',
+    'medianQuadPpMv',
+    'p95QuadPpMv',
+    'maxQuadPpMv'
+  ];
   const out = { channelIndex: valid[0].channelIndex ?? 0, role: valid[0].role || fallbackRole };
   for (const k of keys) {
     out[k] = medianNumList(valid.map(s => Number(s[k])).filter(v => Number.isFinite(v)));
@@ -536,7 +567,40 @@ export function parseImportedReferenceProfile(jsonText, overrideName = '', lang 
 /**
  * Evaluate Layer B (Comparison against selected Verified Healthy Reference Profile).
  */
-export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles, referenceProfile, productConfig, lang = 'tr') {
+export function isExactSelfReferenceMatch(referenceProfile, channelBaselines, effectiveRoles, recordingFingerprint) {
+  if (!referenceProfile || referenceProfile.isGroupAverage || !recordingFingerprint) return false;
+  if (!referenceProfile.sourceFingerprint || referenceProfile.sourceFingerprint !== recordingFingerprint) return false;
+  let checked = 0;
+  for (let c = 0; c < 2; c++) {
+    const role = effectiveRoles[c];
+    const base = channelBaselines && channelBaselines[c];
+    const refStats =
+      role === 'noise' || role === 'reference'
+        ? referenceProfile.noiseStats
+        : role === 'wiper'
+          ? referenceProfile.wiperStats
+          : null;
+    if (!base || !refStats) continue;
+    const curMed = role === 'wiper' ? base.medianQuadP90Mv : (base.medianRawP90Mv ?? base.medianP90Mv);
+    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : (refStats.medianRawP90Mv ?? refStats.medianP90Mv);
+    const curP95 = role === 'wiper' ? base.p95QuadP90Mv : (base.p95RawP90Mv ?? base.p95P90Mv);
+    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : (refStats.p95RawP90Mv ?? refStats.p95P90Mv);
+    if (Math.abs((curMed || 0) - (refMed || 0)) > 0.5 || Math.abs((curP95 || 0) - (refP95 || 0)) > 0.5) {
+      return false;
+    }
+    checked++;
+  }
+  return checked > 0;
+}
+
+export function evaluateAgainstReferenceProfile(
+  channelBaselines,
+  effectiveRoles,
+  referenceProfile,
+  productConfig,
+  lang = 'tr',
+  recordingFingerprint = null
+) {
   const l = normalizeLang(lang);
   const strokeMm = Number(productConfig && productConfig.strokeMm);
   const isLongStroke = Number.isFinite(strokeMm) && strokeMm >= 300;
@@ -558,6 +622,13 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
     };
   }
 
+  const isExactSelfRef = isExactSelfReferenceMatch(
+    referenceProfile,
+    channelBaselines,
+    effectiveRoles,
+    recordingFingerprint
+  );
+
   const comparisons = [];
   for (let c = 0; c < 2; c++) {
     const role = effectiveRoles[c];
@@ -572,29 +643,31 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
 
     if (!refStats) continue;
 
-    const currentMed = role === 'wiper' ? base.medianQuadP90Mv : base.medianRawP90Mv ?? base.medianP90Mv;
-    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : refStats.medianP90Mv;
-    const currentP95 = role === 'wiper' ? base.p95QuadP90Mv : base.p95P90Mv;
-    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : refStats.p95P90Mv;
+    const currentMed = role === 'wiper' ? base.medianQuadP90Mv : (base.medianRawP90Mv ?? base.medianP90Mv);
+    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : (refStats.medianRawP90Mv ?? refStats.medianP90Mv);
+    const currentP95 = role === 'wiper' ? base.p95QuadP90Mv : (base.p95RawP90Mv ?? base.p95P90Mv);
+    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : (refStats.p95RawP90Mv ?? refStats.p95P90Mv);
 
     const effRefMed = Math.max(refMed || 0, refStats.stepMv ? refStats.stepMv * 0.8 : 20, 15);
     const effRefP95 = Math.max(refP95 || 0, effRefMed * 1.2);
-    const ratioMed = currentMed / effRefMed;
-    const ratioP95 = currentP95 / effRefP95;
+    const ratioMed = isExactSelfRef ? 1.0 : currentMed / effRefMed;
+    const ratioP95 = isExactSelfRef ? 1.0 : currentP95 / effRefP95;
     const scaleMismatch =
-      refStats.stepMv && base.typicalStepMv && Math.abs(refStats.stepMv - base.typicalStepMv) > 1e-6;
+      !isExactSelfRef && refStats.stepMv && base.typicalStepMv && Math.abs(refStats.stepMv - base.typicalStepMv) > 1e-6;
 
     let state = 'within_reference';
     let elevReason = null;
     let stateLabel = l === 'en' ? 'Matches reference band' : 'Referans bandıyla uyumlu';
-    if (ratioP95 >= 1.8 && currentP95 - effRefP95 >= 40) {
-      state = 'elevated_vs_reference';
-      elevReason = 'p95';
-      stateLabel = l === 'en' ? `${ratioP95.toFixed(2)}× above ref P95` : `Referans P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
-    } else if (ratioMed >= 1.5 && currentMed - effRefMed >= 30) {
-      state = 'elevated_vs_reference';
-      elevReason = 'med';
-      stateLabel = l === 'en' ? `${ratioMed.toFixed(2)}× above ref median` : `Referans medyanının ${ratioMed.toFixed(2)}× üzerinde`;
+    if (!isExactSelfRef) {
+      if (ratioP95 >= 1.8 && currentP95 - effRefP95 >= 40) {
+        state = 'elevated_vs_reference';
+        elevReason = 'p95';
+        stateLabel = l === 'en' ? `${ratioP95.toFixed(2)}× above ref P95` : `Referans P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
+      } else if (ratioMed >= 1.5 && currentMed - effRefMed >= 30) {
+        state = 'elevated_vs_reference';
+        elevReason = 'med';
+        stateLabel = l === 'en' ? `${ratioMed.toFixed(2)}× above ref median` : `Referans medyanının ${ratioMed.toFixed(2)}× üzerinde`;
+      }
     }
 
     comparisons.push({
@@ -647,8 +720,24 @@ export function evaluateAgainstReferenceProfile(channelBaselines, effectiveRoles
  * Detect localized contiguous block zones exceeding a selected healthy reference profile.
  * Merges consecutive exceeding blocks strictly inside the same frame.
  */
-export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, referenceProfile) {
+export function detectReferenceDeviationZones(
+  blockMetrics,
+  effectiveRoles,
+  referenceProfile,
+  recordingFingerprint = null,
+  channelBaselines = null
+) {
   if (!referenceProfile || !Array.isArray(blockMetrics)) return [];
+  if (
+    channelBaselines
+      ? isExactSelfReferenceMatch(referenceProfile, channelBaselines, effectiveRoles, recordingFingerprint)
+      : (!referenceProfile.isGroupAverage &&
+          recordingFingerprint &&
+          referenceProfile.sourceFingerprint &&
+          referenceProfile.sourceFingerprint === recordingFingerprint)
+  ) {
+    return [];
+  }
   const zones = [];
 
   for (let c = 0; c < 2; c++) {
@@ -662,10 +751,18 @@ export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, refe
     const blocks = blockMetrics[c];
     if (!refStats || !Array.isArray(blocks) || !blocks.length) continue;
 
-    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : refStats.medianP90Mv;
-    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : refStats.p95P90Mv;
-    const refBaseFloor = Math.max(refMed || 0, refStats.stepMv ? refStats.stepMv * 0.8 : 20, 15);
-    const refLimitMv = Math.max((refP95 || refBaseFloor) * 1.3, refBaseFloor + 45, 50);
+    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : (refStats.medianRawP90Mv ?? refStats.medianP90Mv);
+    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : (refStats.p95RawP90Mv ?? refStats.p95P90Mv);
+    const refMaxP90 = role === 'wiper' ? (refStats.maxQuadP90Mv ?? null) : (refStats.maxRawP90Mv ?? null);
+    const refStepMv = Number.isFinite(refStats.stepMv) && refStats.stepMv > 0 ? refStats.stepMv : 0;
+    const refBaseFloor = Math.max(refMed || 0, refStepMv ? refStepMv * 0.8 : 20, 15);
+    const refLimitMv = Math.max(
+      (refP95 || refBaseFloor) * 1.45,
+      (refP95 || refBaseFloor) + Math.max(refStepMv * 1.25, 60),
+      refMaxP90 ? refMaxP90 * 1.05 : 0,
+      refBaseFloor + 60,
+      60
+    );
 
     let active = null;
     for (let i = 0; i < blocks.length; i++) {

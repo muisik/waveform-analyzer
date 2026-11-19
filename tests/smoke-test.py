@@ -494,18 +494,26 @@ def run_browser_smoke_tests():
         assert len(driver.find_elements(By.CSS_SELECTOR, "#meta .metric")) == 5, "Tab 3 must preserve the 5 summary cards"
         assert len(driver.find_elements(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr")) >= 1
 
-        # Clicking Kare / Blok / Sapmalı / A / B buttons inside Tab 3 MUST keep user on Tab 3!
-        title_before = driver.find_element(By.ID, "sampleInspectorTitle").text
-        driver.find_element(By.ID, "nextBlock").click()
+        # Verify Block & Sapmali buttons are removed, bottom-right pagination works, and Kare buttons stay in Tab 3!
+        assert driver.execute_script("return !document.getElementById('prevBlock') && !document.getElementById('nextBlock') && !document.getElementById('prevNotableBlockBtn') && !document.getElementById('nextNotableBlockBtn');"), "Removed Block & Sapmali buttons must be absent"
+        driver.find_element(By.CSS_SELECTOR, "#samplePagination button[data-page='1']").click()
         time.sleep(0.1)
-        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "nextBlock in Tab 3 must NOT jump to graph tab"
+        assert "Sayfa 1" in driver.find_element(By.ID, "samplePageInfo").text
+        driver.find_element(By.CSS_SELECTOR, "#samplePagination button[data-page='2']").click()
+        time.sleep(0.1)
+        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "Pagination in Tab 3 must NOT jump to graph tab"
+        assert "Sayfa 2" in driver.find_element(By.ID, "samplePageInfo").text
         driver.find_element(By.ID, "nextFrame").click()
         time.sleep(0.1)
         assert driver.find_element(By.ID, "tabInfo").is_displayed(), "nextFrame in Tab 3 must NOT jump to graph tab"
-        driver.find_element(By.ID, "nextNotableBlockBtn").click()
+        driver.find_element(By.ID, "onlyNotableSamples").click()
+        time.sleep(0.15)
+        assert driver.find_element(By.ID, "tabInfo").is_displayed()
+        driver.find_element(By.ID, "nextFrame").click()
+        time.sleep(0.15)
+        assert "sapmalı" in driver.find_element(By.ID, "sampleInspectorTitle").text
+        driver.find_element(By.ID, "onlyNotableSamples").click()
         time.sleep(0.1)
-        assert driver.find_element(By.ID, "tabInfo").is_displayed(), "nextNotableBlockBtn in Tab 3 must NOT jump to graph tab"
-        assert driver.find_element(By.ID, "sampleInspectorTitle").text != title_before or "sapmalı" in driver.find_element(By.ID, "sampleInspectorPeakBadge").text
         driver.find_element(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr.sample-row button").click()
         time.sleep(0.1)
         assert driver.find_element(By.ID, "tabInfo").is_displayed(), "Setting A/B cursor in Tab 3 must stay on Tab 3"
@@ -931,10 +939,21 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "openSettingsBtn").click()
         time.sleep(0.15)
         assert "SAMPLE_NOISY.rec" in driver.find_element(By.ID, "refActiveSessionBar").text
+        # Stroke input must be plain numeric text box with zero spinner/datalist arrows and empty when topbar Strok is empty
+        stroke_check = driver.execute_script("""
+          const inp = document.getElementById('refProfileStrokeInput');
+          return {
+            type: inp.getAttribute('type'),
+            hasList: inp.hasAttribute('list'),
+            datalistExists: Boolean(document.getElementById('strokeSuggestions')),
+            val: inp.value
+          };
+        """)
+        assert stroke_check["type"] == "text" and not stroke_check["hasList"] and not stroke_check["datalistExists"] and stroke_check["val"] == "", f"Stroke input check failed: {stroke_check}"
         driver.find_element(By.ID, "refProfileNameInput").clear()
         driver.find_element(By.ID, "refProfileNameInput").send_keys("LIN-100-Saglam")
-        driver.find_element(By.ID, "refProfileStrokeInput").clear()
-        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400")
+        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400abc")
+        assert driver.find_element(By.ID, "refProfileStrokeInput").get_attribute("value") == "400", "Stroke input must accept digits only"
         driver.find_element(By.ID, "createRefProfileBtn").click()
         time.sleep(0.25)
         fb_save = driver.find_element(By.ID, "refProfileFeedback")
@@ -944,7 +963,18 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "settingsCancelBtn").click()
         time.sleep(0.15)
 
-        # Tab 3 tolerance filtering: 600 mV -> strictly 1 block (K32 #1543); 700 mV -> 0 blocks
+        # Self-reference check: SAMPLE_NOISY compared to its own saved reference must have 0 purple reference findings
+        driver.find_element(By.ID, "tabBtnFindings").click()
+        time.sleep(0.2)
+        Select(driver.find_element(By.ID, "candFilterSource")).select_by_value("reference")
+        time.sleep(0.15)
+        ref_rows_self = driver.find_elements(By.CSS_SELECTOR, "#candTable tbody tr[data-id]")
+        assert len(ref_rows_self) == 0, f"Self-reference must produce 0 reference findings, got {len(ref_rows_self)}"
+        Select(driver.find_element(By.ID, "candFilterSource")).select_by_value("all")
+        driver.find_element(By.ID, "tabBtnReview").click()
+        time.sleep(0.2)
+
+        # Tab 3 tolerance filtering + auto-skip clean frames + pagination: 600 mV -> checking onlyNotable jumps straight to Kare 32 (#1543); 700 mV -> 0 flagged frames
         driver.find_element(By.ID, "prodTolCh1Mv").send_keys("600\n")
         time.sleep(0.2)
         driver.find_element(By.ID, "prodTolCh2Mv").send_keys("600\n")
@@ -952,11 +982,9 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "tabBtnInfo").click()
         time.sleep(0.25)
         driver.find_element(By.ID, "onlyNotableSamples").click()
-        time.sleep(0.15)
-        driver.find_element(By.ID, "nextNotableBlockBtn").click()
         time.sleep(0.2)
         si_title = driver.find_element(By.ID, "sampleInspectorTitle").text
-        assert "Kare 32" in si_title, f"Expected Sapmali to jump to Kare 32 under Tol 600 mV, got: {si_title}"
+        assert "Kare 32" in si_title, f"Checking onlyNotable must auto-jump clean frames straight to Kare 32 under Tol 600 mV, got: {si_title}"
         si_rows = driver.find_elements(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr.sample-row")
         assert len(si_rows) >= 1 and any("#1543" in r.text for r in si_rows), "Expected #1543 inside filtered notable rows"
 
@@ -970,8 +998,8 @@ def run_prod_html_smoke_test():
         time.sleep(0.35)
         driver.find_element(By.ID, "tabBtnInfo").click()
         time.sleep(0.2)
-        assert not driver.find_element(By.ID, "nextNotableBlockBtn").is_enabled(), "Sapmali button must disable when 700 mV Tol has 0 findings"
-        assert "bulgu bulunmadı" in driver.find_element(By.ID, "sampleInspectorTable").text
+        assert not driver.find_element(By.ID, "nextFrame").is_enabled(), "Kare ▶ must disable in notable-only mode when 700 mV Tol has 0 findings"
+        assert "örnek bulunmadı" in driver.find_element(By.ID, "sampleInspectorTable").text
 
         driver.find_element(By.ID, "openHelpBtn").click()
         time.sleep(0.15)

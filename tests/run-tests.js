@@ -937,11 +937,32 @@ test('Explicit toleranceMv threshold drives deterministic exceedance findings & 
 
 test('Localized reference deviation detection tags diverging bursts distinctly from standard findings', () => {
   const sQuiet = createRecordingSession(rec0);
-  const quietRef = buildReferenceProfileFromSession(sQuiet, { name: 'Clean Quiet Ref' });
+  const quietRef = buildReferenceProfileFromSession(sQuiet, { name: 'Clean Quiet Ref', strokeMm: 400, requireStroke: true });
   const sTest = createRecordingSession(rec1, { referenceProfile: quietRef });
   const refFindings = sTest.candidateScan.findings.filter(f => f.sourceKind === 'reference');
   assert.ok(refFindings.length >= 1, 'Expected localized reference_deviation zones when test noise exceeds healthy reference');
   assert.equal(refFindings[0].category, 'reference_deviation');
+
+  // Self-comparison MUST produce zero reference deviations (both with matching fingerprint and without)
+  const sSelf0 = createRecordingSession(rec0, { referenceProfile: quietRef });
+  assert.equal(
+    sSelf0.candidateScan.findings.filter(f => f.sourceKind === 'reference').length,
+    0,
+    'Recording compared against itself must produce zero reference deviations'
+  );
+  assert.equal(sSelf0.candidateScan.layerEval.layerB.status, 'within_reference');
+
+  const clonedQuietRef = { ...quietRef, sourceFingerprint: 'different_clean_unit' };
+  const sSameStat0 = createRecordingSession(rec0, { referenceProfile: clonedQuietRef });
+  assert.equal(
+    sSameStat0.candidateScan.findings.filter(f => f.sourceKind === 'reference').length,
+    0,
+    'Statistically identical clean recording must not trigger false +1 LSB reference deviations'
+  );
+
+  const s1Ref = buildReferenceProfileFromSession(createRecordingSession(rec1), { name: 'Self Rec1 Ref', strokeMm: 400, requireStroke: true });
+  const sSelf1 = createRecordingSession(rec1, { referenceProfile: s1Ref });
+  assert.equal(sSelf1.candidateScan.findings.filter(f => f.sourceKind === 'reference').length, 0);
 });
 
 test('Independent CH1/CH2 auto thresholds derive from each channel data & SAMPLE_CLEAN omits fake 160mV noise', () => {
@@ -976,6 +997,7 @@ test('Tab 3 getNotableFindingBlocks & isNotable align with active CH1/CH2 tolera
   const blocks600 = s.getNotableFindingBlocks();
   assert.equal(blocks600.length, 1, 'Expected strictly 1 flagged block when CH1/CH2 Tol = 600 mV');
   assert.equal(blocks600[0].frameIndex, 31);
+  assert.deepEqual(s.getNotableFrameIndices(), [31]);
   const f32Rows = s.getSampleNeighborhood(31, blocks600[0].startSampleIndex, 64);
   const f32Notables = f32Rows.filter(r => r.isNotable);
   assert.ok(f32Notables.length >= 1 && f32Notables.some(r => r.sampleNumber === 1543));
@@ -987,6 +1009,7 @@ test('Tab 3 getNotableFindingBlocks & isNotable align with active CH1/CH2 tolera
   // Increasing Tol to 700 mV clears all flagged blocks & notable flags cleanly
   s.setProductConfig({ toleranceMvCh1: 700, toleranceMvCh2: 700 });
   assert.equal(s.getNotableFindingBlocks().length, 0);
+  assert.deepEqual(s.getNotableFrameIndices(), []);
   const f32After700 = s.getSampleNeighborhood(31, blocks600[0].startSampleIndex, 64);
   assert.equal(f32After700.filter(r => r.isNotable).length, 0);
 });

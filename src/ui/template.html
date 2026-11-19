@@ -375,7 +375,7 @@
           <div class="row-between">
             <div class="row" style="gap:8px;flex-wrap:wrap">
               <strong data-i18n="sampleInspHeading">Ham Örnek ve ADC Denetçisi</strong>
-              <span id="sampleInspectorTitle" class="badge badge-status">Kare 1 · Noktalar #1–64</span>
+              <span id="sampleInspectorTitle" class="badge badge-status">Kare 1 · 1600 örnek</span>
               <span id="sampleInspectorPeakBadge" class="badge badge-muted"></span>
             </div>
             <div class="row" style="gap:6px;flex-wrap:wrap">
@@ -386,16 +386,12 @@
               <button id="goto" class="sm" type="button" data-i18n="gotoFrameBtn">Git</button>
               <button id="nextFrame" class="sm" type="button" data-i18n="nextFrameBtn">Kare ▶</button>
               <span class="subbar-sep"></span>
-              <button id="prevBlock" class="sm" type="button" data-i18n="prevBlockBtn">◀ Blok</button>
-              <button id="nextBlock" class="sm" type="button" data-i18n="nextBlockBtn">Blok ▶</button>
-              <button id="prevNotableBlockBtn" class="sm" type="button" data-i18n="prevNotableBlockBtn" data-i18n-title="prevNotableBlockTitle" title="Bu sekmeden çıkmadan önceki yüksek sapmalı bloka git">◀ Sapmalı</button>
-              <button id="nextNotableBlockBtn" class="sm" type="button" data-i18n="nextNotableBlockBtn" data-i18n-title="nextNotableBlockTitle" title="Bu sekmeden çıkmadan sonraki yüksek sapmalı bloka git">Sapmalı ▶</button>
               <label class="inline-check">
                 <input id="onlyNotableSamples" type="checkbox"><span data-i18n="onlyNotableLabel">Yalnızca yüksek sapmalı örnekler</span>
               </label>
             </div>
           </div>
-          <p class="hint" data-i18n="sampleInspectorHint">Kare, Blok ve Sapmalı tuşları bu sekmede gezinir; bir satıra tıkladığınızda o örneği İnceleme grafiğinde açar. A / B tuşları sekmeden çıkmadan imleç bırakır.</p>
+          <p class="hint" data-i18n="sampleInspectorHint">Kare tuşları bu sekmede gezinir; "Yalnızca yüksek sapmalı örnekler" açıkken sapmasız kareler otomatik atlanır. Bir satıra tıkladığınızda o örneği İnceleme grafiğinde açar; A / B tuşları sekmeden çıkmadan imleç bırakır.</p>
           <div id="sampleInspectorScroll" class="table-scroll sample-inspector-scroll">
             <table id="sampleInspectorTable">
               <thead>
@@ -415,6 +411,10 @@
               </thead>
               <tbody></tbody>
             </table>
+          </div>
+          <div class="sample-pagination-footer">
+            <span id="samplePageInfo" class="hint" style="margin:0;font-size:11.5px"></span>
+            <div id="samplePagination" class="pagination-bar" role="navigation" aria-label="Sayfalama"></div>
           </div>
         </div>
       </div>
@@ -470,9 +470,8 @@
               <input id="refProfileNameInput" type="text" placeholder="Örn: LIN-100 Sağlam">
             </label>
             <label style="width:170px"><span data-i18n="refProfStrokeLabel">Strok (mm · Zorunlu) *</span>
-              <input id="refProfileStrokeInput" type="number" step="any" min="1" list="strokeSuggestions" placeholder="mm (Zorunlu)">
+              <input id="refProfileStrokeInput" type="text" inputmode="decimal" autocomplete="off" placeholder="mm (Zorunlu)">
             </label>
-            <datalist id="strokeSuggestions"></datalist>
             <span id="refStrokeGroupPreview" class="badge badge-muted ref-group-preview">—</span>
           </div>
 
@@ -493,7 +492,7 @@
                 <input id="refPendingNameInput" type="text" placeholder="Örn: LIN-400 Sağlam #1">
               </label>
               <label style="width:170px"><span data-i18n="refPendingStrokeLabel">Strok (mm · Zorunlu) *</span>
-                <input id="refPendingStrokeInput" type="number" step="any" min="1" list="strokeSuggestions" placeholder="mm (Zorunlu)">
+                <input id="refPendingStrokeInput" type="text" inputmode="decimal" autocomplete="off" placeholder="mm (Zorunlu)">
               </label>
               <span id="refPendingGroupPreview" class="badge badge-muted ref-group-preview">—</span>
             </div>

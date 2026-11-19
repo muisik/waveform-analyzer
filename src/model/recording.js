@@ -525,6 +525,19 @@ export function createRecordingSession(recording, options = {}) {
       return out;
     },
 
+    getNotableFrameIndices() {
+      const blocks = this.getNotableFindingBlocks();
+      const seen = new Set();
+      const out = [];
+      for (const b of blocks) {
+        if (!seen.has(b.frameIndex)) {
+          seen.add(b.frameIndex);
+          out.push(b.frameIndex);
+        }
+      }
+      return out;
+    },
+
     computeVisibleStats(channelIndex, viewRange = extent, includeDistribution = false) {
       const [vStart, vEnd] = viewRange;
       let min = Infinity;

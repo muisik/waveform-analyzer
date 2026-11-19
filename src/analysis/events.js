@@ -746,6 +746,7 @@ export function scanInspectionCandidates(
       p95P90Mv: p90Stats.p95,
       medianQuadP90Mv: quadP90Stats.median,
       p95QuadP90Mv: quadP90Stats.p95,
+      maxQuadP90Mv: quadP90Stats.max,
       medianQuadPpMv: quadPpStats.median,
       p95QuadPpMv: quadPpStats.p95,
       maxQuadPpMv: quadPpStats.max,
@@ -754,6 +755,7 @@ export function scanInspectionCandidates(
       maxPpMv: ppStats.max,
       medianRawP90Mv: rawP90Stats.median,
       p95RawP90Mv: rawP90Stats.p95,
+      maxRawP90Mv: rawP90Stats.max,
       medianRawPpMv: rawPpStats.median,
       p95RawPpMv: rawPpStats.p95,
       maxRawPpMv: rawPpStats.max,
@@ -1662,7 +1664,13 @@ export function scanInspectionCandidates(
     }));
 
   // Reference Profile Localized Deviations (Katman B zones rendered distinctly as reference class)
-  const refZones = detectReferenceDeviationZones(blockMetrics, normalizedRoles, referenceProfile);
+  const refZones = detectReferenceDeviationZones(
+    blockMetrics,
+    normalizedRoles,
+    referenceProfile,
+    recording.fingerprint,
+    channelBaselines
+  );
   const referenceFindings = refZones.map(rz => {
     const c = rz.channelIndex;
     const otherC = 1 - c;
@@ -1830,7 +1838,7 @@ export function scanInspectionCandidates(
     .slice(0, opts.topBlocksCount);
 
   // Layer A / B / C Independent Evaluation Summary (Section 6)
-  const layerBMeta = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig, lang);
+  const layerBMeta = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig, lang, recording.fingerprint);
   const ch1TolMv = prodTolMvByCh[0];
   const ch2TolMv = prodTolMvByCh[1];
   const ch1AutoMv = channelBaselines[0] ? channelBaselines[0].autoThresholdMv : null;

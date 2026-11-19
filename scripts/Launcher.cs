@@ -775,6 +775,70 @@ namespace WaveformAnalyzer
             }));
         }
 
+        private string GetReferenceStorePath()
+        {
+            if (!string.IsNullOrEmpty(_verifyUiOutPath) && !string.IsNullOrEmpty(_ephemeralUserDataDir))
+                return Path.Combine(_ephemeralUserDataDir, "references.json");
+            string baseDataDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WaveformAnalyzer"
+            );
+            return Path.Combine(baseDataDir, "references.json");
+        }
+
+        private void HandleRefStoreLoad()
+        {
+            if (_webView == null || _webView.CoreWebView2 == null)
+                return;
+            string storePath = GetReferenceStorePath();
+            string selectedId = string.Empty;
+            object profilesObj = new object[0];
+            try
+            {
+                if (File.Exists(storePath))
+                {
+                    string raw = File.ReadAllText(storePath, Encoding.UTF8);
+                    Dictionary<string, object> parsed = _json.Deserialize<Dictionary<string, object>>(raw);
+                    if (parsed != null)
+                    {
+                        if (parsed.ContainsKey("selectedRefProfileId"))
+                            selectedId = Convert.ToString(parsed["selectedRefProfileId"]) ?? string.Empty;
+                        if (parsed.ContainsKey("profiles") && parsed["profiles"] != null)
+                            profilesObj = parsed["profiles"];
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Program.AppendCrashLog("HandleRefStoreLoad", ex.ToString());
+            }
+            Dictionary<string, object> resp = new Dictionary<string, object>();
+            resp["type"] = "ref-store-loaded";
+            resp["path"] = storePath;
+            resp["selectedRefProfileId"] = selectedId;
+            resp["profiles"] = profilesObj;
+            _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(resp));
+        }
+
+        private void HandleRefStoreSave(Dictionary<string, object> msg)
+        {
+            string storePath = GetReferenceStorePath();
+            string dir = Path.GetDirectoryName(storePath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["schemaVersion"] = 2;
+            payload["updatedAt"] = DateTime.UtcNow.ToString("o");
+            payload["selectedRefProfileId"] = msg.ContainsKey("selectedRefProfileId") ? (Convert.ToString(msg["selectedRefProfileId"]) ?? string.Empty) : string.Empty;
+            payload["profiles"] = msg.ContainsKey("profiles") && msg["profiles"] != null ? msg["profiles"] : new object[0];
+
+            string tmpPath = storePath + "." + Process.GetCurrentProcess().Id + ".tmp";
+            File.WriteAllText(tmpPath, _json.Serialize(payload), Encoding.UTF8);
+            if (File.Exists(storePath))
+                File.Delete(storePath);
+            File.Move(tmpPath, storePath);
+        }
+
         private async void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
         {
             try
@@ -788,6 +852,7 @@ namespace WaveformAnalyzer
                 if (msgType == "app-ready")
                 {
                     _appReady = true;
+                    HandleRefStoreLoad();
                     if (!string.IsNullOrEmpty(_initialFilePath) && !_initialFileDispatched)
                     {
                         _initialFileDispatched = true;
@@ -797,6 +862,14 @@ namespace WaveformAnalyzer
                     {
                         await RunAutomatedUiVerificationAsync();
                     }
+                }
+                else if (msgType == "ref-store-load")
+                {
+                    HandleRefStoreLoad();
+                }
+                else if (msgType == "ref-store-save")
+                {
+                    HandleRefStoreSave(msg);
                 }
                 else if (msgType == "lang-changed")
                 {

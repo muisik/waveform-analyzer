@@ -23,10 +23,14 @@ import { computeBlockResidual } from '../src/analysis/local-variation.js';
 import { CHANNEL_ROLES, SENSITIVITY_PRESETS } from '../src/analysis/events.js';
 import { createRecordingSession, computeEquivalentPosition } from '../src/model/recording.js';
 import {
+  getStrokeGroupId,
   buildReferenceProfileFromSession,
+  buildGroupAverageProfile,
   estimateStrokePosition,
   exportReferenceProfileJson,
-  parseImportedReferenceProfile
+  exportReferenceLibraryJson,
+  parseImportedReferenceProfile,
+  parseImportedReferenceEntries
 } from '../src/model/profiles.js';
 import {
   POSITION_RELIABILITY,
@@ -868,6 +872,7 @@ test('Named reference profile JSON export/import roundtrip & validation', () => 
   });
   const ref = buildReferenceProfileFromSession(sBase, { name: 'LIN-100 Healthy', strokeMm: 100 });
   assert.equal(ref.name, 'LIN-100 Healthy');
+  assert.equal(ref.strokeGroupId, 'g_0_300');
   const jsonText = exportReferenceProfileJson(ref);
   const parsed = parseImportedReferenceProfile(jsonText, 'Renamed Ref 100mm', 'en');
   assert.equal(parsed.name, 'Renamed Ref 100mm');
@@ -875,6 +880,41 @@ test('Named reference profile JSON export/import roundtrip & validation', () => 
   assert.ok(parsed.noiseStats && Math.abs(parsed.noiseStats.medianP90Mv - ref.noiseStats.medianP90Mv) < 1e-9);
   assert.throws(() => parseImportedReferenceProfile('{"foo":1}', '', 'en'), /channel baseline/);
   assert.throws(() => parseImportedReferenceProfile('{bad json', '', 'tr'), /Geçersiz referans JSON/);
+
+  // 4 stroke groups, mandatory Stroke check, batch JSON & JSONL import/export, and Group Average
+  assert.equal(getStrokeGroupId(30), 'g_0_300');
+  assert.equal(getStrokeGroupId(300), 'g_0_300');
+  assert.equal(getStrokeGroupId(325), 'g_301_500');
+  assert.equal(getStrokeGroupId(500), 'g_301_500');
+  assert.equal(getStrokeGroupId(550), 'g_501_1250');
+  assert.equal(getStrokeGroupId(1250), 'g_501_1250');
+  assert.equal(getStrokeGroupId(1500), 'g_1251_plus');
+
+  const sNoStroke = createRecordingSession(rec0);
+  assert.throws(() => buildReferenceProfileFromSession(sNoStroke, { requireStroke: true, lang: 'tr' }), /Strok/);
+
+  const ref2 = buildReferenceProfileFromSession(sNoStroke, { name: 'LIN-250 Healthy', strokeMm: 250, requireStroke: true });
+  const batchJson = exportReferenceLibraryJson([ref, ref2]);
+  const batchParsed = parseImportedReferenceEntries(batchJson, { requireName: true, requireStroke: true, lang: 'en' });
+  assert.equal(batchParsed.length, 2);
+  assert.equal(batchParsed[0].strokeGroupId, 'g_0_300');
+  assert.equal(batchParsed[1].strokeMm, 250);
+
+  // Batch JSONL import + mandatory name/stroke errors
+  const jsonl = `${JSON.stringify(ref)}\n${JSON.stringify(ref2)}`;
+  assert.equal(parseImportedReferenceEntries(jsonl, { requireName: true, requireStroke: true }).length, 2);
+  assert.throws(
+    () => parseImportedReferenceEntries(JSON.stringify([{ strokeMm: 100, noiseStats: ref.noiseStats }]), { requireName: true, requireStroke: true, lang: 'en' }),
+    /mandatory 'name'/
+  );
+  assert.throws(
+    () => parseImportedReferenceEntries(JSON.stringify([{ name: 'No Stroke', noiseStats: ref.noiseStats }]), { requireName: true, requireStroke: true, lang: 'en' }),
+    /mandatory positive 'strokeMm'/
+  );
+
+  const avgGroup = buildGroupAverageProfile('g_0_300', [ref, ref2], 'tr');
+  assert.ok(avgGroup && avgGroup.isGroupAverage && avgGroup.sourceCount === 2);
+  assert.equal(avgGroup.noiseStats.medianP90Mv, (ref.noiseStats.medianP90Mv + ref2.noiseStats.medianP90Mv) / 2);
 });
 
 test('Explicit toleranceMv threshold drives deterministic exceedance findings & suppresses below-threshold triggers', () => {

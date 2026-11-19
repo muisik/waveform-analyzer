@@ -208,13 +208,79 @@ function channelSummaryFromBaselines(channelIndex, base, role) {
 }
 
 /**
+ * Standard linear potentiometer stroke lengths (mm) and 4 stroke brackets.
+ */
+export const STANDARD_STROKES_MM = Object.freeze([
+  30, 50, 75, 100, 125, 130, 150, 175, 200, 225, 250, 275, 300,
+  325, 350, 375, 400, 450, 500, 550, 600, 650, 700, 750, 800, 850, 900, 1000, 1250
+]);
+
+export const STROKE_GROUPS = Object.freeze([
+  { id: 'g_0_300', minMm: 0, maxMm: 300, labelTr: '0 – 300 mm', labelEn: '0 – 300 mm' },
+  { id: 'g_301_500', minMm: 300, maxMm: 500, labelTr: '301 – 500 mm', labelEn: '301 – 500 mm' },
+  { id: 'g_501_1250', minMm: 500, maxMm: 1250, labelTr: '501 – 1250 mm', labelEn: '501 – 1250 mm' },
+  { id: 'g_1251_plus', minMm: 1250, maxMm: Infinity, labelTr: '1251+ mm (1250–2000+)', labelEn: '1251+ mm (1250–2000+)' }
+]);
+
+export function getStrokeGroupId(strokeMm) {
+  const s = Number(strokeMm);
+  if (!Number.isFinite(s) || s <= 0) return null;
+  if (s <= 300) return 'g_0_300';
+  if (s <= 500) return 'g_301_500';
+  if (s <= 1250) return 'g_501_1250';
+  return 'g_1251_plus';
+}
+
+export function getStrokeGroupMeta(strokeOrGroupId, lang = 'tr') {
+  const l = normalizeLang(lang);
+  const gid = typeof strokeOrGroupId === 'string' && STROKE_GROUPS.some(g => g.id === strokeOrGroupId)
+    ? strokeOrGroupId
+    : getStrokeGroupId(strokeOrGroupId);
+  const g = STROKE_GROUPS.find(x => x.id === gid) || null;
+  if (!g) return null;
+  return { ...g, label: l === 'en' ? g.labelEn : g.labelTr };
+}
+
+function medianNumList(arr) {
+  const nums = arr.filter(x => Number.isFinite(x)).sort((a, b) => a - b);
+  if (!nums.length) return null;
+  const mid = Math.floor(nums.length / 2);
+  return nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+}
+
+function aggregateChannelStatsList(list, fallbackRole) {
+  const valid = list.filter(s => s && typeof s === 'object');
+  if (!valid.length) return null;
+  const keys = ['stepMv', 'medianP90Mv', 'p95P90Mv', 'medianQuadP90Mv', 'p95QuadP90Mv', 'medianPpMv', 'p95PpMv', 'maxPpMv'];
+  const out = { channelIndex: valid[0].channelIndex ?? 0, role: valid[0].role || fallbackRole };
+  for (const k of keys) {
+    out[k] = medianNumList(valid.map(s => Number(s[k])).filter(v => Number.isFinite(v)));
+  }
+  return out;
+}
+
+/**
  * Build an extensible Healthy Reference Profile directly from a verified healthy RecordingSession.
- * Users can save verified reference measurements per family/stroke/resistance/test setup.
+ * Enforces mandatory positive strokeMm when meta.requireStroke is set.
  */
 export function buildReferenceProfileFromSession(session, meta = {}) {
+  const l = normalizeLang(meta.lang || 'tr');
   const rec = session.recording;
   const roles = session.effectiveRoles;
   const baselines = (session.candidateScan && session.candidateScan.channelBaselines) || [];
+
+  const rawStroke = meta.strokeMm !== undefined && meta.strokeMm !== null && meta.strokeMm !== ''
+    ? meta.strokeMm
+    : session.productConfig?.strokeMm;
+  const parsedStroke = Number(rawStroke);
+  const validStroke = Number.isFinite(parsedStroke) && parsedStroke > 0 ? parsedStroke : null;
+  if (meta.requireStroke && validStroke === null) {
+    throw new Error(
+      l === 'en'
+        ? 'Stroke length (mm) is required to save a healthy reference profile.'
+        : 'Sağlam referans profili kaydetmek için Strok (mm) değeri zorunludur.'
+    );
+  }
 
   let noiseStats = null;
   let wiperStats = null;
@@ -226,23 +292,80 @@ export function buildReferenceProfileFromSession(session, meta = {}) {
     else if (r === 'wiper') wiperStats = sum;
   }
 
+  const baseName = rec.name.replace(/\.[^.]+$/, '');
+  const cleanName = String(meta.name || '').trim() || `${baseName}${validStroke ? ' · ' + validStroke + ' mm' : ''}`.trim();
+  const suffix = Math.random().toString(36).slice(2, 6);
+
   return {
-    schemaVersion: 1,
-    id: meta.id || `ref_${rec.fingerprint}_${Date.now()}`,
-    name: meta.name || `${rec.name.replace(/\.[^.]+$/, '')}${meta.strokeMm ? ' · ' + meta.strokeMm + ' mm' : ''}`.trim(),
-    strokeMm: Number.isFinite(Number(meta.strokeMm)) ? Number(meta.strokeMm) : session.productConfig?.strokeMm || null,
+    schemaVersion: 2,
+    id: meta.id || `ref_${rec.fingerprint}_${Date.now()}_${suffix}`,
+    name: cleanName,
+    strokeMm: validStroke,
+    strokeGroupId: validStroke ? getStrokeGroupId(validStroke) : null,
     fullScaleV: Number.isFinite(Number(meta.fullScaleV)) ? Number(meta.fullScaleV) : session.productConfig?.fullScaleV || null,
     testProfile: meta.testProfile || 'Standart 50 ms/div, DC/Noise kontrol',
     sourceRecordingName: rec.name,
     sourceFingerprint: rec.fingerprint,
-    createdAt: new Date().toISOString(),
+    createdAt: meta.createdAt || new Date().toISOString(),
     noiseStats,
     wiperStats
   };
 }
 
 /**
- * Serialize a Healthy Reference Profile to portable JSON for archiving/sharing across benches.
+ * Compute an averaged composite reference profile across multiple saved profiles in a stroke group.
+ */
+export function buildGroupAverageProfile(groupId, groupProfiles = [], lang = 'tr') {
+  const l = normalizeLang(lang);
+  const meta = STROKE_GROUPS.find(g => g.id === groupId);
+  const valid = (Array.isArray(groupProfiles) ? groupProfiles : []).filter(p => p && (p.noiseStats || p.wiperStats));
+  if (!meta || !valid.length) return null;
+  const repStroke = medianNumList(valid.map(p => Number(p.strokeMm)));
+  const lbl = l === 'en' ? meta.labelEn : meta.labelTr;
+  return {
+    schemaVersion: 2,
+    id: `avg_${groupId}`,
+    isGroupAverage: true,
+    sourceCount: valid.length,
+    name: l === 'en' ? `${lbl} Group Average (${valid.length})` : `${lbl} Grup Ortalaması (${valid.length} kayıt)`,
+    strokeMm: repStroke,
+    strokeGroupId: groupId,
+    sourceRecordingName: valid.map(p => p.name).join(', '),
+    createdAt: valid[0].createdAt || new Date().toISOString(),
+    noiseStats: aggregateChannelStatsList(valid.map(p => p.noiseStats), 'noise'),
+    wiperStats: aggregateChannelStatsList(valid.map(p => p.wiperStats), 'wiper')
+  };
+}
+
+/**
+ * Normalize a stored profile entry loaded from disk JSON or localStorage.
+ */
+export function normalizeStoredReferenceProfile(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const hasStats = (raw.noiseStats && typeof raw.noiseStats === 'object') || (raw.wiperStats && typeof raw.wiperStats === 'object');
+  if (!hasStats) return null;
+  const s = Number(raw.strokeMm);
+  const validStroke = Number.isFinite(s) && s > 0 ? s : null;
+  const cleanName = String(raw.name || '').trim();
+  if (!cleanName || validStroke === null) return null;
+  return {
+    schemaVersion: 2,
+    id: String(raw.id || `ref_st_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+    name: cleanName,
+    strokeMm: validStroke,
+    strokeGroupId: getStrokeGroupId(validStroke),
+    fullScaleV: Number.isFinite(Number(raw.fullScaleV)) && Number(raw.fullScaleV) > 0 ? Number(raw.fullScaleV) : null,
+    testProfile: typeof raw.testProfile === 'string' ? raw.testProfile : '',
+    sourceRecordingName: typeof raw.sourceRecordingName === 'string' ? raw.sourceRecordingName : cleanName,
+    sourceFingerprint: typeof raw.sourceFingerprint === 'string' ? raw.sourceFingerprint : 'stored',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    noiseStats: raw.noiseStats || null,
+    wiperStats: raw.wiperStats || null
+  };
+}
+
+/**
+ * Serialize a single Healthy Reference Profile to portable JSON for archiving/sharing across benches.
  */
 export function exportReferenceProfileJson(profile) {
   if (!profile || typeof profile !== 'object') {
@@ -250,8 +373,10 @@ export function exportReferenceProfileJson(profile) {
   }
   return JSON.stringify(
     {
+      schemaVersion: 2,
       wfReferenceProfile: 1,
-      ...profile
+      ...profile,
+      strokeGroupId: profile.strokeGroupId || (profile.strokeMm ? getStrokeGroupId(profile.strokeMm) : null)
     },
     null,
     2
@@ -259,45 +384,145 @@ export function exportReferenceProfileJson(profile) {
 }
 
 /**
- * Validate and import a Healthy Reference Profile from exported JSON text.
+ * Serialize a batch of Healthy Reference Profiles into one portable JSON library.
  */
-export function parseImportedReferenceProfile(jsonText, overrideName = '', lang = 'tr') {
-  const l = normalizeLang(lang);
-  let parsed;
+export function exportReferenceLibraryJson(profiles = []) {
+  const valid = (Array.isArray(profiles) ? profiles : [])
+    .filter(p => p && typeof p === 'object' && !p.isGroupAverage && (p.noiseStats || p.wiperStats));
+  return JSON.stringify(
+    {
+      schemaVersion: 2,
+      wfReferenceLibrary: 1,
+      exportedAt: new Date().toISOString(),
+      count: valid.length,
+      profiles: valid.map(p => ({
+        ...p,
+        strokeGroupId: p.strokeGroupId || (p.strokeMm ? getStrokeGroupId(p.strokeMm) : null)
+      }))
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Validate and import single or batch reference entries from JSON or JSONL text.
+ * Supports single object, `{ profiles: [...] }`, raw JSON array, or line-delimited JSONL.
+ */
+export function parseImportedReferenceEntries(rawText, opts = {}) {
+  const l = normalizeLang(opts.lang || 'tr');
+  const requireStroke = opts.requireStroke !== false;
+  const requireName = opts.requireName !== false;
+  const text = String(rawText || '').trim();
+  if (!text) {
+    throw new Error(l === 'en' ? 'Reference file is empty.' : 'Referans dosyası boş.');
+  }
+
+  let items = null;
   try {
-    parsed = JSON.parse(String(jsonText || ''));
-  } catch (err) {
-    throw new Error(l === 'en' ? `Invalid reference JSON file: ${err.message}` : `Geçersiz referans JSON dosyası: ${err.message}`);
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+      items = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      if (Array.isArray(parsed.profiles)) items = parsed.profiles;
+      else if (Array.isArray(parsed.referenceProfiles)) items = parsed.referenceProfiles;
+      else items = [parsed];
+    } else {
+      throw new Error(l === 'en' ? 'Reference JSON must be an object or array.' : 'Referans JSON bir nesne veya dizi olmalıdır.');
+    }
+  } catch (jsonErr) {
+    // Support newline-delimited JSONL if multi-line JSON objects were supplied
+    const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (lines.length > 1 && lines.every(ln => ln.startsWith('{'))) {
+      try {
+        items = lines.map(ln => JSON.parse(ln));
+      } catch (jsonlErr) {
+        throw new Error(
+          l === 'en' ? `Invalid reference JSON/JSONL file: ${jsonlErr.message}` : `Geçersiz referans JSON/JSONL dosyası: ${jsonlErr.message}`
+        );
+      }
+    } else {
+      throw new Error(
+        l === 'en' ? `Invalid reference JSON file: ${jsonErr.message}` : `Geçersiz referans JSON dosyası: ${jsonErr.message}`
+      );
+    }
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(l === 'en' ? 'Reference JSON must be an object.' : 'Referans JSON bir nesne olmalıdır.');
+
+  if (!items || !items.length) {
+    throw new Error(l === 'en' ? 'No reference entries found in JSON.' : 'JSON içinde referans kaydı bulunamadı.');
   }
-  const hasStats =
-    (parsed.noiseStats && typeof parsed.noiseStats === 'object') ||
-    (parsed.wiperStats && typeof parsed.wiperStats === 'object');
-  if (!hasStats) {
-    throw new Error(
-      l === 'en'
-        ? 'Reference profile JSON does not contain channel baseline statistics (noiseStats / wiperStats).'
-        : 'Referans profili JSON içinde kanal referans istatistikleri (noiseStats / wiperStats) bulunamadı.'
-    );
+
+  const normalized = [];
+  for (let i = 0; i < items.length; i++) {
+    const entry = items[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(l === 'en' ? `Invalid entry #${i + 1} in reference file.` : `Referans dosyasındaki #${i + 1} numaralı kayıt geçersiz.`);
+    }
+    const hasStats =
+      (entry.noiseStats && typeof entry.noiseStats === 'object') ||
+      (entry.wiperStats && typeof entry.wiperStats === 'object');
+    if (!hasStats) {
+      throw new Error(
+        l === 'en'
+          ? 'Reference profile JSON does not contain channel baseline statistics (noiseStats / wiperStats).'
+          : 'Referans profili JSON içinde kanal referans istatistikleri (noiseStats / wiperStats) bulunamadı.'
+      );
+    }
+
+    const override = i === 0 && opts.overrideName ? String(opts.overrideName).trim() : '';
+    const rawName = String(override || entry.name || '').trim();
+    if (requireName && !rawName) {
+      throw new Error(
+        l === 'en'
+          ? `Entry #${i + 1} is missing mandatory 'name' field.`
+          : `#${i + 1} numaralı kayıtta zorunlu 'name' (Ad) alanı eksik.`
+      );
+    }
+
+    const rawStroke = entry.strokeMm !== undefined && entry.strokeMm !== null && entry.strokeMm !== ''
+      ? entry.strokeMm
+      : opts.fallbackStrokeMm;
+    const strokeNum = Number(rawStroke);
+    const validStroke = Number.isFinite(strokeNum) && strokeNum > 0 ? strokeNum : null;
+    if (requireStroke && validStroke === null) {
+      throw new Error(
+        l === 'en'
+          ? `Entry #${i + 1} ("${rawName || 'unnamed'}") is missing mandatory positive 'strokeMm' (Stroke mm).`
+          : `#${i + 1} numaralı kayıtta ("${rawName || 'adsız'}") zorunlu pozitif 'strokeMm' (Strok mm) değeri eksik.`
+      );
+    }
+
+    const fsNum = Number(entry.fullScaleV);
+    normalized.push({
+      schemaVersion: 2,
+      id: `ref_imp_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      name: rawName || (l === 'en' ? 'Imported Reference' : 'İçe Aktarılan Referans'),
+      strokeMm: validStroke,
+      strokeGroupId: validStroke ? getStrokeGroupId(validStroke) : null,
+      fullScaleV: Number.isFinite(fsNum) && fsNum > 0 ? fsNum : null,
+      testProfile: typeof entry.testProfile === 'string' ? entry.testProfile : '',
+      sourceRecordingName: typeof entry.sourceRecordingName === 'string' ? entry.sourceRecordingName : (rawName || 'imported.json'),
+      sourceFingerprint: typeof entry.sourceFingerprint === 'string' ? entry.sourceFingerprint : 'imported',
+      createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
+      noiseStats: entry.noiseStats || null,
+      wiperStats: entry.wiperStats || null
+    });
   }
-  const cleanName = String(overrideName || parsed.name || '').trim() || (l === 'en' ? 'Imported Reference' : 'İçe Aktarılan Referans');
-  const strokeNum = Number(parsed.strokeMm);
-  const fsNum = Number(parsed.fullScaleV);
-  return {
-    schemaVersion: 1,
-    id: `ref_imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    name: cleanName,
-    strokeMm: Number.isFinite(strokeNum) && strokeNum > 0 ? strokeNum : null,
-    fullScaleV: Number.isFinite(fsNum) && fsNum > 0 ? fsNum : null,
-    testProfile: typeof parsed.testProfile === 'string' ? parsed.testProfile : '',
-    sourceRecordingName: typeof parsed.sourceRecordingName === 'string' ? parsed.sourceRecordingName : cleanName,
-    sourceFingerprint: typeof parsed.sourceFingerprint === 'string' ? parsed.sourceFingerprint : 'imported',
-    createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
-    noiseStats: parsed.noiseStats || null,
-    wiperStats: parsed.wiperStats || null
-  };
+  return normalized;
+}
+
+/**
+ * Validate and import a single Healthy Reference Profile from exported JSON text.
+ */
+export function parseImportedReferenceProfile(jsonText, overrideName = '', lang = 'tr', opts = {}) {
+  const list = parseImportedReferenceEntries(jsonText, {
+    overrideName,
+    lang,
+    requireStroke: opts.requireStroke ?? false,
+    requireName: opts.requireName ?? false,
+    fallbackStrokeMm: opts.fallbackStrokeMm
+  });
+  return list[0];
 }
 
 /**

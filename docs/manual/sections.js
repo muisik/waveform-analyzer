@@ -295,7 +295,7 @@ export const MANUAL_SECTIONS = [
         {
           type: 'list',
           items: [
-            { label: 'Otomatik Gözlenen Aralık ve Strok Konumu', desc: 'Strok (mm) ikincil çubukta girildiğinde doğrudan mm, girilmediğinde gözlenen alt–üst gerilim aralığı üzerinden % konum hesaplanır; özel Vmin/Vmax girmek gerekmez (kısmi strok kayıtlarında geçici aralık olduğu belirtilir). "⚙ Ayarlar" üzerinden yalnızca Kanal Rolleri ve Sağlam Referans Profilleri (Ekle / İçe Aktar / Yeniden Adlandır / Dışa Aktar / Sil) yönetilir.' },
+            { label: 'Otomatik Gözlenen Aralık ve Strok Konumu', desc: 'Strok (mm) ikincil çubukta girildiğinde doğrudan mm, girilmediğinde gözlenen alt–üst gerilim aralığı üzerinden % konum hesaplanır; özel Vmin/Vmax girmek gerekmez (kısmi strok kayıtlarında geçici aralık olduğu belirtilir). "Ayarlar → 2. Sağlam Referans Profilleri" bölümünde zorunlu Strok (mm) ile kaydedilen veya toplu JSON/JSONL olarak içe aktarılan referanslar 4 strok akordiyonuna (0–300, 301–500, 501–1250, 1251+ mm) ayrılarak masaüstünde yerel JSON deposunda kalıcı saklanır; her satırdan yeniden adlandırma, dışa aktarma, silme veya grup ortalaması seçimi yapılabilir.' },
             { label: 'Yalnızca Cetvel Çıkışı', desc: 'Konum ve eşdeğer mm hesaplaması yalnızca Position Output (Cetvel Çıkışı) kanalına uygulanır; Noise Monitor kanalına kesinlikle uygulanmaz.' },
             { label: 'Kabul Sınırı Politikası', desc: 'Strok uzunluğuna göre doğrulanmış saha karakteristikleri toplanana kadar sabit formüllerle otomatik noise kabul limitleri üretilmez. Ürün profilleri doğrulanmış sağlam ve arızalı referans kayıtlarından kademeli olarak geliştirilecektir.' }
           ]
@@ -314,7 +314,7 @@ export const MANUAL_SECTIONS = [
         {
           type: 'list',
           items: [
-            { label: 'Auto Observed Span & Stroke Position', desc: 'When Stroke (mm) is entered on the subbar, positions display directly in mm; otherwise observed min–max voltage computes % automatically without manual Vmin/Vmax fields. "⚙ Settings" contains Channel Roles and Healthy Reference Profiles (Save / Import / Rename / Export / Delete).' },
+            { label: 'Auto Observed Span & Stroke Position', desc: 'When Stroke (mm) is entered on the subbar, positions display directly in mm; otherwise observed min–max voltage computes % automatically without manual Vmin/Vmax fields. Inside "Settings → 2. Healthy Reference Profiles", saving requires mandatory Stroke (mm) and groups profiles into 4 collapsible stroke accordions (0–300, 301–500, 501–1250, 1251+ mm) persisted to local JSON storage with batch JSON/JSONL import/export, group median averages, and per-row Rename / Export / Delete actions.' },
             { label: 'Position Output Only', desc: 'Apply stroke position and equivalent mm strictly to the Position Output channel — NEVER convert Noise Monitor voltage into position error.' },
             { label: 'No Unverified Fixed Limits', desc: 'Fixed pass/fail noise thresholds are not fabricated from stroke length without field evidence; product profiles are built extensibly from verified healthy and faulty reference captures.' }
           ]

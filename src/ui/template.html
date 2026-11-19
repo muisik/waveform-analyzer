@@ -462,27 +462,30 @@
         <!-- Grup 2: Sağlam Referans Profilleri (Katman B) -->
         <fieldset class="settings-group">
           <legend data-i18n="grpRefLegend">2. Sağlam Referans Profilleri (Katman B)</legend>
-          <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:8px"></div>
+          <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:6px"></div>
 
-          <div class="settings-grid" style="margin-top:4px;padding-top:8px;border-top:1px solid #e2e8f0">
-            <label><span data-i18n="refProfNameLabel">Yeni / Seçili Profil Adı</span>
+          <div class="ref-form-row">
+            <label style="flex:1;min-width:190px"><span data-i18n="refProfNameLabel">Referans Adı</span>
               <input id="refProfileNameInput" type="text" placeholder="Örn: LIN-100 Sağlam">
             </label>
-            <label><span data-i18n="refProfLabel">Sağlam Referans Profili</span>
-              <select id="refProfileSelect">
-                <option value="">— Seçili Referans Yok —</option>
-              </select>
+            <label style="width:170px"><span data-i18n="refProfStrokeLabel">Strok (mm · Zorunlu) *</span>
+              <input id="refProfileStrokeInput" type="number" step="any" min="1" list="strokeSuggestions" placeholder="mm (Zorunlu)">
             </label>
+            <datalist id="strokeSuggestions"></datalist>
+            <span id="refStrokeGroupPreview" class="badge badge-muted ref-group-preview">—</span>
           </div>
+
           <div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">
-            <button id="createRefProfileBtn" class="sm" type="button" data-i18n="createRefBtn">➕ Aktif Kaydı Kaydet</button>
-            <button id="importRefProfileBtn" class="sm" type="button" data-i18n="importRefBtn">📂 Dosyadan İçe Aktar</button>
-            <input id="importRefFileInput" type="file" accept=".json,.JSON,.REC,.rec,.CSV,.csv" style="display:none">
-            <button id="renameRefProfileBtn" class="sm" type="button" data-i18n="renameRefBtn">✏ Yeniden Adlandır</button>
-            <button id="exportRefProfileBtn" class="sm" type="button" data-i18n="exportRefBtn">💾 Dışa Aktar (.json)</button>
-            <button id="deleteRefProfileBtn" class="sm" type="button" data-i18n="deleteRefBtn">🗑 Sil</button>
+            <button id="createRefProfileBtn" class="sm primary" type="button" data-i18n="createRefBtn">➕ Aktif Kaydı Kaydet</button>
+            <button id="importRefProfileBtn" class="sm" type="button" data-i18n="importRefBtn">📂 Toplu / Tekli İçe Aktar (.json / .rec)</button>
+            <input id="importRefFileInput" type="file" accept=".json,.JSON,.jsonl,.JSONL,.REC,.rec,.CSV,.csv" style="display:none">
+            <button id="exportAllRefProfilesBtn" class="sm" type="button" data-i18n="exportAllRefBtn">💾 Toplu JSON Dışa Aktar</button>
           </div>
-          <div id="refProfileDetail" class="hint" style="margin-top:6px"></div>
+
+          <div id="refProfileFeedback" class="ref-feedback" role="status"></div>
+          <div id="refActiveBar" class="ref-active-bar"></div>
+          <div id="refAccordionsContainer" class="ref-accordions"></div>
+          <div id="refStorageFooter" class="hint" style="margin-top:6px;font-size:11px"></div>
         </fieldset>
       </div>
 

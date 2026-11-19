@@ -12,8 +12,10 @@ Verifies:
   8. Fixture-free `--no-fixtures` HTML build empty state & upload.
 """
 
+import json
 import pathlib
 import subprocess
+import tempfile
 import time
 from selenium import webdriver
 from selenium.webdriver.common.actions import interaction
@@ -559,19 +561,66 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "openSettingsBtn").click()
         time.sleep(0.15)
         assert driver.find_element(By.ID, "settingsModalBackdrop").is_displayed()
-        driver.find_element(By.ID, "refProfileNameInput").send_keys("Test 100mm Ref")
+
+        # Verify mandatory Stroke check blocks saving when Stroke is empty
+        driver.execute_script("document.getElementById('refProfileStrokeInput').value = '';")
         driver.find_element(By.ID, "createRefProfileBtn").click()
-        time.sleep(0.2)
-        sel_ref_txt = Select(driver.find_element(By.ID, "refProfileSelect")).first_selected_option.text
-        assert "Test 100mm Ref" in sel_ref_txt, f"Named reference profile not created/selected: {sel_ref_txt}"
-        driver.find_element(By.ID, "refProfileNameInput").send_keys("Renamed 100mm Ref")
-        driver.find_element(By.ID, "renameRefProfileBtn").click()
-        time.sleep(0.2)
-        renamed_txt = Select(driver.find_element(By.ID, "refProfileSelect")).first_selected_option.text
-        assert "Renamed 100mm Ref" in renamed_txt, f"Reference profile rename failed: {renamed_txt}"
-        assert driver.find_element(By.ID, "exportRefProfileBtn").is_enabled()
-        driver.find_element(By.ID, "deleteRefProfileBtn").click()
         time.sleep(0.15)
+        assert driver.execute_script("return document.getElementById('refProfileFeedback').classList.contains('is-error');"), "Saving reference without Stroke MUST fail"
+
+        # Save 100 mm & 250 mm healthy profiles into 0–300 mm accordion -> check Group Average, inline Rename, Export & Delete
+        driver.find_element(By.ID, "refProfileNameInput").send_keys("Test 100mm Ref")
+        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("100")
+        time.sleep(0.1)
+        assert "0 – 300 mm" in driver.find_element(By.ID, "refStrokeGroupPreview").text
+        driver.find_element(By.ID, "createRefProfileBtn").click()
+        time.sleep(0.25)
+        acc_text = driver.find_element(By.CSS_SELECTOR, "details.ref-accordion[data-group-id='g_0_300']").text
+        assert "Test 100mm Ref" in acc_text and "100 mm" in acc_text, f"Saved ref missing in 0-300 accordion: {acc_text}"
+
+        # Add a second profile (250 mm) -> Group Average row MUST appear!
+        driver.find_element(By.ID, "refProfileNameInput").send_keys("Test 250mm Ref")
+        stroke_ref = driver.find_element(By.ID, "refProfileStrokeInput")
+        stroke_ref.clear()
+        stroke_ref.send_keys("250")
+        driver.find_element(By.ID, "createRefProfileBtn").click()
+        time.sleep(0.25)
+        assert len(driver.find_elements(By.CSS_SELECTOR, "details.ref-accordion[data-group-id='g_0_300'] .ref-group-avg-row")) == 1, "Expected Group Average row when >=2 profiles exist in bracket"
+
+        # Test inline per-row Rename -> Export enabled -> Delete cleanup
+        driver.find_element(By.CSS_SELECTOR, "details.ref-accordion[data-group-id='g_0_300'] .ref-row-rename-btn").click()
+        time.sleep(0.1)
+        rename_inp = driver.find_element(By.CSS_SELECTOR, ".ref-inline-rename input")
+        rename_inp.clear()
+        rename_inp.send_keys("Renamed 250mm Ref")
+        rename_inp.send_keys(Keys.ENTER)
+        time.sleep(0.2)
+        assert "Renamed 250mm Ref" in driver.find_element(By.CSS_SELECTOR, "details.ref-accordion[data-group-id='g_0_300']").text
+        assert driver.find_element(By.ID, "exportAllRefProfilesBtn").is_enabled()
+
+        # Test automatic batch JSON import (requires name + strokeMm -> routes to 301-500 & 1251+ accordions)
+        batch_payload = {
+            "wfReferenceLibrary": 1,
+            "profiles": [
+                {"name": "Batch 400mm", "strokeMm": 400, "noiseStats": {"medianP90Mv": 120, "p95P90Mv": 180, "stepMv": 40}},
+                {"name": "Batch 1500mm", "strokeMm": 1500, "noiseStats": {"medianP90Mv": 135, "p95P90Mv": 210, "stepMv": 40}}
+            ]
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+            json.dump(batch_payload, tf)
+            batch_path = tf.name
+        try:
+            driver.find_element(By.ID, "importRefFileInput").send_keys(batch_path)
+            time.sleep(0.25)
+            assert "Batch 400mm" in driver.find_element(By.CSS_SELECTOR, "details.ref-accordion[data-group-id='g_301_500']").text
+            assert "Batch 1500mm" in driver.find_element(By.CSS_SELECTOR, "details.ref-accordion[data-group-id='g_1251_plus']").text
+        finally:
+            pathlib.Path(batch_path).unlink(missing_ok=True)
+
+        # Delete all test rows cleanly
+        while driver.find_elements(By.CSS_SELECTOR, "#refAccordionsContainer .ref-row-delete-btn"):
+            driver.find_elements(By.CSS_SELECTOR, "#refAccordionsContainer .ref-row-delete-btn")[0].click()
+            time.sleep(0.1)
         driver.find_element(By.ID, "settingsFactoryResetBtn").click()
         time.sleep(0.3)
         assert driver.find_element(By.ID, "scanModeSelect").get_attribute("value") == "balanced"

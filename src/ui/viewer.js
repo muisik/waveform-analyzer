@@ -21,9 +21,16 @@ import {
   SENSITIVITY_PRESETS
 } from '../analysis/events.js';
 import {
+  STANDARD_STROKES_MM,
+  STROKE_GROUPS,
+  getStrokeGroupId,
+  getStrokeGroupMeta,
   buildReferenceProfileFromSession,
+  buildGroupAverageProfile,
+  normalizeStoredReferenceProfile,
   exportReferenceProfileJson,
-  parseImportedReferenceProfile
+  exportReferenceLibraryJson,
+  parseImportedReferenceEntries
 } from '../model/profiles.js';
 import { locateByNominalX } from '../time/nominal-axis.js';
 import { createRecordingSession } from '../model/recording.js';
@@ -115,6 +122,11 @@ let pendingMarkTarget = null;
 let appLang = 'tr';
 let expandedDetailIds = new Set();
 let savedRefProfiles = [];
+let selectedRefProfileId = '';
+let openRefAccordionIds = new Set(['g_0_300']);
+let renamingRefId = null;
+let desktopRefStorePath = '';
+let desktopRefStoreReady = false;
 let suppressPlotClickUntil = 0;
 let helpController = null;
 let scaleApplyBusy = false;
@@ -342,6 +354,7 @@ function applyStaticUiTranslations(lang) {
   if ($('prodTolCh1Mv')) $('prodTolCh1Mv').placeholder = 'mV';
   if ($('prodTolCh2Mv')) $('prodTolCh2Mv').placeholder = 'mV';
   if ($('refProfileNameInput')) $('refProfileNameInput').placeholder = l === 'en' ? 'e.g., LIN-100 Healthy' : 'Örn: LIN-100 Sağlam';
+  if ($('refProfileStrokeInput')) $('refProfileStrokeInput').placeholder = l === 'en' ? 'mm (Required)' : 'mm (Zorunlu)';
   if ($('closeSettingsTopBtn')) $('closeSettingsTopBtn').title = l === 'en' ? 'Close settings (ESC)' : 'Ayarları kapat (ESC)';
   if ($('closeReportTopBtn')) $('closeReportTopBtn').title = l === 'en' ? 'Close (ESC)' : 'Kapat (ESC)';
 
@@ -409,6 +422,29 @@ function loadStoredSettings() {
   }
 }
 
+function resolveActiveReferenceProfile() {
+  if (!selectedRefProfileId) return null;
+  if (selectedRefProfileId.startsWith('avg_')) {
+    const gid = selectedRefProfileId.slice(4);
+    const list = savedRefProfiles.filter(p => (p.strokeGroupId || getStrokeGroupId(p.strokeMm)) === gid);
+    return buildGroupAverageProfile(gid, list, appLang);
+  }
+  return savedRefProfiles.find(p => p.id === selectedRefProfileId) || null;
+}
+
+function syncRefStoreToDesktopHost() {
+  if (!desktopRefStoreReady) return;
+  if (window.chrome && window.chrome.webview) {
+    try {
+      window.chrome.webview.postMessage({
+        type: 'ref-store-save',
+        selectedRefProfileId,
+        profiles: savedRefProfiles
+      });
+    } catch (_) {}
+  }
+}
+
 function persistSettings() {
   try {
     const payload = {
@@ -422,13 +458,14 @@ function persistSettings() {
       prodStrokeMm: parseOptionalPositiveNum(committedStrokeRaw),
       prodTolCh1Mv: parseOptionalPositiveNum(committedTolCh1Raw),
       prodTolCh2Mv: parseOptionalPositiveNum(committedTolCh2Raw),
-      selectedRefProfileId: $('refProfileSelect').value || '',
+      selectedRefProfileId: selectedRefProfileId || '',
       referenceProfiles: savedRefProfiles
     };
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
   } catch (_) {
     // Ignore storage quota / sandbox restrictions cleanly
   }
+  syncRefStoreToDesktopHost();
 }
 
 function applySettingsToDom(cfg) {
@@ -449,40 +486,365 @@ function applySettingsToDom(cfg) {
   committedTolCh1Raw = $('prodTolCh1Mv') ? $('prodTolCh1Mv').value.trim() : '';
   committedTolCh2Raw = $('prodTolCh2Mv') ? $('prodTolCh2Mv').value.trim() : '';
   syncProdConfirmButtons();
-  savedRefProfiles = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : [];
+  const incoming = Array.isArray(cfg.referenceProfiles) ? cfg.referenceProfiles : savedRefProfiles;
+  savedRefProfiles = incoming.map(normalizeStoredReferenceProfile).filter(Boolean);
+  selectedRefProfileId = cfg.selectedRefProfileId || '';
+  if (selectedRefProfileId && !resolveActiveReferenceProfile()) {
+    selectedRefProfileId = '';
+  }
   applyStaticUiTranslations(appLang);
   syncPlotOverlayUiButtons();
-  renderRefProfileOptions(cfg.selectedRefProfileId || '');
+  updateStrokeGroupPreview();
+  renderRefProfileLibrary();
 }
 
-function renderRefProfileOptions(selectedId = '') {
-  const sel = $('refProfileSelect');
-  sel.replaceChildren();
-  const noneOpt = document.createElement('option');
-  noneOpt.value = '';
-  noneOpt.textContent = appLang === 'en' ? '— No Reference Selected —' : '— Seçili Referans Yok —';
-  sel.append(noneOpt);
+function formatRefDateLabel(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString(localeTag(), {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
 
-  for (const prof of savedRefProfiles) {
-    const opt = document.createElement('option');
-    opt.value = prof.id;
-    opt.textContent = prof.strokeMm ? `${prof.name} (${prof.strokeMm} mm)` : prof.name;
-    sel.append(opt);
+function setRefFeedback(message = '', tone = '') {
+  const el = $('refProfileFeedback');
+  if (!el) return;
+  el.className = 'ref-feedback' + (tone ? ` is-${tone}` : '');
+  el.textContent = message || '';
+}
+
+function updateStrokeGroupPreview() {
+  const badge = $('refStrokeGroupPreview');
+  const inp = $('refProfileStrokeInput');
+  if (!badge || !inp) return;
+  const n = parseOptionalPositiveNum(inp.value);
+  const meta = n !== null ? getStrokeGroupMeta(n, appLang) : null;
+  if (!meta) {
+    badge.className = 'badge badge-muted ref-group-preview';
+    badge.textContent = appLang === 'en' ? 'Group: Stroke required' : 'Grup: Strok zorunlu';
+    return;
   }
-  sel.value = savedRefProfiles.some(p => p.id === selectedId) ? selectedId : '';
-  const activeProf = savedRefProfiles.find(p => p.id === sel.value) || null;
-  if ($('renameRefProfileBtn')) $('renameRefProfileBtn').disabled = !activeProf;
-  if ($('exportRefProfileBtn')) $('exportRefProfileBtn').disabled = !activeProf;
-  if ($('deleteRefProfileBtn')) $('deleteRefProfileBtn').disabled = !activeProf;
-  const noiseTxt =
-    activeProf && activeProf.noiseStats && Number.isFinite(activeProf.noiseStats.medianP90Mv)
-      ? ` · Noise med ${activeProf.noiseStats.medianP90Mv.toFixed(0)} mV`
-      : '';
-  $('refProfileDetail').textContent = activeProf
-    ? `${appLang === 'en' ? 'Source' : 'Kaynak'}: ${activeProf.sourceRecordingName}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${noiseTxt}`
-    : appLang === 'en'
-      ? 'Save the current healthy recording, or import a saved .json / .REC / .CSV reference file per stroke length.'
-      : 'Aktif sağlam kaydı isimlendirip kaydedin veya boy bazlı .json / .REC / .CSV referans dosyası içe aktarın.';
+  badge.className = 'badge badge-status ref-group-preview';
+  badge.textContent = `${appLang === 'en' ? 'Group' : 'Grup'}: ${meta.label}`;
+}
+
+function downloadSingleReferenceProfile(prof) {
+  if (!prof) return;
+  const slug = (prof.name || 'wf_reference')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64) || 'wf_reference';
+  const blob = new Blob([exportReferenceProfileJson(prof)], { type: 'application/json;charset=utf-8' });
+  triggerBlobDownload(blob, `${slug}.wfref.json`);
+}
+
+function renderRefProfileLibrary() {
+  const isEn = appLang === 'en';
+  const activeProf = resolveActiveReferenceProfile();
+  if (selectedRefProfileId && !activeProf) selectedRefProfileId = '';
+
+  const applySelection = async nextId => {
+    selectedRefProfileId = nextId === selectedRefProfileId ? '' : nextId;
+    renamingRefId = null;
+    renderRefProfileLibrary();
+    if (session) {
+      session.setReferenceProfile(resolveActiveReferenceProfile());
+      updateMetadataAndHeader();
+      renderFindingsTab();
+      await refreshPlotPreservingViewport();
+    }
+    persistSettings();
+  };
+
+  const activeBar = $('refActiveBar');
+  if (activeBar) {
+    activeBar.replaceChildren();
+    activeBar.className = 'ref-active-bar' + (activeProf ? ' has-active' : '');
+    const lbl = document.createElement('span');
+    if (activeProf) {
+      const grp = getStrokeGroupMeta(activeProf.strokeGroupId || activeProf.strokeMm, appLang);
+      const grpPart = grp ? ` · ${grp.label}` : '';
+      lbl.textContent = isEn
+        ? `✓ Active Reference (Layer B): ${activeProf.name}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${grpPart}`
+        : `✓ Aktif Referans (Katman B): ${activeProf.name}${activeProf.strokeMm ? ` · ${activeProf.strokeMm} mm` : ''}${grpPart}`;
+      const clrBtn = document.createElement('button');
+      clrBtn.id = 'clearActiveRefBtn';
+      clrBtn.type = 'button';
+      clrBtn.className = 'sm';
+      clrBtn.textContent = isEn ? '✕ Clear Selection' : '✕ Seçimi Kaldır';
+      clrBtn.onclick = () => void applySelection('');
+      activeBar.append(lbl, clrBtn);
+    } else {
+      lbl.className = 'hint';
+      lbl.style.margin = '0';
+      lbl.textContent = isEn
+        ? 'No healthy reference active — select a saved record or group average below to enable purple Layer B deviation checks.'
+        : 'Aktif sağlam referans seçili değil — mor referans sapması taraması (Katman B) için aşağıdan bir kayıt veya grup ortalaması seçin.';
+      activeBar.append(lbl);
+    }
+  }
+
+  if ($('exportAllRefProfilesBtn')) {
+    $('exportAllRefProfilesBtn').disabled = savedRefProfiles.length === 0;
+  }
+
+  const footer = $('refStorageFooter');
+  if (footer) {
+    footer.textContent = desktopRefStorePath
+      ? `${isEn ? 'Persistent Desktop JSON Archive' : 'Kalıcı Yerel JSON Deposu'}: ${desktopRefStorePath} (${savedRefProfiles.length} ${isEn ? 'records' : 'kayıt'})`
+      : `${isEn ? 'Browser Local Storage' : 'Tarayıcı Yerel Depolama'}: ${savedRefProfiles.length} ${isEn ? 'saved records (use Batch JSON Export to archive)' : 'kayıt (arşiv için Toplu JSON Dışa Aktar kullanın)'}`;
+  }
+
+  const container = $('refAccordionsContainer');
+  if (!container) return;
+  container.replaceChildren();
+
+  for (const grp of STROKE_GROUPS) {
+    const grpLabel = isEn ? grp.labelEn : grp.labelTr;
+    const list = savedRefProfiles
+      .filter(p => (p.strokeGroupId || getStrokeGroupId(p.strokeMm)) === grp.id)
+      .slice()
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    const details = document.createElement('details');
+    details.className = 'ref-accordion';
+    details.dataset.groupId = grp.id;
+    const hasActiveInGroup = Boolean(
+      activeProf && (activeProf.strokeGroupId || getStrokeGroupId(activeProf.strokeMm)) === grp.id
+    );
+    if (openRefAccordionIds.has(grp.id) || hasActiveInGroup) {
+      details.open = true;
+    }
+    details.addEventListener('toggle', () => {
+      if (details.open) openRefAccordionIds.add(grp.id);
+      else openRefAccordionIds.delete(grp.id);
+    });
+
+    const summary = document.createElement('summary');
+    summary.className = 'ref-accordion-header';
+    const leftSum = document.createElement('span');
+    leftSum.className = 'ref-acc-left';
+    const arrow = document.createElement('span');
+    arrow.className = 'ref-acc-arrow';
+    arrow.textContent = '▶';
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = grpLabel;
+    leftSum.append(arrow, titleSpan);
+
+    const rightSum = document.createElement('span');
+    rightSum.className = 'row';
+    rightSum.style.gap = '6px';
+    if (hasActiveInGroup) {
+      const actTag = document.createElement('span');
+      actTag.className = 'badge badge-ref';
+      actTag.textContent = isEn ? 'Active' : 'Aktif';
+      rightSum.append(actTag);
+    }
+    const cntBadge = document.createElement('span');
+    cntBadge.className = list.length > 0 ? 'badge badge-status' : 'badge badge-muted';
+    cntBadge.textContent = isEn
+      ? `${list.length} ${list.length === 1 ? 'record' : 'records'}`
+      : `${list.length} kayıt`;
+    rightSum.append(cntBadge);
+    summary.append(leftSum, rightSum);
+
+    const body = document.createElement('div');
+    body.className = 'ref-accordion-body';
+
+    if (list.length === 0) {
+      const emptyDiv = document.createElement('div');
+      emptyDiv.className = 'hint';
+      emptyDiv.style.padding = '8px 10px';
+      emptyDiv.style.margin = '0';
+      emptyDiv.textContent = isEn
+        ? 'No saved references in this stroke bracket yet.'
+        : 'Bu strok aralığında henüz kayıtlı referans yok.';
+      body.append(emptyDiv);
+    } else {
+      if (list.length >= 2) {
+        const avgProf = buildGroupAverageProfile(grp.id, list, appLang);
+        if (avgProf) {
+          const avgRow = document.createElement('div');
+          const isAvgAct = selectedRefProfileId === avgProf.id;
+          avgRow.className = 'ref-item-row ref-group-avg-row' + (isAvgAct ? ' is-active' : '');
+          const avgInfo = document.createElement('div');
+          avgInfo.className = 'ref-item-info';
+          avgInfo.onclick = () => void applySelection(avgProf.id);
+
+          const topLine = document.createElement('div');
+          topLine.className = 'ref-item-top';
+          const mark = document.createElement('span');
+          mark.textContent = isAvgAct ? '●' : '○';
+          mark.style.color = isAvgAct ? '#6d28d9' : '#64748b';
+          const nm = document.createElement('strong');
+          nm.textContent = `📊 ${avgProf.name}`;
+          topLine.append(mark, nm);
+
+          const metaLine = document.createElement('div');
+          metaLine.className = 'ref-item-meta';
+          const nMed = avgProf.noiseStats?.medianP90Mv?.toFixed(0) ?? '—';
+          const nP95 = avgProf.noiseStats?.p95P90Mv?.toFixed(0) ?? '—';
+          const wMed = avgProf.wiperStats?.medianQuadP90Mv?.toFixed(0) ?? '—';
+          metaLine.textContent = isEn
+            ? `Median baseline across ${list.length} records · Noise med ${nMed} / P95 ${nP95} mV · Wiper med ${wMed} mV`
+            : `${list.length} kaydın ortak medyanı · Noise med ${nMed} / P95 ${nP95} mV · Cetvel med ${wMed} mV`;
+          avgInfo.append(topLine, metaLine);
+
+          const avgActBtn = document.createElement('button');
+          avgActBtn.type = 'button';
+          avgActBtn.className = 'sm' + (isAvgAct ? ' active-mode' : '');
+          avgActBtn.textContent = isAvgAct ? (isEn ? 'Active' : 'Aktif') : (isEn ? 'Use Avg' : 'Ortalamayı Kullan');
+          avgActBtn.onclick = () => void applySelection(avgProf.id);
+          avgRow.append(avgInfo, avgActBtn);
+          body.append(avgRow);
+        }
+      }
+
+      for (const prof of list) {
+        const isAct = selectedRefProfileId === prof.id;
+        const row = document.createElement('div');
+        row.className = 'ref-item-row' + (isAct ? ' is-active' : '');
+        row.dataset.refId = prof.id;
+
+        const info = document.createElement('div');
+        info.className = 'ref-item-info';
+        if (renamingRefId !== prof.id) {
+          info.title = isEn ? 'Click to activate/deactivate this reference' : 'Bu referansı seçmek/kaldırmak için tıklayın';
+          info.onclick = () => void applySelection(prof.id);
+        }
+
+        const topLine = document.createElement('div');
+        topLine.className = 'ref-item-top';
+        const dot = document.createElement('span');
+        dot.textContent = isAct ? '●' : '○';
+        dot.style.color = isAct ? '#6d28d9' : '#64748b';
+        topLine.append(dot);
+
+        if (renamingRefId === prof.id) {
+          const inlineWrap = document.createElement('span');
+          inlineWrap.className = 'ref-inline-rename';
+          const editInp = document.createElement('input');
+          editInp.type = 'text';
+          editInp.value = prof.name;
+          const commitRename = () => {
+            const next = editInp.value.trim();
+            if (!next) {
+              editInp.focus();
+              return;
+            }
+            prof.name = next;
+            renamingRefId = null;
+            renderRefProfileLibrary();
+            if (session && selectedRefProfileId === prof.id) {
+              session.setReferenceProfile(prof);
+              updateMetadataAndHeader();
+              renderFindingsTab();
+              void refreshPlotPreservingViewport();
+            }
+            persistSettings();
+          };
+          const okBtn = document.createElement('button');
+          okBtn.type = 'button';
+          okBtn.className = 'sm primary';
+          okBtn.textContent = '✓';
+          okBtn.onclick = e => { e.stopPropagation(); commitRename(); };
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'sm';
+          cancelBtn.textContent = '✕';
+          cancelBtn.onclick = e => { e.stopPropagation(); renamingRefId = null; renderRefProfileLibrary(); };
+          editInp.addEventListener('click', e => e.stopPropagation());
+          editInp.addEventListener('keydown', e => {
+            if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+            else if (e.key === 'Escape') { e.preventDefault(); renamingRefId = null; renderRefProfileLibrary(); }
+          });
+          inlineWrap.append(editInp, okBtn, cancelBtn);
+          topLine.append(inlineWrap);
+          requestAnimationFrame(() => editInp.focus());
+        } else {
+          const nameStrong = document.createElement('strong');
+          nameStrong.textContent = prof.name;
+          topLine.append(nameStrong);
+        }
+
+        const strokeBadge = document.createElement('span');
+        strokeBadge.className = 'badge badge-muted';
+        strokeBadge.textContent = `${prof.strokeMm} mm`;
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'hint';
+        dateSpan.style.margin = '0';
+        dateSpan.style.fontSize = '11px';
+        dateSpan.textContent = formatRefDateLabel(prof.createdAt);
+        topLine.append(strokeBadge, dateSpan);
+
+        const metaLine = document.createElement('div');
+        metaLine.className = 'ref-item-meta';
+        const nMed = prof.noiseStats?.medianP90Mv !== undefined && prof.noiseStats?.medianP90Mv !== null ? prof.noiseStats.medianP90Mv.toFixed(0) : '—';
+        const nP95 = prof.noiseStats?.p95P90Mv !== undefined && prof.noiseStats?.p95P90Mv !== null ? prof.noiseStats.p95P90Mv.toFixed(0) : '—';
+        const wMed = prof.wiperStats?.medianQuadP90Mv !== undefined && prof.wiperStats?.medianQuadP90Mv !== null ? prof.wiperStats.medianQuadP90Mv.toFixed(0) : '—';
+        const srcText = prof.sourceRecordingName ? ` · ${prof.sourceRecordingName}` : '';
+        metaLine.textContent = `Noise med ${nMed} / P95 ${nP95} mV · ${isEn ? 'Wiper med' : 'Cetvel med'} ${wMed} mV${srcText}`;
+
+        info.append(topLine, metaLine);
+
+        const actions = document.createElement('div');
+        actions.className = 'ref-item-actions';
+
+        const renBtn = document.createElement('button');
+        renBtn.type = 'button';
+        renBtn.className = 'sm ref-row-rename-btn';
+        renBtn.textContent = isEn ? 'Rename' : 'Adlandır';
+        renBtn.title = isEn ? 'Rename reference' : 'Referansı yeniden adlandır';
+        renBtn.onclick = e => {
+          e.stopPropagation();
+          renamingRefId = prof.id;
+          renderRefProfileLibrary();
+        };
+
+        const expBtn = document.createElement('button');
+        expBtn.type = 'button';
+        expBtn.className = 'sm ref-row-export-btn';
+        expBtn.textContent = isEn ? 'Export' : 'Dışa Aktar';
+        expBtn.title = isEn ? 'Export JSON' : 'JSON Dışa Aktar';
+        expBtn.onclick = e => {
+          e.stopPropagation();
+          downloadSingleReferenceProfile(prof);
+        };
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'sm ref-row-delete-btn';
+        delBtn.textContent = isEn ? 'Delete' : 'Sil';
+        delBtn.title = isEn ? 'Delete reference' : 'Referansı sil';
+        delBtn.onclick = async e => {
+          e.stopPropagation();
+          savedRefProfiles = savedRefProfiles.filter(x => x.id !== prof.id);
+          if (renamingRefId === prof.id) renamingRefId = null;
+          if (selectedRefProfileId === prof.id) selectedRefProfileId = '';
+          renderRefProfileLibrary();
+          if (session) {
+            session.setReferenceProfile(resolveActiveReferenceProfile());
+            updateMetadataAndHeader();
+            renderFindingsTab();
+            await refreshPlotPreservingViewport();
+          }
+          persistSettings();
+        };
+
+        actions.append(renBtn, expBtn, delBtn);
+        row.append(info, actions);
+        body.append(row);
+      }
+    }
+
+    details.append(summary, body);
+    container.append(details);
+  }
 }
 
 async function decompressBase64Gzip(b64) {
@@ -3283,7 +3645,7 @@ async function loadRecording(recording) {
     companion = await getSampleFrame1Companion();
   }
 
-  const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
+  const activeRef = resolveActiveReferenceProfile();
 
   if ($('reportSerialInput')) {
     $('reportSerialInput').value = recording.name.replace(/\.[^.]+$/, '');
@@ -3400,7 +3762,7 @@ export async function initApp() {
     appLang = normalized;
     applyStaticUiTranslations(appLang);
     syncProdConfirmButtons();
-    renderRefProfileOptions($('refProfileSelect') ? $('refProfileSelect').value : '');
+    renderRefProfileLibrary();
     if (helpController) {
       helpController.setLanguage(appLang);
     }
@@ -3476,6 +3838,13 @@ export async function initApp() {
   // Settings Modal Open / Save / Factory Reset / Close (Preserves Viewport)
   const backdrop = $('settingsModalBackdrop');
   const openSettings = () => {
+    setRefFeedback('');
+    renamingRefId = null;
+    if ($('refProfileStrokeInput') && !$('refProfileStrokeInput').value && committedStrokeRaw) {
+      $('refProfileStrokeInput').value = committedStrokeRaw;
+    }
+    updateStrokeGroupPreview();
+    renderRefProfileLibrary();
     backdrop.classList.add('open');
     backdrop.setAttribute('aria-hidden', 'false');
     document.body.classList.add('modal-open');
@@ -3501,7 +3870,7 @@ export async function initApp() {
       session.setChannelRole(1, r2 === 'auto' ? null : r2);
 
       session.setProductConfig(getCurrentProductConfigFromDom());
-      const activeRef = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
+      const activeRef = resolveActiveReferenceProfile();
       session.setReferenceProfile(activeRef);
       session.updateScannerOptions(getCurrentScannerOptionsFromDom());
 
@@ -3521,16 +3890,17 @@ export async function initApp() {
   };
 
   $('settingsFactoryResetBtn').onclick = async () => {
+    const keepRefs = savedRefProfiles.slice();
     try {
       localStorage.removeItem(SETTINGS_STORAGE_KEY);
     } catch (_) {}
-    applySettingsToDom(FACTORY_DEFAULTS);
+    applySettingsToDom({ ...FACTORY_DEFAULTS, referenceProfiles: keepRefs });
     if (session) {
       $('roleCh1').value = 'auto';
       $('roleCh2').value = 'auto';
       await applyAllSettingsFromModal();
     }
-    await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, syncHelp: true, force: true });
+    await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, force: true });
   };
 
   // Topbar Product / Stroke / Tolerance Live Controls
@@ -3614,25 +3984,61 @@ export async function initApp() {
     }
   });
 
-  // Named Healthy Reference Profile Manager (Create / Import JSON|REC|CSV / Export / Delete)
+  // Populate standard stroke suggestions datalist
+  const strokeDatalist = $('strokeSuggestions');
+  if (strokeDatalist) {
+    strokeDatalist.replaceChildren();
+    for (const sMm of STANDARD_STROKES_MM) {
+      const opt = document.createElement('option');
+      opt.value = String(sMm);
+      strokeDatalist.append(opt);
+    }
+  }
+  if ($('refProfileStrokeInput')) {
+    $('refProfileStrokeInput').addEventListener('input', updateStrokeGroupPreview);
+    $('refProfileStrokeInput').addEventListener('change', updateStrokeGroupPreview);
+  }
+
+  // Healthy Reference Profile Library (Mandatory Stroke, 4 Stroke Accordions, Batch JSON/JSONL Import & Export)
   $('createRefProfileBtn').onclick = async () => {
     if (!session) return;
-    const cfg = getCurrentProductConfigFromDom();
-    const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
-    const prof = buildReferenceProfileFromSession(session, {
-      ...cfg,
-      name: customName || undefined
-    });
-    savedRefProfiles.push(prof);
-    if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
-    renderRefProfileOptions(prof.id);
-    session.setReferenceProfile(prof);
-    persistSettings();
-    renderFindingsTab();
-    updateMetadataAndHeader();
+    try {
+      setRefFeedback('');
+      const cfg = getCurrentProductConfigFromDom();
+      const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
+      const rawStrokeInp = $('refProfileStrokeInput') ? $('refProfileStrokeInput').value.trim() : '';
+      const explicitStroke = parseOptionalPositiveNum(rawStrokeInp) ?? cfg.strokeMm;
+      const prof = buildReferenceProfileFromSession(session, {
+        ...cfg,
+        strokeMm: explicitStroke,
+        requireStroke: true,
+        lang: appLang,
+        name: customName || undefined
+      });
+      savedRefProfiles.push(prof);
+      selectedRefProfileId = prof.id;
+      if (prof.strokeGroupId) openRefAccordionIds.add(prof.strokeGroupId);
+      if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
+      renderRefProfileLibrary();
+      session.setReferenceProfile(prof);
+      persistSettings();
+      renderFindingsTab();
+      updateMetadataAndHeader();
+      await refreshPlotPreservingViewport();
+      setRefFeedback(
+        appLang === 'en'
+          ? `Saved "${prof.name}" (${prof.strokeMm} mm) to group ${getStrokeGroupMeta(prof.strokeMm, 'en')?.label}.`
+          : `"${prof.name}" (${prof.strokeMm} mm) kaydedildi → Grup: ${getStrokeGroupMeta(prof.strokeMm, 'tr')?.label}.`,
+        'ok'
+      );
+    } catch (err) {
+      setRefFeedback(err.message || String(err), 'error');
+      if ($('refProfileStrokeInput')) $('refProfileStrokeInput').focus();
+    }
   };
 
   $('importRefProfileBtn').onclick = () => {
+    setRefFeedback('');
     if ($('importRefFileInput')) $('importRefFileInput').click();
   };
 
@@ -3640,111 +4046,92 @@ export async function initApp() {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     try {
+      setRefFeedback('');
       $('err').textContent = '';
       const customName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
-      let prof = null;
-      if (/\.json$/i.test(f.name)) {
-        prof = parseImportedReferenceProfile(await f.text(), customName, appLang);
+      const formStroke = parseOptionalPositiveNum($('refProfileStrokeInput') ? $('refProfileStrokeInput').value : '');
+      const fallbackStroke = formStroke ?? parseOptionalPositiveNum(committedStrokeRaw);
+      let importedList = [];
+
+      if (/\.(json|jsonl)$/i.test(f.name)) {
+        importedList = parseImportedReferenceEntries(await f.text(), {
+          overrideName: customName,
+          requireName: true,
+          requireStroke: true,
+          lang: appLang
+        });
       } else if (/\.rec$/i.test(f.name) || /\.csv$/i.test(f.name)) {
+        if (fallbackStroke === null) {
+          throw new Error(
+            appLang === 'en'
+              ? 'Enter Stroke (mm) above before importing a .REC / .CSV recording as a healthy reference.'
+              : 'Bir .REC / .CSV dosyasını referans olarak içe aktarmadan önce yukarıdan Strok (mm) girin.'
+          );
+        }
         const isRec = /\.rec$/i.test(f.name);
         const rec = isRec
           ? parseREC(await f.arrayBuffer(), f.name, { isDemo: false })
           : parseCSV(await f.text(), f.name, { isDemo: false });
-        const cfg = getCurrentProductConfigFromDom();
+        const cfg = { ...getCurrentProductConfigFromDom(), strokeMm: fallbackStroke };
         const tmpSession = createRecordingSession(rec, {
           blockSize: FIXED_BLOCK_SIZE,
           scannerOptions: getCurrentScannerOptionsFromDom(),
           productConfig: cfg,
           lang: appLang
         });
-        prof = buildReferenceProfileFromSession(tmpSession, {
-          ...cfg,
-          name: customName || undefined
-        });
+        importedList = [
+          buildReferenceProfileFromSession(tmpSession, {
+            ...cfg,
+            strokeMm: fallbackStroke,
+            requireStroke: true,
+            lang: appLang,
+            name: customName || undefined
+          })
+        ];
       } else {
         throw new Error(
           appLang === 'en'
-            ? `Unsupported reference file ("${f.name}"). Use .json, .REC, or .CSV.`
-            : `Desteklenmeyen referans dosyası ("${f.name}"). Yalnızca .json, .REC veya .CSV seçin.`
+            ? `Unsupported reference file ("${f.name}"). Use .json, .jsonl, .REC, or .CSV.`
+            : `Desteklenmeyen referans dosyası ("${f.name}"). Yalnızca .json, .jsonl, .REC veya .CSV seçin.`
         );
       }
-      savedRefProfiles.push(prof);
+
+      for (const item of importedList) {
+        savedRefProfiles.push(item);
+        if (item.strokeGroupId) openRefAccordionIds.add(item.strokeGroupId);
+      }
+      const lastAdded = importedList[importedList.length - 1];
+      if (lastAdded) selectedRefProfileId = lastAdded.id;
       if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
-      renderRefProfileOptions(prof.id);
-      if (session) {
-        session.setReferenceProfile(prof);
+      renderRefProfileLibrary();
+      if (session && lastAdded) {
+        session.setReferenceProfile(lastAdded);
         updateMetadataAndHeader();
         renderFindingsTab();
         await refreshPlotPreservingViewport();
       }
       persistSettings();
+      setRefFeedback(
+        appLang === 'en'
+          ? `Imported and stored ${importedList.length} reference profile(s) automatically.`
+          : `${importedList.length} referans profili otomatik olarak gruplandırılıp kaydedildi.`,
+        'ok'
+      );
     } catch (err) {
-      $('err').textContent = err.message || String(err);
+      setRefFeedback(err.message || String(err), 'error');
     } finally {
       e.target.value = '';
     }
   };
 
-  if ($('renameRefProfileBtn')) {
-    $('renameRefProfileBtn').onclick = () => {
-      const selId = $('refProfileSelect').value;
-      const prof = savedRefProfiles.find(p => p.id === selId);
-      if (!prof) return;
-      const nextName = $('refProfileNameInput') ? $('refProfileNameInput').value.trim() : '';
-      if (!nextName) {
-        if ($('refProfileNameInput')) $('refProfileNameInput').focus();
-        return;
-      }
-      prof.name = nextName;
-      if ($('refProfileNameInput')) $('refProfileNameInput').value = '';
-      renderRefProfileOptions(prof.id);
-      if (session) {
-        session.setReferenceProfile(prof);
-        updateMetadataAndHeader();
-        renderFindingsTab();
-        void refreshPlotPreservingViewport();
-      }
-      persistSettings();
+  if ($('exportAllRefProfilesBtn')) {
+    $('exportAllRefProfilesBtn').onclick = () => {
+      if (!savedRefProfiles.length) return;
+      const blob = new Blob([exportReferenceLibraryJson(savedRefProfiles)], { type: 'application/json;charset=utf-8' });
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerBlobDownload(blob, `wf_referans_kutuphanesi_${stamp}.json`);
     };
   }
-
-  $('exportRefProfileBtn').onclick = () => {
-    const selId = $('refProfileSelect').value;
-    const prof = savedRefProfiles.find(p => p.id === selId);
-    if (!prof) return;
-    const slug = (prof.name || 'wf_reference')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 64) || 'wf_reference';
-    const blob = new Blob([exportReferenceProfileJson(prof)], { type: 'application/json;charset=utf-8' });
-    triggerBlobDownload(blob, `${slug}.wfref.json`);
-  };
-
-  $('deleteRefProfileBtn').onclick = async () => {
-    const selId = $('refProfileSelect').value;
-    if (!selId) return;
-    savedRefProfiles = savedRefProfiles.filter(p => p.id !== selId);
-    renderRefProfileOptions('');
-    if (session) {
-      session.setReferenceProfile(null);
-      updateMetadataAndHeader();
-      renderFindingsTab();
-      await refreshPlotPreservingViewport();
-    }
-    persistSettings();
-  };
-
-  $('refProfileSelect').onchange = async () => {
-    renderRefProfileOptions($('refProfileSelect').value);
-    if (session) {
-      const prof = savedRefProfiles.find(p => p.id === $('refProfileSelect').value) || null;
-      session.setReferenceProfile(prof);
-      updateMetadataAndHeader();
-      renderFindingsTab();
-      await refreshPlotPreservingViewport();
-    }
-    persistSettings();
-  };
 
   // Subbar Auto Sensitivity Selector (Hassas / Dengeli / Yüksek Eşik; selecting clears manual Tol limits)
   $('scanModeSelect').onchange = async () => {
@@ -4550,8 +4937,32 @@ export async function initApp() {
     window.chrome.webview.addEventListener('message', async event => {
       try {
         const msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
-        if (msg && msg.type === 'open-file') {
+        if (!msg) return;
+        if (msg.type === 'open-file') {
           await handleWebMessageFile(msg);
+        } else if (msg.type === 'ref-store-loaded') {
+          desktopRefStoreReady = true;
+          desktopRefStorePath = msg.path || '';
+          const diskProfiles = Array.isArray(msg.profiles)
+            ? msg.profiles.map(normalizeStoredReferenceProfile).filter(Boolean)
+            : [];
+          if (diskProfiles.length > 0) {
+            savedRefProfiles = diskProfiles;
+            selectedRefProfileId = typeof msg.selectedRefProfileId === 'string' ? msg.selectedRefProfileId : '';
+            if (selectedRefProfileId && !resolveActiveReferenceProfile()) {
+              selectedRefProfileId = '';
+            }
+          } else if (savedRefProfiles.length > 0) {
+            syncRefStoreToDesktopHost();
+          }
+          renderRefProfileLibrary();
+          if (session) {
+            const active = resolveActiveReferenceProfile();
+            session.setReferenceProfile(active);
+            updateMetadataAndHeader();
+            renderFindingsTab();
+            await refreshPlotPreservingViewport();
+          }
         }
       } catch (err) {
         $('err').textContent =

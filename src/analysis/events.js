@@ -1664,13 +1664,7 @@ export function scanInspectionCandidates(
     }));
 
   // Reference Profile Localized Deviations (Katman B zones rendered distinctly as reference class)
-  const refZones = detectReferenceDeviationZones(
-    blockMetrics,
-    normalizedRoles,
-    referenceProfile,
-    recording.fingerprint,
-    channelBaselines
-  );
+  const refZones = detectReferenceDeviationZones(blockMetrics, normalizedRoles, referenceProfile);
   const referenceFindings = refZones.map(rz => {
     const c = rz.channelIndex;
     const otherC = 1 - c;
@@ -1838,7 +1832,7 @@ export function scanInspectionCandidates(
     .slice(0, opts.topBlocksCount);
 
   // Layer A / B / C Independent Evaluation Summary (Section 6)
-  const layerBMeta = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig, lang, recording.fingerprint);
+  const layerBMeta = evaluateAgainstReferenceProfile(channelBaselines, normalizedRoles, referenceProfile, productConfig, lang);
   const ch1TolMv = prodTolMvByCh[0];
   const ch2TolMv = prodTolMvByCh[1];
   const ch1AutoMv = channelBaselines[0] ? channelBaselines[0].autoThresholdMv : null;

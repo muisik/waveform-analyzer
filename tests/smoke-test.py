@@ -952,8 +952,11 @@ def run_prod_html_smoke_test():
         assert stroke_check["type"] == "text" and not stroke_check["hasList"] and not stroke_check["datalistExists"] and stroke_check["val"] == "", f"Stroke input check failed: {stroke_check}"
         driver.find_element(By.ID, "refProfileNameInput").clear()
         driver.find_element(By.ID, "refProfileNameInput").send_keys("LIN-100-Saglam")
-        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400abc")
-        assert driver.find_element(By.ID, "refProfileStrokeInput").get_attribute("value") == "400", "Stroke input must accept digits only"
+        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400,5.2abc")
+        assert driver.find_element(By.ID, "refProfileStrokeInput").get_attribute("value") == "4005", "Stroke input must reject commas/dots/letters and keep max 4 digits"
+        driver.find_element(By.ID, "refProfileStrokeInput").clear()
+        driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400,abc")
+        assert driver.find_element(By.ID, "refProfileStrokeInput").get_attribute("value") == "400", "Stroke input must accept integer digits only"
         driver.find_element(By.ID, "createRefProfileBtn").click()
         time.sleep(0.25)
         fb_save = driver.find_element(By.ID, "refProfileFeedback")

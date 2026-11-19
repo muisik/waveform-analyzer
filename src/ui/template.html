@@ -115,7 +115,7 @@
 
         <span class="ctrl-inline-light inline-set-wrap" data-i18n-title="strokeQuickTitle" title="Etkin ölçüm stroku L (mm) — değiştirdikten sonra Set veya Enter ile uygulayın">
           <span data-i18n="prodQuickLabel">Strok:</span>
-          <input id="prodStrokeMm" class="compact-top-num no-spin" type="text" inputmode="decimal" placeholder="mm">
+          <input id="prodStrokeMm" class="compact-top-num no-spin" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="mm">
           <button id="confirmStrokeBtn" class="tiny-set-btn" type="button" data-state="empty" title="Değer yazıp Set veya Enter ile uygulayın">
             <span class="set-main">↵</span><span class="set-hover">↵</span>
           </button>
@@ -470,7 +470,7 @@
               <input id="refProfileNameInput" type="text" placeholder="Örn: LIN-100 Sağlam">
             </label>
             <label style="width:170px"><span data-i18n="refProfStrokeLabel">Strok (mm · Zorunlu) *</span>
-              <input id="refProfileStrokeInput" type="text" inputmode="decimal" autocomplete="off" placeholder="mm (Zorunlu)">
+              <input id="refProfileStrokeInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="mm (Zorunlu)">
             </label>
             <span id="refStrokeGroupPreview" class="badge badge-muted ref-group-preview">—</span>
           </div>
@@ -492,7 +492,7 @@
                 <input id="refPendingNameInput" type="text" placeholder="Örn: LIN-400 Sağlam #1">
               </label>
               <label style="width:170px"><span data-i18n="refPendingStrokeLabel">Strok (mm · Zorunlu) *</span>
-                <input id="refPendingStrokeInput" type="text" inputmode="decimal" autocomplete="off" placeholder="mm (Zorunlu)">
+                <input id="refPendingStrokeInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="mm (Zorunlu)">
               </label>
               <span id="refPendingGroupPreview" class="badge badge-muted ref-group-preview">—</span>
             </div>

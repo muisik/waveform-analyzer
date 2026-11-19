@@ -4105,8 +4105,19 @@ export async function initApp() {
     }
   };
 
-  $('prodStrokeMm').addEventListener('input', syncProdConfirmButtons);
-  $('prodStrokeMm').addEventListener('change', syncProdConfirmButtons);
+  const sanitizeNumericStrokeInput = inp => {
+    if (!inp) return;
+    const clean = String(inp.value || '').replace(/\D+/g, '').slice(0, 4);
+    if (clean !== inp.value) inp.value = clean;
+  };
+  $('prodStrokeMm').addEventListener('input', () => {
+    sanitizeNumericStrokeInput($('prodStrokeMm'));
+    syncProdConfirmButtons();
+  });
+  $('prodStrokeMm').addEventListener('change', () => {
+    sanitizeNumericStrokeInput($('prodStrokeMm'));
+    syncProdConfirmButtons();
+  });
   $('prodTolCh1Mv').addEventListener('input', syncProdConfirmButtons);
   $('prodTolCh1Mv').addEventListener('change', syncProdConfirmButtons);
   $('prodTolCh2Mv').addEventListener('input', syncProdConfirmButtons);
@@ -4133,21 +4144,6 @@ export async function initApp() {
     }
   });
 
-  const sanitizeNumericStrokeInput = inp => {
-    if (!inp) return;
-    const raw = String(inp.value || '').replace(/,/g, '.');
-    let clean = '';
-    let seenDot = false;
-    for (const ch of raw) {
-      if (ch >= '0' && ch <= '9') {
-        clean += ch;
-      } else if (ch === '.' && !seenDot) {
-        seenDot = true;
-        clean += '.';
-      }
-    }
-    if (clean !== inp.value) inp.value = clean;
-  };
   if ($('refProfileStrokeInput')) {
     $('refProfileStrokeInput').addEventListener('input', () => {
       sanitizeNumericStrokeInput($('refProfileStrokeInput'));

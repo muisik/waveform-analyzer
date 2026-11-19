@@ -567,39 +567,12 @@ export function parseImportedReferenceProfile(jsonText, overrideName = '', lang 
 /**
  * Evaluate Layer B (Comparison against selected Verified Healthy Reference Profile).
  */
-export function isExactSelfReferenceMatch(referenceProfile, channelBaselines, effectiveRoles, recordingFingerprint) {
-  if (!referenceProfile || referenceProfile.isGroupAverage || !recordingFingerprint) return false;
-  if (!referenceProfile.sourceFingerprint || referenceProfile.sourceFingerprint !== recordingFingerprint) return false;
-  let checked = 0;
-  for (let c = 0; c < 2; c++) {
-    const role = effectiveRoles[c];
-    const base = channelBaselines && channelBaselines[c];
-    const refStats =
-      role === 'noise' || role === 'reference'
-        ? referenceProfile.noiseStats
-        : role === 'wiper'
-          ? referenceProfile.wiperStats
-          : null;
-    if (!base || !refStats) continue;
-    const curMed = role === 'wiper' ? base.medianQuadP90Mv : (base.medianRawP90Mv ?? base.medianP90Mv);
-    const refMed = role === 'wiper' ? refStats.medianQuadP90Mv : (refStats.medianRawP90Mv ?? refStats.medianP90Mv);
-    const curP95 = role === 'wiper' ? base.p95QuadP90Mv : (base.p95RawP90Mv ?? base.p95P90Mv);
-    const refP95 = role === 'wiper' ? refStats.p95QuadP90Mv : (refStats.p95RawP90Mv ?? refStats.p95P90Mv);
-    if (Math.abs((curMed || 0) - (refMed || 0)) > 0.5 || Math.abs((curP95 || 0) - (refP95 || 0)) > 0.5) {
-      return false;
-    }
-    checked++;
-  }
-  return checked > 0;
-}
-
 export function evaluateAgainstReferenceProfile(
   channelBaselines,
   effectiveRoles,
   referenceProfile,
   productConfig,
-  lang = 'tr',
-  recordingFingerprint = null
+  lang = 'tr'
 ) {
   const l = normalizeLang(lang);
   const strokeMm = Number(productConfig && productConfig.strokeMm);
@@ -622,13 +595,6 @@ export function evaluateAgainstReferenceProfile(
     };
   }
 
-  const isExactSelfRef = isExactSelfReferenceMatch(
-    referenceProfile,
-    channelBaselines,
-    effectiveRoles,
-    recordingFingerprint
-  );
-
   const comparisons = [];
   for (let c = 0; c < 2; c++) {
     const role = effectiveRoles[c];
@@ -650,24 +616,22 @@ export function evaluateAgainstReferenceProfile(
 
     const effRefMed = Math.max(refMed || 0, refStats.stepMv ? refStats.stepMv * 0.8 : 20, 15);
     const effRefP95 = Math.max(refP95 || 0, effRefMed * 1.2);
-    const ratioMed = isExactSelfRef ? 1.0 : currentMed / effRefMed;
-    const ratioP95 = isExactSelfRef ? 1.0 : currentP95 / effRefP95;
+    const ratioMed = currentMed / effRefMed;
+    const ratioP95 = currentP95 / effRefP95;
     const scaleMismatch =
-      !isExactSelfRef && refStats.stepMv && base.typicalStepMv && Math.abs(refStats.stepMv - base.typicalStepMv) > 1e-6;
+      refStats.stepMv && base.typicalStepMv && Math.abs(refStats.stepMv - base.typicalStepMv) > 1e-6;
 
     let state = 'within_reference';
     let elevReason = null;
     let stateLabel = l === 'en' ? 'Matches reference band' : 'Referans bandıyla uyumlu';
-    if (!isExactSelfRef) {
-      if (ratioP95 >= 1.8 && currentP95 - effRefP95 >= 40) {
-        state = 'elevated_vs_reference';
-        elevReason = 'p95';
-        stateLabel = l === 'en' ? `${ratioP95.toFixed(2)}× above ref P95` : `Referans P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
-      } else if (ratioMed >= 1.5 && currentMed - effRefMed >= 30) {
-        state = 'elevated_vs_reference';
-        elevReason = 'med';
-        stateLabel = l === 'en' ? `${ratioMed.toFixed(2)}× above ref median` : `Referans medyanının ${ratioMed.toFixed(2)}× üzerinde`;
-      }
+    if (ratioP95 >= 1.8 && currentP95 - effRefP95 >= 40) {
+      state = 'elevated_vs_reference';
+      elevReason = 'p95';
+      stateLabel = l === 'en' ? `${ratioP95.toFixed(2)}× above ref P95` : `Referans P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
+    } else if (ratioMed >= 1.5 && currentMed - effRefMed >= 30) {
+      state = 'elevated_vs_reference';
+      elevReason = 'med';
+      stateLabel = l === 'en' ? `${ratioMed.toFixed(2)}× above ref median` : `Referans medyanının ${ratioMed.toFixed(2)}× üzerinde`;
     }
 
     comparisons.push({
@@ -720,24 +684,8 @@ export function evaluateAgainstReferenceProfile(
  * Detect localized contiguous block zones exceeding a selected healthy reference profile.
  * Merges consecutive exceeding blocks strictly inside the same frame.
  */
-export function detectReferenceDeviationZones(
-  blockMetrics,
-  effectiveRoles,
-  referenceProfile,
-  recordingFingerprint = null,
-  channelBaselines = null
-) {
+export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, referenceProfile) {
   if (!referenceProfile || !Array.isArray(blockMetrics)) return [];
-  if (
-    channelBaselines
-      ? isExactSelfReferenceMatch(referenceProfile, channelBaselines, effectiveRoles, recordingFingerprint)
-      : (!referenceProfile.isGroupAverage &&
-          recordingFingerprint &&
-          referenceProfile.sourceFingerprint &&
-          referenceProfile.sourceFingerprint === recordingFingerprint)
-  ) {
-    return [];
-  }
   const zones = [];
 
   for (let c = 0; c < 2; c++) {

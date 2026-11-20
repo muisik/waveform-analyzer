@@ -2,6 +2,21 @@
 
 Zero-dependency, 100% offline dual-channel oscilloscope waveform viewer, adaptive stability analyzer, and technical PDF report generator for Windows desktop (`.exe`) and standalone HTML.
 
+## Supported & Tested Formats
+
+- **Tested & Verified:**
+  - **UNI-T `.REC`** binary multi-frame recordings (verified on UNI-T UTD2152S-E 4,208,032-byte layout — raw uint8 ADC codes, uint64 timestamps, per-frame `V/div` & offset, `validFrameCount` stale-slot protection).
+  - **`.CSV`** physical-unit (`V` / `mV`) oscilloscope exports (cross-checked within `≤ 1e-9 V`).
+- **Not Yet Tested — Next Phase:**
+  - **Hantek oscilloscopes** (e.g. Hantek DSO4072C / DSO4000 series) have **NOT been tested yet**. Capturing real Hantek samples, verifying headers/scaling, and adding a dedicated Hantek parser module is the next scheduled development phase (`TASK-0014`).
+
+## Ready-to-Try Synthetic Samples (`samples/`)
+
+The [`samples/`](samples/) directory contains **10 ready-to-open synthetic `.REC` recordings** spanning all 4 stroke brackets (`100 mm`, `250 mm`, `400 mm`, `750 mm`, `1500 mm`), including clean baseline references, repeated contact noise clusters, sharp spikes, wiper dropout steps, DC noise shifts, mid-recording `1 → 2 V/div` scale switches, ADC rail clipping, and trailing stale slots.
+
+- Stored **only in the GitHub repository** for convenient interactive testing — **never embedded** into standalone HTML or `--no-fixtures` production EXE builds.
+- See [`samples/README.md`](samples/README.md) for the full 10-file guide and suggested reference-comparison / report workflow.
+
 ## Key Features
 
 - **100% Offline Single-File Distribution:**

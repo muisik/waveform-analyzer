@@ -149,6 +149,18 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
   4. Optional dual-channel A/B quadrature 90-degree phase-offset and direction-reversal integrity check when both channels are assigned as Pulse Encoder A/B.
   5. Dedicated synthetic square-wave & quadrature encoder regression fixtures in `tests/run-tests.js`.
 
+## TASK-0014 — Test and add verified Hantek oscilloscope file format support
+- Status: proposed
+- Related: REQ-0001, RISK-0001
+- Last updated: 2026-11-20
+
+### Context and planned scope
+- Current verified intake covers UNI-T `.REC` binary recordings and `.CSV` physical-unit files; Hantek oscilloscopes (e.g., DSO4072C / DSO4000 series) have not been tested yet and are explicitly marked unverified in `README.md` and `docs/manual/oscilloscopes.js`.
+- Next phase steps once real Hantek captures are available:
+  1. Reverse-engineer and verify exact file headers, delimiters, voltage/timebase scaling, and single-channel vs simultaneous dual-channel export semantics.
+  2. Never assume time alignment across separate A/B capture runs (`docs/manual/oscilloscopes.js` invariant).
+  3. Implement dedicated parser module under `src/io/` with strict negative tests and update `docs/manual/oscilloscopes.js` + `README.md`.
+
 ## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
 - Status: completed
 - Related: DEC-0007, REQ-0004, REQ-0006

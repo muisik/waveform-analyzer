@@ -829,3 +829,52 @@ export function analyzeQuadratureAB({ recording, windows, pulseResults, flagFram
 
   return { ...quadSummary, findings };
 }
+
+// ContextRail: TASK-0018
+// Invariant: A/B cursor pulse counting strictly counts hysteresis-validated intra-frame rising edges within [xA, xB] and flags multi-frame gaps honestly.
+export function countPulseEdgesInRange(windows, frameLengths, pulseFrameRises, xA, xB) {
+  if (!windows || !windows.length || !pulseFrameRises) {
+    return { counts: [null, null], activeChannels: [], framesSpanned: 0, crossesFrameGap: false };
+  }
+  const minX = Math.min(xA, xB);
+  const maxX = Math.max(xA, xB);
+  const eps = 1e-12;
+  const counts = [
+    Array.isArray(pulseFrameRises[0]) ? 0 : null,
+    Array.isArray(pulseFrameRises[1]) ? 0 : null
+  ];
+  let framesSpanned = 0;
+
+  for (let fi = 0; fi < windows.length; fi++) {
+    const w = windows[fi];
+    if (!w) continue;
+    if (maxX > minX ? (w.end <= minX + eps || w.start >= maxX - eps) : (w.end < minX - eps || w.start > maxX + eps)) {
+      continue;
+    }
+    framesSpanned++;
+    const n = frameLengths[fi] || 0;
+    if (n <= 0) continue;
+    for (let c = 0; c < 2; c++) {
+      if (counts[c] === null) continue;
+      const rises = pulseFrameRises[c][fi];
+      if (!rises || !rises.length) continue;
+      for (let i = 0; i < rises.length; i++) {
+        const edgeX = w.start + (w.span * rises[i]) / n;
+        if (edgeX >= minX - eps && edgeX <= maxX + eps) {
+          counts[c]++;
+        }
+      }
+    }
+  }
+
+  const activeChannels = [];
+  if (counts[0] !== null) activeChannels.push(0);
+  if (counts[1] !== null) activeChannels.push(1);
+
+  return {
+    counts,
+    activeChannels,
+    framesSpanned,
+    crossesFrameGap: framesSpanned > 1
+  };
+}

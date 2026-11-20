@@ -28,13 +28,30 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
   - Never modifies source files, never fabricates ADC codes for CSVs, and never interpolates across frame boundaries.
 - **Adaptive Multi-Scale Analog & Digital Square Wave / Pulse Encoder Analysis:**
   - Supports **Auto Suggest**, **DC / Noise Monitor** (`Sabit / Gürültü Kanalı`), **Position / Motion Output** (`Konum / Hareket Çıkışı`), **Square Wave / Pulse Encoder** (`Kare Dalga / Enkoder`), and **Generic Signal** (`Genel Sinyal`).
+  - Subbar **`Mod: Analog ↔ Mod: Enkoder`** (`Mode: Analog ↔ Encoder`) toggle auto-switches on load and adapts default navigation (Analog: proportional X/Y wheel + 2D box drag + dual `Alt Grafik: Dalgalanma ↔ Sıçrama`; Encoder: horizontal X-only wheel + full-height horizontal time-strip drag + single `Alt Grafik: Plato (mV)` with unlocked `Ctrl+Wheel`, `Auto Y`, `V/div` up to `10 V/div`, and middle-drag pan).
   - Analog profiles run independent per-channel CH1/CH2 auto baselines, strictly monotonic explicit `CH1 Tol / CH2 Tol (mV)` thresholds, intra-frame event clustering, and pure-math Layer B healthy reference comparison across 4 collapsible stroke brackets persisted locally in JSON.
   - Digital **Square Wave / Pulse Encoder** profile detects missing pulses, narrow glitches/bounce, duty-cycle drift, edge-excluded plateau ringing/overshoot, stuck/dead frames, and dual-channel Quadrature A/B 90° phase mismatches without firing false spikes on legitimate 5 V / 24 V switching edges.
   - Non-verdict engineering policy: software never issues automated pass/fail decisions, never converts DC / Noise Monitor or Pulse Encoder voltage to `mm`, and leaves unmeasured stroke spans gray.
 - **Adaptive Dark/Light Brand Theme & Selectable Vector A4 PDF Reports:**
-  - **Settings → 3. Brand & Report Theme:** Configure optional Company Name, frameless PNG/SVG logo (with height slider, companion name option for square/round logos, automatic subtle thin alpha-following outer contour so same-color logos stay visible, and optional contrast backing), and Dark/Light Header & Report Theme color with WCAG automatic text/control contrast.
-  - **Auto-Fill Report Builder:** Automatically populates prioritized findings, reference deviations, and manual marks for review/editing, then generates continuous-flow **selectable/copyable UTF-8 vector A4 PDFs** natively via WebView2 `PrintToPdfAsync` (desktop EXE) or `window.print()` (browser).
+  - **Settings → 1. Brand & Report Theme:** Configure optional Company Name (always paired alongside `Waveform Analyzer`), frameless PNG/SVG logo (with height slider, companion name option for square/round logos, automatic subtle thin alpha-following outer contour so same-color logos stay visible, and optional contrast backing), and Dark/Light Header & Report Theme color via built-in offline HSV/HEX/EyeDropper + WinForms ColorDialog picker with WCAG automatic text/control contrast.
+  - **Auto-Fill Report Builder:** Automatically populates prioritized findings, reference deviations, and manual marks for review/editing, then generates paginated continuous-flow **selectable/copyable UTF-8 vector A4 PDFs** (`Page X / Y`) natively via WebView2 `PrintToPdfAsync` (desktop EXE) or `window.print()` (browser).
 - **Full Bilingual TR / EN Support:** Topbar Globe+Flag switcher updates all tabs, axes, findings, reports, and the integrated offline User Manual (`docs/manual/`) live without resetting viewport zoom.
+
+## What It Does & What It Cannot Do (Scope & Boundaries)
+
+### What Waveform Analyzer Does (In Scope)
+- **Offline Multi-Frame & Single-Capture Inspection:** Opens UNI-T `.REC` (up to 1,000 frames / 3.2M values) and physical-unit `.CSV` captures completely offline without altering source files or fabricating ADC codes.
+- **Analog Stability & Reference Comparison:** Quantifies intra-frame local fluctuation (`P5–P95` and peak-to-peak `P-P`), isolates spikes, contact dropouts, noise bursts, DC shifts, and ADC saturation while ignoring smooth direction reversals, maps Position / Motion Output findings onto approximate `%` / `mm` stroke regions, and flags deviations against saved healthy references.
+- **Digital Square Wave / Pulse Encoder Diagnostics (Intra-Frame):** Automatically detects 5 V TTL / 24 V HTL pulse trains, counts observed pulses per channel for A vs B comparison (including exact A–B cursor span pulse counting), checks dual-channel 90° A/B quadrature order, and isolates missing pulses, narrow glitches, duty-cycle drift, edge-excluded plateau ringing/overshoot, and stuck/dead frames.
+- **Traceable Technical Documentation:** Exports high-DPI PNG/1-page evidence sheets, raw/annotation CSVs, and selectable vector A4 PDF reports with frame/sample traceability (`K<frame> #<sample>`).
+
+### What Waveform Analyzer Cannot Do (Physical & Scope Limits)
+- **Cannot stitch `.REC` frames into gap-free continuous time:** UNI-T `.REC` is a segmented frame recorder (`1,600` samples/frame), not a continuous streaming logger. On fast timebases (e.g., encoder sweeps), inter-frame hardware dead time means pulses between frames are physically absent from the file; on slow timebases (e.g., `50 ms/div`), frames overlap (`~103 ms`) with coarse timestamps where blind cropping or periodic cross-correlation risks artificial spikes or shifted encoder pulses. **For guaranteed gap-free continuous time, capture a single deep-memory `.CSV` (or use a USB streaming oscilloscope / logic analyzer).**
+- **Observed pulse count is NOT physical total PPR / revolutions:** Displayed pulse totals reflect only pulses inside captured frames (useful for comparing CH1 A against CH2 B). Catalog `PPR` / `RPM` verification, Z-index channel correlation, and frequency-domain FFT jitter spectra are not implemented.
+- **No automated QA Pass/Fail verdicts:** Flagged anomalies are prioritized engineering review candidates — never automated warranty or production pass/fail decisions (report assessment always starts at `Not evaluated` / `Değerlendirme yapılmadı`).
+- **Not a mechanical linearity machine & no cross-role `mm` fabrication:** Equivalent `mm` fluctuation is an approximate linear voltage scaling on Position / Motion Output only — never absolute mechanical linearity and never computed from DC / Noise Monitor or Pulse Encoder channels. Unmeasured stroke spans stay gray and are never assumed healthy.
+- **No true frequency (Hz) or velocity (mm/s) across `.REC` frame gaps:** Nominal axis spans (`0.5 s/frame`) represent frame sequence rather than verified continuous physical acquisition time.
+- **Unverified oscilloscope families & live USB acquisition:** Does not connect directly to oscilloscopes over USB; **Hantek (DSO4072C / DSO4000)** captures remain unverified pending real sample files (`TASK-0014`).
 
 ## Quick Start & Build
 
@@ -46,7 +63,7 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
 ### Commands
 
 ```bash
-# Canonical verification (32 unit/regression/pulse/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
+# Canonical verification (34 unit/regression/pulse/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
 node scripts/verify.mjs
 
 # Build full offline HTML & single-file desktop EXE (with synthetic sample fixtures)
@@ -64,7 +81,7 @@ python tests/verify-desktop.py
 
 ## CI & Releases
 
-GitHub Actions (`.github/workflows/ci.yml`) validates all unit tests, synthetic fixture hashes/parity, and ContextRail project memory on Linux (`ubuntu-latest`), then builds and verifies the fixture-free production single-file Windows EXE (`--no-fixtures`) on `windows-latest`. Pushing a `v*` tag automatically publishes a GitHub Release with `Waveform_Analyzer_<tag>_win-x64.exe`, `THIRD_PARTY_LICENSES.txt`, and `SHA256SUMS.txt`.
+GitHub Actions (`.github/workflows/ci.yml`) validates all unit tests, synthetic fixture hashes/parity, and ContextRail project memory on Linux (`ubuntu-latest`), then builds and verifies the fixture-free production single-file Windows EXE (`--no-fixtures`) on `windows-latest`. Pushing a `v*` tag automatically publishes a GitHub Release containing the single-file production executable (`Waveform_Analyzer_<tag>_win-x64.exe`) with its SHA-256 checksum in the release notes.
 
 ## Third-Party Licenses
 

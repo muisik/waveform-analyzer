@@ -23,7 +23,13 @@
 - **Characteristics:** Analog wiper/transducer voltage varying with mechanical displacement across the output span (e.g., 0–10 V).
 - **What Is Analyzed:** Motion trend smoothness, turnaround curvature vs contact steps/dropouts, and estimated stroke position when stroke length is provided.
 
-Channel indices (CH1/CH2) and trace colors do NOT define channel roles. Roles are auto-suggested from signal behavior and can always be confirmed or switched to Generic Signal in Settings.
+### Square Wave / Pulse Encoder Channel
+
+- **Characteristics:** Two-level digital pulse train (5 V TTL, 24 V HTL, etc.) or dual-channel A/B 90° quadrature encoder output.
+- **What Is Analyzed:** Missing pulses / extended periods, narrow glitches / bounce, duty-cycle drift, edge-excluded logic plateau ringing/overshoot, stuck/dead frames, and A/B 90° quadrature phase errors.
+- **Critical Constraint:** Pulse voltage is NEVER converted to mm; observed pulse counts reflect edges inside recorded frames only (ideal for comparing CH1 A vs CH2 B, not absolute total PPR/revolutions).
+
+Channel indices (CH1/CH2) and trace colors do NOT define channel roles. Roles are auto-suggested from signal behavior and can always be confirmed under Settings → 2. Channel Roles or via the top Mode toggle.
 
 ---
 
@@ -178,17 +184,23 @@ Share exported files in original unmodified form without opening and re-saving i
 
 ---
 
-## 8. Assumptions & Known Limitations
+## 8. What It Does & Cannot Do — Scope & Limits
 
-> Always consider the following scope and measurement constraints during technical evaluation:
+> Waveform Analyzer is a 100% offline oscilloscope file inspection and technical reporting tool. Always consider these verified capabilities and physical/scope boundaries during engineering review.
 
-- **Test Fixture:** Assumed valid and comparable based on field practice; internal circuit gain/transfer function are unknown.
-- **REC Format Coverage:** UNI-T .REC binary layout was deduced from available sample captures.
-- **Voltage Calibration Scope:** Physical voltage cross-check is verified only within the supplied CSV/REC fixture configurations.
-- **Nominal Time Axis:** Frame nominal span (0.5 s/frame) does not guarantee continuous gap-free acquisition time.
-- **Min/Max Pair Ambiguity:** Whether adjacent raw samples represent min/max envelope pairs has not yet been confirmed.
-- **No Speed/Frequency Derivation:** Do not derive true mechanical velocity (mm/s) or signal frequency (Hz) from nominal frame timestamps.
-- **Not a Linearity Machine:** The software does not measure absolute mechanical linearity; equivalent mm fluctuation is not a mechanical position error measurement.
-- **Not Automatic QA Pass/Fail:** Adaptive analysis does not replace validated acceptance tolerances; software never issues pass/fail decisions automatically and PDF reports default assessment to "Not evaluated".
-- **Unmeasured Stroke Span:** Stroke maps and inspection reports mark unmeasured stroke intervals clearly; untraveled regions are NEVER assumed healthy.
-- **Hantek DSO4072C Pending:** Hantek format compatibility is unverified until sample captures arrive.
+### What It Does (In Scope)
+
+- **Non-Destructive Multi-Frame & CSV Inspection:** Opens UNI-T .REC (up to 1,000 frames / 3.2M values) and physical-unit .CSV files completely offline without modifying source files, fabricating ADC codes, or interpolating across frame gaps.
+- **Analog Stability & Reference Comparison:** Measures intra-frame local fluctuation (P5–P95 and P-P), isolates spikes, contact dropouts, noise bursts, DC shifts, and ADC saturation while ignoring smooth direction reversals, estimates approximate Position / Motion stroke regions (% / mm), and compares against saved healthy references.
+- **Square Wave / Pulse Encoder Diagnostics (Intra-Frame):** Detects missing pulses, narrow glitches, duty-cycle drift, edge-excluded plateau ringing/overshoot, stuck/dead frames, and dual-channel A/B 90° quadrature phase mismatches inside 5 V TTL / 24 V HTL frames, plus observed pulse counts for A vs B comparison.
+- **Traceable Evidence & Selectable Vector PDF Reports:** Exports crisp PNG / 1-page evidence PDFs, raw/annotation CSVs, and copyable UTF-8 vector A4 inspection reports with configurable company brand/logo and adaptive Dark/Light themes.
+
+### What It Cannot Do & Physical Limits (Out of Scope)
+
+- **Cannot Stitch .REC Frames into Gap-Free Continuous Time:** UNI-T .REC records segmented 1,600-sample frames rather than continuous streaming data. Fast timebases incur hardware dead time where unseen pulses are physically absent from the file; slow timebases (~50 ms/div) overlap with coarse timestamps where blind cropping or cross-correlation risks artificial spikes or shifted encoder periods. Use a single deep-memory .CSV capture (or a USB logic analyzer / streaming oscilloscope) when uninterrupted continuous time is required.
+- **Observed Pulse Count ≠ Physical Total PPR / Revolutions:** Counted pulses reflect only edges inside captured frames (ideal for comparing CH1 A against CH2 B). Catalog PPR / RPM validation, Z-index channel correlation, and frequency-domain FFT jitter spectra are not implemented.
+- **No Automated QA Pass/Fail Decisions:** Adaptive analysis never replaces validated acceptance specs; software never issues automated pass/fail verdicts and PDF reports default assessment to "Not evaluated".
+- **Not a Mechanical Linearity Machine & No Noise/Encoder mm Conversion:** Equivalent mm fluctuation applies strictly to Position / Motion Output as approximate linear voltage scaling — never absolute mechanical linearity and never derived from DC / Noise Monitor or Pulse Encoder channels.
+- **Unmeasured Stroke Regions Are Never Assumed Healthy:** Stroke maps and reports explicitly mark untraveled intervals in gray.
+- **Nominal Time Axis, Frequency & Fixture Scope:** Nominal frame sequence (0.5 s/frame) is not verified continuous physical time; true velocity (mm/s) or cross-frame frequency (Hz) cannot be derived. Whether adjacent raw .REC pairs represent min/max envelopes and the internal schematic/gain of external noise test fixtures remain unverified by software.
+- **No Live USB Acquisition & Hantek Pending:** Does not connect directly to oscilloscopes over USB. UNI-T UTD2152S-E .REC and standard .CSV are verified; Hantek (DSO4072C / DSO4000) format support remains unverified until real sample captures arrive.

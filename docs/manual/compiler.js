@@ -149,7 +149,7 @@ export function buildEmbeddedManualPayload() {
   }
 
   return {
-    version: '2.1.0',
+    version: '1.0.0',
     offline: true,
     sections: orderedSections
   };

@@ -23,7 +23,13 @@
 - **Karakteristik:** Sensörün veya lineer transdüserin mekanik hareketine bağlı olarak tam çıkış aralığında (ör. 0–10 V) değişen gerilim sinyali.
 - **İncelenen Durumlar:** Hareket eğilimi, yön değişimi eğriliği, temas kopması/basamaklar, çıkış düzgünlüğü ve strok bilgisi girilmişse tahmini strok konumu.
 
-Kanal numaraları (CH1/CH2) ve grafik renkleri (mavi/turuncu) sabit rol tanımı değildir. Uygulama veriden otomatik rol önerisi üretir; farklı analog sinyaller için Ayarlar penceresinden "Genel Sinyal" veya ilgili kanal rolü manuel olarak seçilebilir.
+### Kare Dalga / Enkoder (Square Wave / Pulse Encoder) Kanalı
+
+- **Karakteristik:** 5 V TTL, 24 V HTL vb. iki seviyeli dijital darbe dizisi veya iki kanallı A/B 90° kuadratür enkoder çıkışı.
+- **İncelenen Durumlar:** Kayıp darbe / uzamış periyot, dar parazit darbesi (glitch), doluluk oranı (duty) kayması, geçiş kenarları hariç plato çınlaması/taşması, sabit seviyede takılma ve A/B 90° faz kayması.
+- **Önemli Kısıt:** Enkoder voltajı mm konumuna çevrilmez; üst şeritteki darbe sayısı yalnızca yakalanan karelerin içindeki gözlenen darbe toplamıdır (A ve B kanalını kıyaslamak için idealdir, tam tur/PPR toplamı değildir).
+
+Kanal numaraları (CH1/CH2) ve grafik renkleri (mavi/turuncu) sabit rol tanımı değildir. Uygulama veriden otomatik rol önerisi üretir; farklı sinyaller için Ayarlar → 2. Kanal Rolleri bölümünden veya üstteki Mod anahtarından geçiş yapılabilir.
 
 ---
 
@@ -178,18 +184,23 @@ Orijinal dosyalar dönüştürülmemeli, düzenlenmemeli veya yeniden örneklenm
 
 ---
 
-## 8. Varsayımlar ve Bilinen Sınırlamalar
+## 8. Ne Yapıyoruz / Ne Yapamıyoruz? — Sınırlar
 
-> Teknik değerlendirme sırasında aşağıdaki ölçüm ve analiz sınırlarını mutlaka göz önünde bulundurun:
+> Bu yazılım %100 çevrimdışı çalışan bir osiloskop kayıt inceleme ve teknik raporlama aracıdır. Teknik değerlendirme sırasında aşağıdaki kapsam ve fiziksel ölçüm sınırlarını mutlaka göz önünde bulundurun.
 
-- **Test Düzeneği:** Standart test düzeneğinin saha tecrübesine dayanarak geçerli ve karşılaştırılabilir sonuç ürettiği varsayılmaktadır.
-- **Noise Devresi:** Noise ölçüm devresinin iç elektronik şeması ve kazancı / transfer fonksiyonu bilinmemektedir.
-- **REC Format Kapsamı:** UNI-T .REC ikili yapısı eldeki örnekler üzerinden çözümlenmiştir.
-- **Gerilim Dönüşümü:** Dönüşüm doğrulaması eldeki eşleşen REC ve CSV örnekleriyle sınırlıdır.
-- **Zaman Ekseni:** REC karelerinin nominal gösterim süresi (0,5 s/kare) kesin kesintisiz fiziksel edinim süresi değildir.
-- **Ardışık Çift Belirsizliği:** Ham örnek çiftlerinin min/max ekran zarfı olup olmadığı henüz kesinleşmemiştir.
-- **Frekans ve Hız Sınırı:** Nominal zaman ekseninden kesin gürültü frekansı (Hz) veya gerçek mekanik hareket hızı (mm/s) ölçülemez.
-- **Mekanik Lineerite Dışıdır:** Yazılım cetvelin mutlak mekanik lineeritesini ölçmez; hesaplanan eşdeğer konum dalgalanması gerçek mekanik hata ölçümü değildir.
-- **Otomatik Kalite Kararı Yoktur:** Adaptif stabilite analizi, doğrulanmış ürün kabul kriterlerinin yerine geçmez; yazılım otomatik sağlam/arıza kararı üretmez ve PDF raporlarında varsayılan durum "Değerlendirme yapılmadı" olarak başlar.
-- **Ölçülmeyen Strok Bölgeleri:** Strok haritası ve raporlar yalnızca Position Output sinyaliyle ölçülen kapsamı gösterir; kayıt sırasında gidilmeyen strok bölgeleri kesinlikle sağlıklı olarak işaretlenmez.
-- **Hantek DSO4072C:** Hantek örnek dosyaları henüz teslim alınmadığından dosya desteği doğrulanmamıştır.
+### Yapabildikleri (Kapsam İçi)
+
+- **Ham Veri Koruyarak İnceleme:** UNI-T .REC (1.000 kareye / 3,2 milyon örneğe kadar) ve fiziksel birimli .CSV kayıtlarını kaynak dosyayı değiştirmeden, sahte ADC kodu veya yapay ara değer üretmeden açar ve inceler.
+- **Analog Stabilite ve Referans Karşılaştırması:** Kare içi yerel dalgalanmayı (P5–P95 ve P-P), ani sıçramaları, kontak kopmalarını, noise kümelerini, seviye kaymalarını ve ADC doyumunu ayırır; yumuşak yön değişimlerini hata sanmaz; Konum / Hareket Çıkışı için tahmini strok konumu (% / mm) çıkarır ve kayıtlı sağlam referans profilleriyle kıyaslar.
+- **Kare Dalga / Enkoder Analizi (Kare İçi):** 5 V TTL / 24 V HTL kare dalgalarda kayıp darbe, dar parazit (glitch), doluluk oranı (duty) kayması, kenarlar hariç plato çınlaması/taşması, sabit seviyede takılma ve iki kanallı A/B 90° faz kaymasını kare sınırları içinde yakalar; CH1 ve CH2 gözlenen darbe sayılarını yan yana karşılaştırmayı sağlar.
+- **İzlenebilir Kanıt ve Seçilebilir Vektörel PDF:** Yüksek çözünürlüklü PNG / 1 sayfalık kanıt PDF, ham/not CSV çıktısı ve metni kopyalanabilir A4 teknik inceleme raporu üretir (marka/logo ve Koyu/Açık üst tema özelleştirmesiyle).
+
+### Yapamadıkları ve Fiziksel Sınırlar (Kapsam Dışı)
+
+- **.REC Karelerini Kesintisiz Birleştiremez:** UNI-T .REC modu kesintisiz veri kaydedici değil, kare kare seri çekim (1.600 örnek/kare) yapan bir donanım kaydıdır. Hızlı zaman tabanında kareler arasında donanım ölü zamanı (dead time) vardır ve aradaki darbeler dosyada hiç yoktur; yavaş zaman tabanında (~50 ms/div) kareler kaba zaman damgasıyla üst üste biner ve kör birleştirme yapay sıçrama veya enkoder periyot kayması üretir. Gerçek kesintisiz zaman ekseni gerektiğinde tek parça derin hafıza .CSV (veya kesintisiz USB logic analyzer / streaming osiloskop) kullanılmalıdır.
+- **Gözlenen Darbe Sayısı ≠ Gerçek Toplam PPR / Tur Sayısı:** Üst şeritteki darbe toplamı yalnızca yakalanan karelerin içindeki kenarları sayar (A ile B kanalını kıyaslamak için kullanılır). Katalog PPR / RPM doğrulaması, Z (Index) kanalı eşleştirmesi ve frekans uzayı FFT jitter spektrumu yapılmaz.
+- **Otomatik Sağlam / Arızalı Kararı Vermez:** Adaptif analiz doğrulanmış ürün kabul kriterlerinin yerine geçmez; yazılım otomatik kalite/garanti kararı üretmez ve PDF raporlarında değerlendirme varsayılan olarak "Değerlendirme yapılmadı" başlar.
+- **Mekanik Lineerite Ölçmez ve Noise/Enkoderi mm'ye Çevirmez:** Eşdeğer mm dalgalanması yalnızca Konum / Hareket Çıkışı kanalında yaklaşık lineer gerilim ölçeklemesidir; mutlak mekanik lineerite değildir ve Sabit / Gürültü veya Enkoder kanallarına asla uygulanmaz.
+- **Ölçülmeyen Strok Bölgelerini Sağlıklı Saymaz:** Strok haritası ve raporlar yalnızca ölçülen kapsamı gösterir; kayıt sırasında gidilmeyen bölgeler gri kalır ve sağlıklı varsayılmaz.
+- **Nominal Zaman Ekseni, Frekans ve Hız Sınırı:** REC karelerinin nominal gösterim süresi (0,5 s/kare) kesintisiz fiziksel edinim süresi değildir; kareler arası kesin frekans (Hz) veya mekanik hız (mm/s) hesaplanamaz. Ham örnek çiftlerinin min/max zarfı olup olmadığı ve test düzeneğinin iç noise devresi transfer fonksiyonu yazılım tarafından doğrulanmamıştır.
+- **Canlı USB Bağlantısı ve Hantek Desteği:** Osiloskoba doğrudan USB üzerinden bağlanmaz. UNI-T UTD2152S-E .REC ve standart .CSV doğrulanmıştır; Hantek (DSO4072C / DSO4000) örnek dosyaları henüz teslim alınmadığından doğrulanmamıştır.

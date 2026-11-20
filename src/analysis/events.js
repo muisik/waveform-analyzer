@@ -306,10 +306,17 @@ export function suggestChannelRoles(recording, channelValues, blockMetrics, lang
   const isMoving1 = stats[1].spanV >= 2.0 && stats[1].p90SpanV >= 1.0;
 
   if (pulseProbes[0].isPulse || pulseProbes[1].isPulse) {
-    // ContextRail: TASK-0017
-    // Invariant: Digital Encoder mode always couples both channels to `pulse` (never half-pulse / half-analog).
+    // ContextRail: TASK-0018
+    // Invariant: Each channel is assigned its own detected role independently (allowing mixed Pulse + Analog without forced coupling).
+    const roles = [0, 1].map(c => {
+      if (pulseProbes[c].isPulse) return CHANNEL_ROLES.PULSE;
+      const moving = c === 0 ? isMoving0 : isMoving1;
+      if (!moving && stats[c].spanV < 2.0) return CHANNEL_ROLES.NOISE;
+      if (moving) return CHANNEL_ROLES.WIPER;
+      return CHANNEL_ROLES.UNKNOWN;
+    });
     const out = {
-      roles: [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE],
+      roles,
       reasonKind: 'pulse_detected',
       stats,
       pulseProbes
@@ -1954,6 +1961,7 @@ export function scanInspectionCandidates(
     channelBaselines,
     pulseSummaries: pulseResults.map(r => (r ? r.summary : null)),
     pulseBlocks: pulseResults.map(r => (r ? r.plateauBlocks : null)),
+    pulseFrameRises: pulseResults.map(r => (r ? r.perFrame.map(pf => pf.rises) : null)),
     quadratureSummary: quadratureResult.active ? quadratureResult : null,
     _layerEvalMeta,
     layerEval

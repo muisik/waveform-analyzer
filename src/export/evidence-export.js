@@ -340,10 +340,26 @@ export function buildEvidenceModel(session, opts = {}) {
       if (eq.equivMm !== null) eqText = ` · ${eq.equivMm.toFixed(2)} mm`;
     }
     const fPref = lang === 'en' ? 'F' : 'K';
+    let pulseSpanText = '';
+    if (typeof session.countPulsesInRange === 'function') {
+      const ps = session.countPulsesInRange(a.nominalTimeSec, b.nominalTimeSec);
+      if (ps && ps.activeChannels.length === 2) {
+        const gapNote = ps.crossesFrameGap ? (lang === 'en' ? ' (in-frame sum)' : ' (kare içi toplam)') : '';
+        pulseSpanText = lang === 'en'
+          ? ` · Pulses: CH1 ${ps.counts[0]} / CH2 ${ps.counts[1]}${gapNote}`
+          : ` · Darbe: CH1 ${ps.counts[0]} / CH2 ${ps.counts[1]}${gapNote}`;
+      } else if (ps && ps.activeChannels.length === 1) {
+        const ch = ps.activeChannels[0];
+        const gapNote = ps.crossesFrameGap ? (lang === 'en' ? ' (in-frame sum)' : ' (kare içi toplam)') : '';
+        pulseSpanText = lang === 'en'
+          ? ` · Pulses (CH${ch + 1}): ${ps.counts[ch]}${gapNote}`
+          : ` · Darbe (CH${ch + 1}): ${ps.counts[ch]}${gapNote}`;
+      }
+    }
     cursorInfo = {
       aLabel: `A: ${a.channelName} ${a.voltageV.toFixed(4)} V (${fPref}${a.frameNumber} #${a.sampleNumber})`,
       bLabel: `B: ${b.channelName} ${b.voltageV.toFixed(4)} V (${fPref}${b.frameNumber} #${b.sampleNumber})`,
-      deltaLabel: `ΔV: ${dV >= 0 ? '+' : ''}${dV.toFixed(4)} V (${dMv >= 0 ? '+' : ''}${dMv.toFixed(1)} mV${lsbText}${eqText}) · Nominal Δt: ${(dT * 1000).toFixed(2)} ms`
+      deltaLabel: `ΔV: ${dV >= 0 ? '+' : ''}${dV.toFixed(4)} V (${dMv >= 0 ? '+' : ''}${dMv.toFixed(1)} mV${lsbText}${eqText}) · Nominal Δt: ${(dT * 1000).toFixed(2)} ms${pulseSpanText}`
     };
   }
 

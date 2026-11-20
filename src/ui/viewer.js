@@ -101,6 +101,7 @@ let yrange = [0, 10];
 let y2range = null; // Independent Y range for lower fluctuation plot
 let marks = [];
 let lowerMode = 'variation'; // 'variation' | 'outlier'
+let signalMode = 'analog'; // 'analog' | 'pulse' (controls plot navigation mode without locking channel roles)
 let committedStrokeRaw = '';
 let committedTolCh1Raw = '';
 let committedTolCh2Raw = '';
@@ -289,14 +290,24 @@ function syncSelectOptions(selectId, map) {
   }
 }
 
-function isPulseSignalMode() {
+function hasAnyPulseRole() {
+  if (!session || !Array.isArray(session.effectiveRoles)) return false;
+  return session.effectiveRoles.some(r => normalizeChannelRole(r) === CHANNEL_ROLES.PULSE);
+}
+
+function areAllChannelsPulse() {
   if (!session || !Array.isArray(session.effectiveRoles)) return false;
   return session.effectiveRoles.every(r => normalizeChannelRole(r) === CHANNEL_ROLES.PULSE);
+}
+
+function isPulseSignalMode() {
+  return signalMode === 'pulse';
 }
 
 function syncPlotOverlayUiButtons() {
   const tr = t();
   const pulseActive = isPulseSignalMode();
+  const allPulse = areAllChannelsPulse();
 
   const sigBtn = $('signalModeToggleBtn');
   if (sigBtn) {
@@ -313,7 +324,7 @@ function syncPlotOverlayUiButtons() {
 
   const modeBtn = $('lowerModeToggleBtn');
   if (modeBtn) {
-    if (pulseActive) {
+    if (allPulse) {
       if ($('lowerModeCurVal')) $('lowerModeCurVal').textContent = tr.lowerModePlateauBtn;
       if ($('lowerModeNextVal')) $('lowerModeNextVal').textContent = '';
       modeBtn.title = tr.lowerModePlateauTitle;
@@ -1464,10 +1475,27 @@ function updateCursorReadout() {
     cursorA.channelIndex === cursorB.channelIndex ? cursorA.channelIndex : null;
   const eqSuffix = sameWiperChan !== null ? formatEquivSuffix(absMv, sameWiperChan) : '';
 
+  let pulseCountHtml = '';
+  if (session && typeof session.countPulsesInRange === 'function') {
+    const ps = session.countPulsesInRange(cursorA.nominalTimeSec, cursorB.nominalTimeSec);
+    if (ps && ps.activeChannels.length === 2) {
+      const gapNote = ps.crossesFrameGap ? (isEn ? ' (in-frame sum)' : ' (kare içi toplam)') : '';
+      pulseCountHtml = isEn
+        ? ` · <strong>Pulses: CH1 ${ps.counts[0]} / CH2 ${ps.counts[1]}${gapNote}</strong>`
+        : ` · <strong>Darbe: CH1 ${ps.counts[0]} / CH2 ${ps.counts[1]}${gapNote}</strong>`;
+    } else if (ps && ps.activeChannels.length === 1) {
+      const ch = ps.activeChannels[0];
+      const gapNote = ps.crossesFrameGap ? (isEn ? ' (in-frame sum)' : ' (kare içi toplam)') : '';
+      pulseCountHtml = isEn
+        ? ` · <strong>Pulses (CH${ch + 1}): ${ps.counts[ch]}${gapNote}</strong>`
+        : ` · <strong>Darbe (CH${ch + 1}): ${ps.counts[ch]}${gapNote}</strong>`;
+    }
+  }
+
   el.innerHTML =
     `${fmtSingle('A', cursorA)} → ${fmtSingle('B', cursorB)} | ` +
     `<strong>ΔV: ${dV >= 0 ? '+' : ''}${dV.toFixed(4)} V (${dMv >= 0 ? '+' : ''}${dMv.toFixed(1)} mV${lsbText}${eqSuffix})</strong> · ` +
-    `<strong>Δt: ${(dT * 1000).toFixed(2)} ms</strong>`;
+    `<strong>Δt: ${(dT * 1000).toFixed(2)} ms</strong>${pulseCountHtml}`;
 }
 
 function buildTraces() {
@@ -1835,7 +1863,7 @@ function buildShapes() {
 }
 
 function getLowerModeDescription() {
-  return getLowerModeMeta(isPulseSignalMode() ? 'pulse_plateau' : lowerMode, appLang);
+  return getLowerModeMeta(areAllChannelsPulse() ? 'pulse_plateau' : lowerMode, appLang);
 }
 
 function buildAnnotations() {
@@ -2710,9 +2738,11 @@ function updateMetadataAndHeader() {
     sm.textContent = c.title;
     const st = document.createElement('strong');
     st.textContent = c.main;
+    st.title = c.main;
     const sub = document.createElement('div');
     sub.className = 'sub';
     sub.textContent = c.sub;
+    sub.title = c.sub;
     div.append(sm, st, sub);
     metaEl.append(div);
   }
@@ -4062,6 +4092,7 @@ async function loadRecording(recording) {
   marks = [];
   $('roleCh1').value = 'auto';
   $('roleCh2').value = 'auto';
+  signalMode = hasAnyPulseRole() ? 'pulse' : 'analog';
   syncPlotOverlayUiButtons();
 
   updateMetadataAndHeader();
@@ -4249,19 +4280,8 @@ export async function initApp() {
     if (session) {
       const r1 = $('roleCh1').value;
       const r2 = $('roleCh2').value;
-      if (r1 === 'pulse' || r2 === 'pulse') {
-        $('roleCh1').value = 'pulse';
-        $('roleCh2').value = 'pulse';
-        session.setSignalMode('pulse');
-      } else {
-        const applied = session.setChannelRoles(r1 === 'auto' ? null : r1, r2 === 'auto' ? null : r2);
-        if (r1 === 'auto' && r2 !== 'auto' && applied[0] === 'unknown' && session.roleSuggestion && session.roleSuggestion.roles[0] === 'pulse') {
-          $('roleCh1').value = 'unknown';
-        }
-        if (r2 === 'auto' && r1 !== 'auto' && applied[1] === 'unknown' && session.roleSuggestion && session.roleSuggestion.roles[1] === 'pulse') {
-          $('roleCh2').value = 'unknown';
-        }
-      }
+      session.setChannelRoles(r1 === 'auto' ? null : r1, r2 === 'auto' ? null : r2);
+      signalMode = hasAnyPulseRole() ? 'pulse' : 'analog';
 
       session.setProductConfig(getCurrentProductConfigFromDom());
       const activeRef = resolveActiveReferenceProfile();
@@ -5000,37 +5020,23 @@ export async function initApp() {
   $('autoY').onclick = () => fitY();
   $('viewDiv').onchange = applyDisplayScale;
 
-  // Couple CH1/CH2 role selects in Settings when Encoder (`pulse`) is picked (both channels switch together)
-  if ($('roleCh1') && $('roleCh2')) {
-    const syncPulseRolePair = changedEl => {
-      const otherEl = changedEl === $('roleCh1') ? $('roleCh2') : $('roleCh1');
-      if (changedEl.value === 'pulse') {
-        otherEl.value = 'pulse';
-      } else if (otherEl.value === 'pulse') {
-        otherEl.value = 'auto';
-      }
-    };
-    $('roleCh1').addEventListener('change', () => syncPulseRolePair($('roleCh1')));
-    $('roleCh2').addEventListener('change', () => syncPulseRolePair($('roleCh2')));
-  }
-
-  // Global Analysis Signal Mode Single Flip Toggle (Analog <-> Encoder; auto-detected on load, freely switchable anytime)
+  // Global Analysis Signal Mode Single Flip Toggle (Analog <-> Encoder; auto-detected on load, freely switchable anytime without locking channel roles)
   const signalModeBtn = $('signalModeToggleBtn');
   if (signalModeBtn) {
     signalModeBtn.onclick = async () => {
       if (!session) return;
       const nextMode = isPulseSignalMode() ? 'analog' : 'pulse';
-      session.setSignalMode(nextMode);
+      signalMode = nextMode;
+      const appliedRoles = session.setSignalMode(nextMode);
       if ($('roleCh1') && $('roleCh2')) {
-        if (nextMode === 'pulse') {
-          $('roleCh1').value = 'pulse';
-          $('roleCh2').value = 'pulse';
-        } else {
-          const autoWasPulse =
-            session.roleSuggestion &&
-            (session.roleSuggestion.roles[0] === 'pulse' || session.roleSuggestion.roles[1] === 'pulse');
-          $('roleCh1').value = autoWasPulse ? 'unknown' : 'auto';
-          $('roleCh2').value = autoWasPulse ? 'unknown' : 'auto';
+        const rs = session.roleSuggestion ? session.roleSuggestion.roles : ['unknown', 'unknown'];
+        for (let c = 0; c < 2; c++) {
+          const el = c === 0 ? $('roleCh1') : $('roleCh2');
+          if (appliedRoles[c] === rs[c]) {
+            el.value = 'auto';
+          } else {
+            el.value = appliedRoles[c];
+          }
         }
       }
       y2range = null;
@@ -5049,11 +5055,11 @@ export async function initApp() {
     });
   }
 
-  // Compact Lower Mode Single Flip Toggle (Analog: dual Fluctuation <-> Outliers | Encoder: single locked Plateau mV)
+  // Compact Lower Mode Single Flip Toggle (Analog or Mixed: dual Fluctuation <-> Outliers | Both-Pulse Encoder: single locked Plateau mV)
   const lowerModeBtn = $('lowerModeToggleBtn');
   if (lowerModeBtn) {
     lowerModeBtn.onclick = () => {
-      if (isPulseSignalMode()) return;
+      if (areAllChannelsPulse()) return;
       lowerMode = lowerMode === 'outlier' ? 'variation' : 'outlier';
       y2range = null;
       lowerModeBtn.classList.add('just-toggled');

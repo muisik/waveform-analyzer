@@ -1124,10 +1124,10 @@ test('Report Channel Stability computes provisional Wiper equiv mm with stroke &
   );
 });
 
-// ContextRail: TASK-0017
-// Invariant: Signal mode switch couples both channels strictly as Encoder (`pulse/pulse`) or Analog (never half-pulse) across REC/CSV sessions and Settings pairs.
-test('Signal mode toggle & channel role setters strictly couple Encoder (pulse/pulse) and support seamless CSV/REC switching', () => {
-  // 1. Analog REC (SAMPLE_NOISY): auto starts [noise, wiper], switches to [pulse, pulse], and restores [noise, wiper]
+// ContextRail: TASK-0018
+// Invariant: Channel roles remain independent (no forced pulse coupling), quick signal-mode switch works on REC/CSV, and A/B cursor pulse counting counts hysteresis-validated intra-frame edges honestly.
+test('Signal mode toggle, unrestricted mixed pulse/analog roles & A/B cursor pulse counting work cleanly across REC/CSV', () => {
+  // 1. Analog REC (SAMPLE_NOISY): auto starts [noise, wiper], quick switch toggles [pulse, pulse] <-> [noise, wiper]
   const sAnalog = createRecordingSession(recNoisy);
   assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
   const toPulse = sAnalog.setSignalMode('pulse');
@@ -1137,10 +1137,14 @@ test('Signal mode toggle & channel role setters strictly couple Encoder (pulse/p
   assert.deepEqual(backAnalog, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
   assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
 
-  // Setting only CH1 to pulse couples both; moving CH2 off pulse exits pulse on CH1 too
+  // Independent per-channel role selection: CH1=pulse MUST NOT force CH2 into pulse
   sAnalog.setChannelRole(0, CHANNEL_ROLES.PULSE);
-  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
-  sAnalog.setChannelRole(1, CHANNEL_ROLES.WIPER);
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.WIPER]);
+  // Calling setSignalMode('pulse') when one channel is already pulse preserves mixed roles
+  sAnalog.setSignalMode('pulse');
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.WIPER]);
+  // Leaving pulse via setSignalMode('analog') restores CH1 cleanly
+  sAnalog.setSignalMode('analog');
   assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
 
   // 2. Single-frame CSV (SAMPLE_FRAME1.csv): freely switchable to Encoder and back to Analog without error
@@ -1152,18 +1156,38 @@ test('Signal mode toggle & channel role setters strictly couple Encoder (pulse/p
   sCsv.setSignalMode('analog');
   assert.ok(!sCsv.effectiveRoles.includes(CHANNEL_ROLES.PULSE));
 
-  // 3. Auto-detected Pulse REC: never allows half-pulse even when mixing explicit role + 'auto'
+  // 3. Auto-detected Pulse REC: supports mixed roles AND exact A/B cursor pulse counting inside/across frames
   const pulsePath = path.join(rootDir, 'samples', '12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec');
   if (fs.existsSync(pulsePath)) {
     const sPulse = createRecordingSession(parseREC(fs.readFileSync(pulsePath), '12_PulseEncoder.rec'));
     assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
-    // Switch to Analog -> both become unknown (never half-pulse)
-    sPulse.setSignalMode('analog');
-    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.UNKNOWN, CHANNEL_ROLES.UNKNOWN]);
-    // Mix explicit CH1='wiper' + CH2=auto (null) -> CH2 stays 'unknown', NEVER 'pulse'
-    sPulse.setChannelRoles(CHANNEL_ROLES.WIPER, null);
-    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.WIPER, CHANNEL_ROLES.UNKNOWN]);
-    // Setting both back to auto (null, null) restores auto-detected [pulse, pulse]
+
+    // Single-frame A/B pulse count (Frame 1: [0, 0.5] s -> 8 pulses on CH1 and 8 on CH2, no frame gap)
+    const spanF1 = sPulse.countPulsesInRange(0.0, 0.5);
+    assert.deepEqual(spanF1.counts, [8, 8]);
+    assert.equal(spanF1.crossesFrameGap, false);
+
+    // Multi-frame A/B pulse count (Frames 1..2: [0, 1.0] s -> 16 pulses on CH1 and 16 on CH2, flags frame gap)
+    const spanF12 = sPulse.countPulsesInRange(0.0, 1.0);
+    assert.deepEqual(spanF12.counts, [16, 16]);
+    assert.equal(spanF12.crossesFrameGap, true);
+
+    // Evidence model cursor delta includes exact pulse counts in TR and EN
+    const cA = sPulse.inspectPoint(0, 0, 0);
+    const cB = sPulse.inspectPoint(0, 0, 1599);
+    const evTr = buildEvidenceModel(sPulse, { cursorA: cA, cursorB: cB, lang: 'tr' });
+    const evEn = buildEvidenceModel(sPulse, { cursorA: cA, cursorB: cB, lang: 'en' });
+    assert.ok(evTr.cursorInfo.deltaLabel.includes('Darbe: CH1 8 / CH2 8'), `TR evidence cursor missing pulse count: ${evTr.cursorInfo.deltaLabel}`);
+    assert.ok(evEn.cursorInfo.deltaLabel.includes('Pulses: CH1 8 / CH2 8'), `EN evidence cursor missing pulse count: ${evEn.cursorInfo.deltaLabel}`);
+
+    // Mixed mode (CH1=pulse, CH2=noise) is permitted and counts CH1 pulses only
+    sPulse.setChannelRoles(CHANNEL_ROLES.PULSE, CHANNEL_ROLES.NOISE);
+    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.NOISE]);
+    const spanMixed = sPulse.countPulsesInRange(0.0, 0.5);
+    assert.deepEqual(spanMixed.counts, [8, null]);
+    assert.deepEqual(spanMixed.activeChannels, [0]);
+
+    // Restore auto -> [pulse, pulse]
     sPulse.setChannelRoles(null, null);
     assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
   }

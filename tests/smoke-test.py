@@ -995,13 +995,13 @@ def run_browser_smoke_tests():
         assert dark_theme["mode"] == "dark" and "Koyu Tema" in dark_theme["badge"], f"Dark header theme failed: {dark_theme}"
         assert dark_theme["headerText"] == "#f8fafc" and "255, 255, 255" in dark_theme["logoOutline"], f"Dark theme contrast/outline failed: {dark_theme}"
 
-        # Verify Square Wave / Pulse Encoder option exists in role selectors AND couples CH1<->CH2 automatically (TASK-0017)
+        # Verify Square Wave / Pulse Encoder option exists in role selectors AND CH1/CH2 remain independent (TASK-0018)
         role_opts = driver.execute_script("return Array.from(document.getElementById('roleCh1').options).map(o => o.value);")
         assert "pulse" in role_opts, f"Expected 'pulse' role option in #roleCh1: {role_opts}"
         Select(driver.find_element(By.ID, "roleCh1")).select_by_value("pulse")
-        assert driver.find_element(By.ID, "roleCh2").get_attribute("value") == "pulse", "Selecting pulse on CH1 must automatically couple CH2 to pulse"
-        Select(driver.find_element(By.ID, "roleCh2")).select_by_value("wiper")
-        assert driver.find_element(By.ID, "roleCh1").get_attribute("value") != "pulse", "Leaving pulse on CH2 must exit pulse on CH1 too"
+        assert driver.find_element(By.ID, "roleCh2").get_attribute("value") == "auto", "Selecting pulse on CH1 must NOT forcibly override CH2"
+        Select(driver.find_element(By.ID, "roleCh2")).select_by_value("noise")
+        assert driver.find_element(By.ID, "roleCh1").get_attribute("value") == "pulse", "Selecting noise on CH2 must keep CH1 independent"
         Select(driver.find_element(By.ID, "roleCh1")).select_by_value("auto")
         Select(driver.find_element(By.ID, "roleCh2")).select_by_value("auto")
         driver.find_element(By.ID, "brandResetColorBtn").click()
@@ -1136,7 +1136,49 @@ def run_browser_smoke_tests():
             yr_post_mp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
             assert abs(xr_post_mp[0] - xr_pre_mp[0]) > 1e-4 and abs(yr_post_mp[0] - yr_pre_mp[0]) > 0.2, f"Middle-drag Pan must move X & Y freely in Encoder mode: X {xr_pre_mp}->{xr_post_mp}, Y {yr_pre_mp}->{yr_post_mp}"
 
-            # 4) Manual toggle Mod: Enkoder -> Analog unlocks Alt Grafik & restores Analog mode; toggling back restores Enkoder cleanly
+            # 4) A/B cursor pulse counting in Encoder mode (TASK-0018)
+            driver.find_element(By.ID, "reset").click()
+            time.sleep(0.25)
+            driver.find_element(By.ID, "cursorABtn").click()
+            mouse_pcur = PointerInput(interaction.POINTER_MOUSE, "mouse")
+            act_pa = ActionBuilder(driver, mouse=mouse_pcur)
+            act_pa.pointer_action.move_to_location(p_drag["x"] - 180, p_drag["y"] - 40)
+            act_pa.pointer_action.click()
+            act_pa.perform()
+            time.sleep(0.15)
+            driver.find_element(By.ID, "cursorBBtn").click()
+            act_pb = ActionBuilder(driver, mouse=mouse_pcur)
+            act_pb.pointer_action.move_to_location(p_drag["x"] + 180, p_drag["y"] - 40)
+            act_pb.pointer_action.click()
+            act_pb.perform()
+            time.sleep(0.2)
+            pulse_cur_txt = driver.find_element(By.ID, "cursorReadout").text
+            assert "Darbe: CH1" in pulse_cur_txt and "/ CH2" in pulse_cur_txt, f"Encoder A/B cursors must display observed pulse counts: {pulse_cur_txt}"
+            driver.find_element(By.ID, "cursorClearBtn").click()
+            time.sleep(0.1)
+
+            # 5) Tab 3 long-filename overflow protection (12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec must stay cleanly inside Card 1!)
+            driver.find_element(By.ID, "tabBtnInfo").click()
+            time.sleep(0.2)
+            card_overflow = driver.execute_script("""
+                const card = document.querySelector('#meta .metric');
+                const st = card.querySelector('strong');
+                const cr = card.getBoundingClientRect();
+                const sr = st.getBoundingClientRect();
+                return {
+                    cardScrollW: card.scrollWidth,
+                    cardClientW: card.clientWidth,
+                    strongRight: sr.right,
+                    cardRight: cr.right,
+                    titleAttr: st.getAttribute('title') || ''
+                };
+            """)
+            assert card_overflow["cardScrollW"] <= card_overflow["cardClientW"] + 2 and card_overflow["strongRight"] <= card_overflow["cardRight"] + 2, f"Tab 3 long filename overflowed metric card: {card_overflow}"
+            assert "12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec" in card_overflow["titleAttr"], f"Tab 3 metric card should expose full filename tooltip: {card_overflow}"
+            driver.find_element(By.ID, "tabBtnReview").click()
+            time.sleep(0.2)
+
+            # 6) Manual toggle Mod: Enkoder -> Analog unlocks Alt Grafik & restores Analog mode; toggling back restores Enkoder cleanly
             driver.find_element(By.ID, "signalModeToggleBtn").click()
             time.sleep(0.35)
             toggled_analog = driver.execute_script("""

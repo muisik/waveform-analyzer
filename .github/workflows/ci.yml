@@ -89,17 +89,16 @@ jobs:
           }
           Write-Host "Prod purity & self-test OK: $selfTest"
 
-      - name: Stage release artifacts & SHA-256 checksum
+      - name: Stage production EXE & compute SHA-256
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-out | Out-Null
           $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF.Substring('refs/tags/'.Length) } else { "dev-$($env:GITHUB_SHA.Substring(0, 7))" }
           $exeName = "Waveform_Analyzer_${tag}_win-x64.exe"
           Copy-Item "dist/desktop-prod/Waveform_Analyzer.exe" "release-out/$exeName"
-          Copy-Item "dist/desktop-prod/THIRD_PARTY_LICENSES.txt" "release-out/THIRD_PARTY_LICENSES.txt"
           $hash = (Get-FileHash "release-out/$exeName" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $exeName" | Out-File -Encoding ascii -FilePath "release-out/SHA256SUMS.txt"
           "EXE_NAME=$exeName" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "EXE_SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Upload Prod EXE workflow artifact
@@ -108,8 +107,6 @@ jobs:
           name: Waveform_Analyzer_win-x64_prod
           path: |
             release-out/*.exe
-            release-out/THIRD_PARTY_LICENSES.txt
-            release-out/SHA256SUMS.txt
 
       - name: Publish GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
@@ -120,14 +117,15 @@ jobs:
           $tag = $env:RELEASE_TAG
           $exeFile = "release-out/$env:EXE_NAME"
           $notes = @(
-            "## Waveform Analyzer $tag (Production Win64 Single-File EXE)",
+            "## Waveform Analyzer $tag (Production Windows x64 Single-File EXE)",
             "",
-            "- 100% offline WinForms + WebView2 desktop executable built with ``--no-fixtures`` (zero sample data embedded, zero local HTTP server).",
-            "- Configurable company name, frameless logo, and header/report color in **Settings → 3. Brand & Report Header**.",
-            "- Auto-populated Report Builder with continuous-flow selectable vector A4 PDF output via WebView2 ``PrintToPdfAsync``.",
+            "- **100% Offline Single-File EXE:** Built with ``--no-fixtures`` (zero sample data embedded, zero local HTTP/TCP server, zero network requests).",
+            "- **Analog & Square Wave / Pulse Encoder Analysis:** Dual-channel UNI-T ``.REC`` & physical-unit ``.CSV`` inspection with ``Mod: Analog <-> Encoder``, horizontal time-strip Encoder zoom, A–B cursor pulse counting, independent CH1/CH2 roles & ``Tol (mV)``, and 4-stroke-bracket healthy reference comparisons.",
+            "- **Brand Theme & Selectable Vector A4 PDF Reports:** Configure Company Name, transparent PNG/SVG logo with automatic hairline contour, and WCAG-adaptive Dark/Light header color in **Settings → 1. Brand & Report Theme**; auto-populate findings and export paginated selectable A4 PDFs via WebView2 ``PrintToPdfAsync``.",
             "",
-            "### Verification",
+            "### Verification & Integrity",
             "- All unit, regression, fixture parity, and strict ContextRail checks passed on Linux before building this release.",
-            "- Verify integrity with ``SHA256SUMS.txt``."
+            "- **SHA-256 (``$env:EXE_NAME``):** ``$env:EXE_SHA256``",
+            "- Includes MIT-licensed Plotly.js v3.3.1 and BSD-3-Clause Microsoft.Web.WebView2 1.0.3856.49 (see repository ``third_party/`` and ``README.md``)."
           ) -join "`n"
-          gh release create $tag $exeFile "release-out/THIRD_PARTY_LICENSES.txt" "release-out/SHA256SUMS.txt" --title "Waveform Analyzer $tag" --notes $notes
+          gh release create $tag $exeFile --title "Waveform Analyzer $tag" --notes $notes

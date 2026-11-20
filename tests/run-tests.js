@@ -42,7 +42,7 @@ import {
 import { encodeImagesToPdfBytes } from '../src/export/pdf-writer.js';
 import { buildEvidenceModel, buildInspectionReportModel, computeHeaderTheme } from '../src/export/evidence-export.js';
 import { exportMeasurementsCSV } from '../src/export/measurements.js';
-import { getChannelRoleLabelText } from '../src/i18n/translations.js';
+import { getChannelRoleLabelText, getLowerModeMeta } from '../src/i18n/translations.js';
 import { exportAnnotationsCSV } from '../src/export/annotations.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1122,6 +1122,57 @@ test('Report Channel Stability computes provisional Wiper equiv mm with stroke &
     rptWithStroke.channelStability[1].equivText.startsWith('~') && rptWithStroke.channelStability[1].equivText.includes('mm'),
     `Expected provisional ~mm conversion on Wiper when stroke is entered: ${rptWithStroke.channelStability[1].equivText}`
   );
+});
+
+// ContextRail: TASK-0017
+// Invariant: Signal mode switch couples both channels strictly as Encoder (`pulse/pulse`) or Analog (never half-pulse) across REC/CSV sessions and Settings pairs.
+test('Signal mode toggle & channel role setters strictly couple Encoder (pulse/pulse) and support seamless CSV/REC switching', () => {
+  // 1. Analog REC (SAMPLE_NOISY): auto starts [noise, wiper], switches to [pulse, pulse], and restores [noise, wiper]
+  const sAnalog = createRecordingSession(recNoisy);
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
+  const toPulse = sAnalog.setSignalMode('pulse');
+  assert.deepEqual(toPulse, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  const backAnalog = sAnalog.setSignalMode('analog');
+  assert.deepEqual(backAnalog, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
+
+  // Setting only CH1 to pulse couples both; moving CH2 off pulse exits pulse on CH1 too
+  sAnalog.setChannelRole(0, CHANNEL_ROLES.PULSE);
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  sAnalog.setChannelRole(1, CHANNEL_ROLES.WIPER);
+  assert.deepEqual(sAnalog.effectiveRoles, [CHANNEL_ROLES.NOISE, CHANNEL_ROLES.WIPER]);
+
+  // 2. Single-frame CSV (SAMPLE_FRAME1.csv): freely switchable to Encoder and back to Analog without error
+  const parsedCsv = parseCSV(rawFrame1.toString('utf8'), 'SAMPLE_FRAME1.csv');
+  const sCsv = createRecordingSession(parsedCsv);
+  assert.notEqual(sCsv.effectiveRoles[0], CHANNEL_ROLES.PULSE);
+  sCsv.setSignalMode('pulse');
+  assert.deepEqual(sCsv.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  sCsv.setSignalMode('analog');
+  assert.ok(!sCsv.effectiveRoles.includes(CHANNEL_ROLES.PULSE));
+
+  // 3. Auto-detected Pulse REC: never allows half-pulse even when mixing explicit role + 'auto'
+  const pulsePath = path.join(rootDir, 'samples', '12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec');
+  if (fs.existsSync(pulsePath)) {
+    const sPulse = createRecordingSession(parseREC(fs.readFileSync(pulsePath), '12_PulseEncoder.rec'));
+    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+    // Switch to Analog -> both become unknown (never half-pulse)
+    sPulse.setSignalMode('analog');
+    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.UNKNOWN, CHANNEL_ROLES.UNKNOWN]);
+    // Mix explicit CH1='wiper' + CH2=auto (null) -> CH2 stays 'unknown', NEVER 'pulse'
+    sPulse.setChannelRoles(CHANNEL_ROLES.WIPER, null);
+    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.WIPER, CHANNEL_ROLES.UNKNOWN]);
+    // Setting both back to auto (null, null) restores auto-detected [pulse, pulse]
+    sPulse.setChannelRoles(null, null);
+    assert.deepEqual(sPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  }
+
+  // 4. Lower plot metadata for pulse_plateau in TR and EN
+  const trMeta = getLowerModeMeta('pulse_plateau', 'tr');
+  const enMeta = getLowerModeMeta('pulse_plateau', 'en');
+  assert.ok(trMeta.caption.includes('Mantık Platosu') && trMeta.yAxisTitle.includes('Plato'));
+  assert.ok(enMeta.caption.includes('Logic Plateau') && enMeta.yAxisTitle.includes('Plateau'));
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

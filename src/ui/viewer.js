@@ -289,19 +289,57 @@ function syncSelectOptions(selectId, map) {
   }
 }
 
+function isPulseSignalMode() {
+  if (!session || !Array.isArray(session.effectiveRoles)) return false;
+  return session.effectiveRoles.every(r => normalizeChannelRole(r) === CHANNEL_ROLES.PULSE);
+}
+
 function syncPlotOverlayUiButtons() {
   const tr = t();
+  const pulseActive = isPulseSignalMode();
+
+  const sigBtn = $('signalModeToggleBtn');
+  if (sigBtn) {
+    if ($('signalModeCurVal')) {
+      $('signalModeCurVal').textContent = pulseActive ? tr.signalModePulse : tr.signalModeAnalog;
+    }
+    if ($('signalModeNextVal')) {
+      $('signalModeNextVal').textContent = pulseActive ? tr.signalModeToAnalogHint : tr.signalModeToPulseHint;
+    }
+    sigBtn.title = pulseActive ? tr.signalModeToAnalogTitle : tr.signalModeToPulseTitle;
+    sigBtn.classList.toggle('is-pulse-active', pulseActive);
+    sigBtn.setAttribute('aria-pressed', String(pulseActive));
+  }
+
   const modeBtn = $('lowerModeToggleBtn');
   if (modeBtn) {
-    const isOut = lowerMode === 'outlier';
-    if ($('lowerModeCurVal')) {
-      $('lowerModeCurVal').textContent = isOut ? tr.lowerModeOutBtn : tr.lowerModeVarBtn;
+    if (pulseActive) {
+      if ($('lowerModeCurVal')) $('lowerModeCurVal').textContent = tr.lowerModePlateauBtn;
+      if ($('lowerModeNextVal')) $('lowerModeNextVal').textContent = '';
+      modeBtn.title = tr.lowerModePlateauTitle;
+      modeBtn.disabled = true;
+      modeBtn.classList.add('is-locked');
+      modeBtn.classList.remove('just-toggled');
+      modeBtn.setAttribute('aria-pressed', 'false');
+    } else {
+      const isOut = lowerMode === 'outlier';
+      if ($('lowerModeCurVal')) {
+        $('lowerModeCurVal').textContent = isOut ? tr.lowerModeOutBtn : tr.lowerModeVarBtn;
+      }
+      if ($('lowerModeNextVal')) {
+        $('lowerModeNextVal').textContent = isOut ? tr.lowerModeToVarHint : tr.lowerModeToOutHint;
+      }
+      modeBtn.title = isOut ? tr.lowerModeToVarTitle : tr.lowerModeToOutTitle;
+      modeBtn.disabled = false;
+      modeBtn.classList.remove('is-locked');
+      modeBtn.setAttribute('aria-pressed', String(isOut));
     }
-    if ($('lowerModeNextVal')) {
-      $('lowerModeNextVal').textContent = isOut ? tr.lowerModeToVarHint : tr.lowerModeToOutHint;
-    }
-    modeBtn.title = isOut ? tr.lowerModeToVarTitle : tr.lowerModeToOutTitle;
-    modeBtn.setAttribute('aria-pressed', String(isOut));
+  }
+
+  const mh = $('mouseHint');
+  if (mh) {
+    mh.textContent = pulseActive ? tr.mouseHintPulse : tr.mouseHint;
+    mh.title = pulseActive ? tr.mouseHintPulse : tr.mouseHintTitle;
   }
   if ($('toggleCluePinsBtn')) {
     $('toggleCluePinsBtn').classList.toggle('active-mode', showCluePins);
@@ -1797,7 +1835,7 @@ function buildShapes() {
 }
 
 function getLowerModeDescription() {
-  return getLowerModeMeta(lowerMode, appLang);
+  return getLowerModeMeta(isPulseSignalMode() ? 'pulse_plateau' : lowerMode, appLang);
 }
 
 function buildAnnotations() {
@@ -1850,6 +1888,7 @@ function buildAnnotations() {
 
 function buildPlotLayout() {
   const lowerMeta = getLowerModeDescription();
+  const pulseMode = isPulseSignalMode();
 
   const layout = {
     height: computePlotTargetHeight(),
@@ -1859,7 +1898,7 @@ function buildPlotLayout() {
     margin: { l: 62, r: 16, t: 32, b: 40 },
     legend: { orientation: 'h', y: 1.07, x: 0, groupclick: 'togglegroup' },
     hovermode: 'closest',
-    dragmode: 'zoom', // Left button drag = box zoom by default
+    dragmode: 'zoom', // Analog: 2D box zoom | Encoder: full-height horizontal time-strip curtain (yaxis fixedrange during drag only)
     xaxis: {
       anchor: 'y2',
       title: appLang === 'en' ? 'Nominal recording duration (s)' : 'Nominal kayıt süresi (s)',
@@ -1874,7 +1913,7 @@ function buildPlotLayout() {
       range: yrange,
       autorange: false,
       gridcolor: '#e2e8f0',
-      fixedrange: false
+      fixedrange: pulseMode
     },
     yaxis2: {
       domain: [0, 0.24],
@@ -1883,7 +1922,7 @@ function buildPlotLayout() {
       autorange: y2range ? false : true,
       rangemode: 'tozero',
       gridcolor: '#e2e8f0',
-      fixedrange: false
+      fixedrange: pulseMode
     },
     annotations: buildAnnotations(),
     shapes: buildShapes()
@@ -2165,13 +2204,14 @@ async function zoomToFinding(item) {
     await fitY();
     return;
   }
+  const fitBothPulseRails = Boolean(item.isPulseFinding && item.category !== 'pulse_plateau_noise');
   await zoomToBlock(
     item.frameNumber,
     item.startSampleNumber,
     item.endSampleNumber,
     item.startX,
     item.endX,
-    item.coincidentChannels ? undefined : item.channelIndex,
+    item.coincidentChannels || fitBothPulseRails ? undefined : item.channelIndex,
     item.peakSampleNumber
   );
   const pt = session.inspectPoint(
@@ -3474,10 +3514,28 @@ function attachCustomPlotMouseInteractions(plotEl) {
       e.stopPropagation();
 
       const factor = e.deltaY < 0 ? ZOOM_IN_FACTOR : ZOOM_OUT_FACTOR;
-      const zoomOnlyX = e.shiftKey && !e.ctrlKey;
-      const zoomOnlyY = e.ctrlKey && !e.shiftKey;
-      const doX = zoomOnlyX || !zoomOnlyY;
-      const doY = zoomOnlyY || !zoomOnlyX;
+      const pulseMode = isPulseSignalMode();
+      let doX;
+      let doY;
+      if (pulseMode) {
+        // Encoder mode: plain Wheel = Horizontal (X) time zoom; Ctrl+Wheel = Y-only; Shift+Wheel = X+Y proportional
+        if (e.ctrlKey && !e.shiftKey) {
+          doX = false;
+          doY = true;
+        } else if (e.shiftKey && !e.ctrlKey) {
+          doX = true;
+          doY = true;
+        } else {
+          doX = true;
+          doY = false;
+        }
+      } else {
+        // Analog mode: plain Wheel = X+Y proportional; Shift+Wheel = X-only; Ctrl+Wheel = Y-only
+        const zoomOnlyX = e.shiftKey && !e.ctrlKey;
+        const zoomOnlyY = e.ctrlKey && !e.shiftKey;
+        doX = zoomOnlyX || !zoomOnlyY;
+        doY = zoomOnlyY || !zoomOnlyX;
+      }
 
       const relayoutPayload = {};
 
@@ -4004,6 +4062,7 @@ async function loadRecording(recording) {
   marks = [];
   $('roleCh1').value = 'auto';
   $('roleCh2').value = 'auto';
+  syncPlotOverlayUiButtons();
 
   updateMetadataAndHeader();
   renderFindingsTab();
@@ -4190,8 +4249,19 @@ export async function initApp() {
     if (session) {
       const r1 = $('roleCh1').value;
       const r2 = $('roleCh2').value;
-      session.setChannelRole(0, r1 === 'auto' ? null : r1);
-      session.setChannelRole(1, r2 === 'auto' ? null : r2);
+      if (r1 === 'pulse' || r2 === 'pulse') {
+        $('roleCh1').value = 'pulse';
+        $('roleCh2').value = 'pulse';
+        session.setSignalMode('pulse');
+      } else {
+        const applied = session.setChannelRoles(r1 === 'auto' ? null : r1, r2 === 'auto' ? null : r2);
+        if (r1 === 'auto' && r2 !== 'auto' && applied[0] === 'unknown' && session.roleSuggestion && session.roleSuggestion.roles[0] === 'pulse') {
+          $('roleCh1').value = 'unknown';
+        }
+        if (r2 === 'auto' && r1 !== 'auto' && applied[1] === 'unknown' && session.roleSuggestion && session.roleSuggestion.roles[1] === 'pulse') {
+          $('roleCh2').value = 'unknown';
+        }
+      }
 
       session.setProductConfig(getCurrentProductConfigFromDom());
       const activeRef = resolveActiveReferenceProfile();
@@ -4199,6 +4269,7 @@ export async function initApp() {
       session.updateScannerOptions(getCurrentScannerOptionsFromDom());
 
       currentClueCursorIndex = -1;
+      syncPlotOverlayUiButtons();
       updateMetadataAndHeader();
       renderFindingsTab();
       updateCursorReadout();
@@ -4929,10 +5000,60 @@ export async function initApp() {
   $('autoY').onclick = () => fitY();
   $('viewDiv').onchange = applyDisplayScale;
 
-  // Compact Lower Mode Single Flip Toggle (shows current mode, previews next on hover, swaps on click)
+  // Couple CH1/CH2 role selects in Settings when Encoder (`pulse`) is picked (both channels switch together)
+  if ($('roleCh1') && $('roleCh2')) {
+    const syncPulseRolePair = changedEl => {
+      const otherEl = changedEl === $('roleCh1') ? $('roleCh2') : $('roleCh1');
+      if (changedEl.value === 'pulse') {
+        otherEl.value = 'pulse';
+      } else if (otherEl.value === 'pulse') {
+        otherEl.value = 'auto';
+      }
+    };
+    $('roleCh1').addEventListener('change', () => syncPulseRolePair($('roleCh1')));
+    $('roleCh2').addEventListener('change', () => syncPulseRolePair($('roleCh2')));
+  }
+
+  // Global Analysis Signal Mode Single Flip Toggle (Analog <-> Encoder; auto-detected on load, freely switchable anytime)
+  const signalModeBtn = $('signalModeToggleBtn');
+  if (signalModeBtn) {
+    signalModeBtn.onclick = async () => {
+      if (!session) return;
+      const nextMode = isPulseSignalMode() ? 'analog' : 'pulse';
+      session.setSignalMode(nextMode);
+      if ($('roleCh1') && $('roleCh2')) {
+        if (nextMode === 'pulse') {
+          $('roleCh1').value = 'pulse';
+          $('roleCh2').value = 'pulse';
+        } else {
+          const autoWasPulse =
+            session.roleSuggestion &&
+            (session.roleSuggestion.roles[0] === 'pulse' || session.roleSuggestion.roles[1] === 'pulse');
+          $('roleCh1').value = autoWasPulse ? 'unknown' : 'auto';
+          $('roleCh2').value = autoWasPulse ? 'unknown' : 'auto';
+        }
+      }
+      y2range = null;
+      currentClueCursorIndex = -1;
+      showCandidateCard(null);
+      signalModeBtn.classList.add('just-toggled');
+      syncPlotOverlayUiButtons();
+      updateMetadataAndHeader();
+      renderFindingsTab();
+      updateCursorReadout();
+      refreshSampleInspectorIfActive();
+      await refreshPlotPreservingViewport();
+    };
+    signalModeBtn.addEventListener('mouseleave', () => {
+      signalModeBtn.classList.remove('just-toggled');
+    });
+  }
+
+  // Compact Lower Mode Single Flip Toggle (Analog: dual Fluctuation <-> Outliers | Encoder: single locked Plateau mV)
   const lowerModeBtn = $('lowerModeToggleBtn');
   if (lowerModeBtn) {
     lowerModeBtn.onclick = () => {
+      if (isPulseSignalMode()) return;
       lowerMode = lowerMode === 'outlier' ? 'variation' : 'outlier';
       y2range = null;
       lowerModeBtn.classList.add('just-toggled');

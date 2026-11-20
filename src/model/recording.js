@@ -314,8 +314,72 @@ export function createRecordingSession(recording, options = {}) {
 
     setChannelRole(channelIndex, role) {
       if (channelIndex !== 0 && channelIndex !== 1) return;
-      userRoleOverrides[channelIndex] = role || null;
+      const other = 1 - channelIndex;
+      const next = role || null;
+      if (next === 'pulse') {
+        userRoleOverrides[0] = 'pulse';
+        userRoleOverrides[1] = 'pulse';
+      } else {
+        const otherOverride = userRoleOverrides[other];
+        const autoThisIsPulse = Boolean(roleSuggestion && roleSuggestion.roles[channelIndex] === 'pulse');
+        if (next === null && autoThisIsPulse && otherOverride && otherOverride !== 'pulse') {
+          userRoleOverrides[channelIndex] = 'unknown';
+        } else {
+          userRoleOverrides[channelIndex] = next;
+          const newThisEff =
+            userRoleOverrides[channelIndex] || (roleSuggestion && roleSuggestion.roles[channelIndex]);
+          const otherEff =
+            userRoleOverrides[other] || (roleSuggestion && roleSuggestion.roles[other]);
+          if (newThisEff !== 'pulse' && otherEff === 'pulse') {
+            userRoleOverrides[other] =
+              roleSuggestion && roleSuggestion.roles[other] === 'pulse' ? 'unknown' : null;
+          } else if (newThisEff === 'pulse' && otherEff !== 'pulse') {
+            userRoleOverrides[other] =
+              roleSuggestion && roleSuggestion.roles[other] === 'pulse' ? null : 'pulse';
+          }
+        }
+      }
       runCandidateScan();
+    },
+
+    setChannelRoles(role0, role1) {
+      const r0 = role0 || null;
+      const r1 = role1 || null;
+      if (r0 === 'pulse' || r1 === 'pulse') {
+        userRoleOverrides[0] = 'pulse';
+        userRoleOverrides[1] = 'pulse';
+      } else if (!r0 && !r1) {
+        userRoleOverrides[0] = null;
+        userRoleOverrides[1] = null;
+      } else {
+        userRoleOverrides[0] = r0 || (roleSuggestion && roleSuggestion.roles[0] === 'pulse' ? 'unknown' : null);
+        userRoleOverrides[1] = r1 || (roleSuggestion && roleSuggestion.roles[1] === 'pulse' ? 'unknown' : null);
+      }
+      runCandidateScan();
+      return [
+        userRoleOverrides[0] || roleSuggestion.roles[0],
+        userRoleOverrides[1] || roleSuggestion.roles[1]
+      ];
+    },
+
+    // ContextRail: TASK-0017
+    // Invariant: Switching global signal mode couples both channels cleanly to Encoder (`pulse/pulse`) or Analog without locking axes.
+    setSignalMode(mode) {
+      if (mode === 'pulse') {
+        userRoleOverrides[0] = 'pulse';
+        userRoleOverrides[1] = 'pulse';
+      } else {
+        const autoIsPulse =
+          roleSuggestion &&
+          (roleSuggestion.roles[0] === 'pulse' || roleSuggestion.roles[1] === 'pulse');
+        userRoleOverrides[0] = autoIsPulse ? 'unknown' : null;
+        userRoleOverrides[1] = autoIsPulse ? 'unknown' : null;
+      }
+      runCandidateScan();
+      return [
+        userRoleOverrides[0] || roleSuggestion.roles[0],
+        userRoleOverrides[1] || roleSuggestion.roles[1]
+      ];
     },
 
     updateScannerOptions(newOpts) {

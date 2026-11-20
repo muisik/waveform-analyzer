@@ -181,6 +181,12 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
 - Last updated: 2026-11-20
 - History: project-memory/HISTORY.md#task-0016--polish-brand-first-settings-ux-offline-hsveyedropperwinforms-color-picker-empty-recording-report-alert-and-paginated-a4-pdf-layout
 
+## TASK-0017 — Add Analog/Encoder signal mode toggle, coupled pulse channels, Alt Grafik label, and horizontal strip Encoder navigation
+- Status: completed
+- Related: DEC-0009, REQ-0001, REQ-0006
+- Last updated: 2026-11-20
+- History: project-memory/HISTORY.md#task-0017--add-analogencoder-signal-mode-toggle-coupled-pulse-channels-alt-grafik-label-and-horizontal-strip-encoder-navigation
+
 ## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
 - Status: completed
 - Related: DEC-0007, REQ-0004, REQ-0006

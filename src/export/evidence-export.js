@@ -880,7 +880,12 @@ async function renderDualPlotDataUrl(Plotly, session, rangeX, opts = {}) {
       yaxis2: {
         domain: [0.0, 0.37],
         autorange: true,
-        title: { text: opts.lang === 'en' ? 'Fluctuation (mV)' : 'Dalgalanma (mV)', font: { size: 12 } },
+        title: {
+          text: roles.every(r => r === CHANNEL_ROLES.PULSE)
+            ? (opts.lang === 'en' ? 'Plateau Ripple (mV)' : 'Plato Dalgalanması (mV)')
+            : (opts.lang === 'en' ? 'Fluctuation (mV)' : 'Dalgalanma (mV)'),
+          font: { size: 12 }
+        },
         gridcolor: '#e2e8f0',
         linecolor: '#94a3b8',
         mirror: true

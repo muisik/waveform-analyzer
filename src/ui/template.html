@@ -97,6 +97,8 @@
 
         <span class="ctrl-inline-light">
           <select id="viewDiv" data-i18n-title="viewDivTitle" title="Ekran dikey görüntü ölçeği (10 div · V/div — görünür sinyali otomatik ortalar, veriyi değiştirmez)">
+            <option value="10">10 V/div</option>
+            <option value="5">5 V/div</option>
             <option value="2">2 V/div</option>
             <option value="1" selected>1 V/div</option>
             <option value="0.5">500 mV/div</option>
@@ -110,8 +112,14 @@
           </select>
         </span>
 
+        <button id="signalModeToggleBtn" class="mode-flip-btn" type="button" title="Aktif analiz modu: Analog · Tıklayarak Enkoder moduna geçin">
+          <span class="mode-prefix" data-i18n="signalModePrefix">Mod:</span>
+          <span id="signalModeCurVal" class="mode-cur">Analog</span>
+          <span id="signalModeNextVal" class="mode-next">→ Enkoder</span>
+        </button>
+
         <button id="lowerModeToggleBtn" class="mode-flip-btn" type="button" title="Şu anki alt grafik: Dalgalanma (P5–P95) · Tıklayınca Sıçrama moduna geçer">
-          <span class="mode-prefix" data-i18n="lowerModePrefix">Tanım:</span>
+          <span class="mode-prefix" data-i18n="lowerModePrefix">Alt Grafik:</span>
           <span id="lowerModeCurVal" class="mode-cur">Dalgalanma</span>
           <span id="lowerModeNextVal" class="mode-next">→ Sıçrama</span>
         </button>
@@ -214,7 +222,7 @@
         <div class="live-readouts">
           <span id="hoverReadout">Fareyle sinyal üzerinde gezerek örnek değerini okuyun.</span>
           <span id="cursorReadout"><strong>A/B İmleç:</strong> Shift+Tık (A) · Alt+Tık (B)</span>
-          <span class="mouse-hint" data-i18n="mouseHint" data-i18n-title="mouseHintTitle" title="Fare kısayolları: Tekerlek=X+Y imleç merkezli zoom · Shift+Tekerlek=Sadece X · Ctrl+Tekerlek=Sadece Y · Orta tuş sürükle=Gezinme (Pan) · Sol sürükle=Kutu Zoom · Çift tık=Otomatik Ölçek">Tekerlek: X/Y Zoom · Shift: X · Ctrl: Y · Orta Tuş: Pan · Sol: Kutu</span>
+          <span id="mouseHint" class="mouse-hint" data-i18n="mouseHint" data-i18n-title="mouseHintTitle" title="Fare kısayolları: Tekerlek=X+Y imleç merkezli zoom · Shift+Tekerlek=Sadece X · Ctrl+Tekerlek=Sadece Y · Orta tuş sürükle=Gezinme (Pan) · Sol sürükle=Kutu Zoom · Çift tık=Otomatik Ölçek">Tekerlek: X/Y Zoom · Shift: X · Ctrl: Y · Orta Tuş: Pan · Sol: Kutu</span>
         </div>
       </div>
 

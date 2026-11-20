@@ -823,17 +823,37 @@ label.file-btn-label input[type="file"] {
   color: #0369a1;
 }
 
-.mode-flip-btn:hover:not(.just-toggled) {
+.mode-flip-btn:hover:not(.just-toggled):not(.is-locked):not(:disabled) {
   background: #eff6ff;
   border-color: #93c5fd;
 }
 
-.mode-flip-btn:hover:not(.just-toggled) .mode-cur {
+.mode-flip-btn:hover:not(.just-toggled):not(.is-locked):not(:disabled) .mode-cur {
   display: none;
 }
 
-.mode-flip-btn:hover:not(.just-toggled) .mode-next {
+.mode-flip-btn:hover:not(.just-toggled):not(.is-locked):not(:disabled) .mode-next {
   display: inline;
+}
+
+.mode-flip-btn.is-pulse-active {
+  background: #f0fdfa;
+  border-color: #5eead4;
+}
+
+.mode-flip-btn.is-pulse-active .mode-cur {
+  color: #0f766e;
+}
+
+.mode-flip-btn.is-locked {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  cursor: default;
+  opacity: 0.92;
+}
+
+.mode-flip-btn.is-locked .mode-cur {
+  color: #334155;
 }
 
 .compact-top-num {

@@ -929,13 +929,16 @@ def run_browser_smoke_tests():
                 strip: document.getElementById('compactChannelStrip').textContent,
                 y2Title: (typeof p.layout.yaxis2.title === 'string' ? p.layout.yaxis2.title : p.layout.yaxis2.title?.text) || p._fullLayout?.yaxis2?.title?.text || '',
                 evRole0: ev.channels[0].roleLabel,
-                evRole1: ev.channels[1].roleLabel
+                evRole1: ev.channels[1].roleLabel,
+                lowerBtnText: document.getElementById('lowerModeToggleBtn').textContent,
+                signalBtnText: document.getElementById('signalModeToggleBtn').textContent
             };
         """)
         assert en_checks["lang"] == "en" and "Review" in en_checks["tab1"] and "Full Span" in en_checks["resetBtn"], f"Topbar EN switch failed: {en_checks}"
         assert "DC / Noise Monitor" in en_checks["strip"] and "Position / Motion Output" in en_checks["strip"] and "Baseline" in en_checks["strip"], f"Summary strip EN role failed: {en_checks}"
         assert "Local variation" in en_checks["y2Title"], f"Lower plot axis EN failed: {en_checks}"
         assert en_checks["evRole0"] == "DC / Noise Monitor" and en_checks["evRole1"] == "Position / Motion Output"
+        assert "Lower Plot:" in en_checks["lowerBtnText"] and "Mode:" in en_checks["signalBtnText"] and "Analog" in en_checks["signalBtnText"], f"EN signal/lower button labels failed: {en_checks}"
 
         driver.find_element(By.ID, "openHelpBtn").click()
         time.sleep(0.15)
@@ -992,27 +995,164 @@ def run_browser_smoke_tests():
         assert dark_theme["mode"] == "dark" and "Koyu Tema" in dark_theme["badge"], f"Dark header theme failed: {dark_theme}"
         assert dark_theme["headerText"] == "#f8fafc" and "255, 255, 255" in dark_theme["logoOutline"], f"Dark theme contrast/outline failed: {dark_theme}"
 
-        # Verify Square Wave / Pulse Encoder option exists in role selectors
+        # Verify Square Wave / Pulse Encoder option exists in role selectors AND couples CH1<->CH2 automatically (TASK-0017)
         role_opts = driver.execute_script("return Array.from(document.getElementById('roleCh1').options).map(o => o.value);")
         assert "pulse" in role_opts, f"Expected 'pulse' role option in #roleCh1: {role_opts}"
+        Select(driver.find_element(By.ID, "roleCh1")).select_by_value("pulse")
+        assert driver.find_element(By.ID, "roleCh2").get_attribute("value") == "pulse", "Selecting pulse on CH1 must automatically couple CH2 to pulse"
+        Select(driver.find_element(By.ID, "roleCh2")).select_by_value("wiper")
+        assert driver.find_element(By.ID, "roleCh1").get_attribute("value") != "pulse", "Leaving pulse on CH2 must exit pulse on CH1 too"
+        Select(driver.find_element(By.ID, "roleCh1")).select_by_value("auto")
+        Select(driver.find_element(By.ID, "roleCh2")).select_by_value("auto")
         driver.find_element(By.ID, "brandResetColorBtn").click()
         driver.find_element(By.ID, "settingsCancelBtn").click()
         time.sleep(0.15)
 
-        # Load synthetic 24V Pulse Encoder sample and verify auto-role, digital compact strip & 6 digital findings (TASK-0013)
+        # Verify Analog mode subbar placement: #signalModeToggleBtn immediately left of #lowerModeToggleBtn ('Alt Grafik:', NOT 'Tanım:') (TASK-0017)
+        analog_subbar = driver.execute_script("""
+            const sig = document.getElementById('signalModeToggleBtn');
+            const low = document.getElementById('lowerModeToggleBtn');
+            const sr = sig.getBoundingClientRect();
+            const lr = low.getBoundingClientRect();
+            return {
+                sigText: sig.textContent.trim(),
+                lowText: low.textContent.trim(),
+                sigPulse: sig.classList.contains('is-pulse-active'),
+                lowDisabled: low.disabled,
+                lowLocked: low.classList.contains('is-locked'),
+                leftOfLower: sr.right <= lr.left + 12 && Math.abs(sr.top - lr.top) <= 4
+            };
+        """)
+        assert "Mod:" in analog_subbar["sigText"] and "Analog" in analog_subbar["sigText"] and not analog_subbar["sigPulse"], f"Analog signal mode button check failed: {analog_subbar}"
+        assert "Alt Grafik:" in analog_subbar["lowText"] and "Tanım:" not in analog_subbar["lowText"], f"Lower plot label must be 'Alt Grafik:' (never 'Tanım:'): {analog_subbar}"
+        assert not analog_subbar["lowDisabled"] and not analog_subbar["lowLocked"] and analog_subbar["leftOfLower"], f"Analog subbar layout/state failed: {analog_subbar}"
+
+        # Load synthetic 24V Pulse Encoder sample and verify auto-mode switch, locked single lower plot, horizontal X wheel/strip drag, AND unlocked Y controls (TASK-0013 + TASK-0017)
         pulse_sample = ROOT / "samples" / "12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec"
         if pulse_sample.exists():
             driver.find_element(By.ID, "file").send_keys(str(pulse_sample))
             time.sleep(0.65)
             pulse_ui = driver.execute_script("""
+                const p = document.getElementById('plot');
+                const sig = document.getElementById('signalModeToggleBtn');
+                const low = document.getElementById('lowerModeToggleBtn');
                 const strip = document.getElementById('compactChannelStrip').textContent;
                 const badge = document.getElementById('clueCountBadge').textContent;
-                return { strip, badge };
+                const hint = document.getElementById('mouseHint').textContent;
+                const annTexts = (p.layout.annotations || []).map(a => a.text || '').join(' | ');
+                return {
+                    strip, badge, hint, annTexts,
+                    sigCur: document.getElementById('signalModeCurVal').textContent,
+                    sigPulse: sig.classList.contains('is-pulse-active'),
+                    lowCur: document.getElementById('lowerModeCurVal').textContent,
+                    lowDisabled: low.disabled,
+                    lowLocked: low.classList.contains('is-locked'),
+                    yFixed: Boolean(p.layout.yaxis.fixedrange)
+                };
             """)
             assert "Kare Dalga / Enkoder" in pulse_ui["strip"] and "darbe" in pulse_ui["strip"] and "Duty" in pulse_ui["strip"], f"Pulse compact strip failed: {pulse_ui}"
             assert "6" in pulse_ui["badge"], f"Expected 6 findings badge for 24V Pulse sample: {pulse_ui}"
+            assert pulse_ui["sigCur"] == "Enkoder" and pulse_ui["sigPulse"], f"Pulse file must auto-switch Mod to Enkoder: {pulse_ui}"
+            assert pulse_ui["lowDisabled"] and pulse_ui["lowLocked"] and "Plato" in pulse_ui["lowCur"], f"Encoder mode must lock Alt Grafik to single Plato (mV): {pulse_ui}"
+            assert "Mantık Platosu" in pulse_ui["annTexts"], f"Encoder lower subplot caption must show Logic Plateau Ripple: {pulse_ui}"
+            assert "Yatay (X) Zum" in pulse_ui["hint"] and "Sol: Yatay Şerit" in pulse_ui["hint"], f"Encoder mouse hint must explain X-zoom & strip drag: {pulse_ui}"
 
-        print("  [PASS] Grouped findings, Tab 2/3, Settings, Adaptive Header Theme, Pulse Encoder UI, Global TR<->EN sync, W3C Middle-Pan vs Left-Box, Rapid V/div->2, Fullscreen preserved")
+            # 1) Plain Wheel in Encoder mode -> zooms X ONLY (Y stays fixed)
+            p_center = driver.execute_script("""
+                const p = document.getElementById('plot');
+                const fl = p._fullLayout;
+                const rect = p.getBoundingClientRect();
+                return {
+                    x: rect.left + fl.xaxis._offset + fl.xaxis._length * 0.5,
+                    y: rect.top + fl.yaxis._offset + fl.yaxis._length * 0.5
+                };
+            """)
+            xr0 = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+            yr0 = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            driver.execute_script("""
+                document.getElementById('plot').dispatchEvent(new WheelEvent('wheel', {
+                    deltaY: -120, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true
+                }));
+            """, p_center["x"], p_center["y"])
+            time.sleep(0.25)
+            xr1 = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+            yr1 = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            assert (xr1[1] - xr1[0]) < (xr0[1] - xr0[0]) * 0.9, f"Encoder plain Wheel must zoom X in: {xr0} -> {xr1}"
+            assert abs(yr1[0] - yr0[0]) < 1e-6 and abs(yr1[1] - yr0[1]) < 1e-6, f"Encoder plain Wheel must NOT change Y range: {yr0} -> {yr1}"
+
+            # 2) Left-drag in Encoder mode -> full-height horizontal time-strip zooms X ONLY (Y stays untouched!)
+            p_drag = driver.execute_script("""
+                const el = document.querySelector('#plot .nsewdrag.drag');
+                const r = el.getBoundingClientRect();
+                return { x: Math.round(r.left + r.width * 0.5), y: Math.round(r.top + r.height * 0.5) };
+            """)
+            mouse_enc = PointerInput(interaction.POINTER_MOUSE, "mouse")
+            act_strip = ActionBuilder(driver, mouse=mouse_enc)
+            act_strip.pointer_action.move_to_location(p_drag["x"] - 80, p_drag["y"] - 40)
+            act_strip.pointer_action.pointer_down(button=0)
+            act_strip.pointer_action.move_by(160, 80)
+            act_strip.pointer_action.pause(0.05)
+            act_strip.pointer_action.pointer_up(button=0)
+            act_strip.perform()
+            time.sleep(0.3)
+            xr2 = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+            yr2 = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            assert (xr2[1] - xr2[0]) < (xr1[1] - xr1[0]) * 0.75, f"Encoder left-drag strip must zoom X in: {xr1} -> {xr2}"
+            assert abs(yr2[0] - yr1[0]) < 1e-6 and abs(yr2[1] - yr1[1]) < 1e-6, f"Encoder left-drag horizontal strip must NOT alter Y range: {yr1} -> {yr2}"
+
+            # 3) Graphs are NOT locked: Ctrl+Wheel, V/div (5 V/div & 10 V/div), Auto Y, and Middle-drag Pan MUST still modify Y freely!
+            driver.execute_script("""
+                document.getElementById('plot').dispatchEvent(new WheelEvent('wheel', {
+                    deltaY: -120, ctrlKey: true, clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true
+                }));
+            """, p_center["x"], p_center["y"])
+            time.sleep(0.25)
+            yr3 = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            assert (yr3[1] - yr3[0]) < (yr2[1] - yr2[0]) * 0.9, f"Ctrl+Wheel in Encoder mode must still zoom Y freely: {yr2} -> {yr3}"
+
+            Select(driver.find_element(By.ID, "viewDiv")).select_by_value("5")
+            time.sleep(0.25)
+            yr_5v = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            assert abs((yr_5v[1] - yr_5v[0]) - 50.0) < 0.2, f"5 V/div (10 div = 50 V) must work freely in Encoder mode: {yr_5v}"
+
+            driver.find_element(By.ID, "autoY").click()
+            time.sleep(0.25)
+            yr_auto = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            assert (yr_auto[1] - yr_auto[0]) < 40.0, f"Auto Y must still re-fit 24V rails freely in Encoder mode: {yr_auto}"
+
+            # Middle-drag Pan in Encoder mode must still pan BOTH X and Y freely
+            xr_pre_mp = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+            yr_pre_mp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            mouse_emp = PointerInput(interaction.POINTER_MOUSE, "mouse")
+            act_emp = ActionBuilder(driver, mouse=mouse_emp)
+            act_emp.pointer_action.move_to_location(p_drag["x"], p_drag["y"])
+            act_emp.pointer_action.pointer_down(button=1)
+            act_emp.pointer_action.move_by(70, -45)
+            act_emp.pointer_action.pause(0.05)
+            act_emp.pointer_action.pointer_up(button=1)
+            act_emp.perform()
+            time.sleep(0.2)
+            xr_post_mp = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
+            yr_post_mp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
+            assert abs(xr_post_mp[0] - xr_pre_mp[0]) > 1e-4 and abs(yr_post_mp[0] - yr_pre_mp[0]) > 0.2, f"Middle-drag Pan must move X & Y freely in Encoder mode: X {xr_pre_mp}->{xr_post_mp}, Y {yr_pre_mp}->{yr_post_mp}"
+
+            # 4) Manual toggle Mod: Enkoder -> Analog unlocks Alt Grafik & restores Analog mode; toggling back restores Enkoder cleanly
+            driver.find_element(By.ID, "signalModeToggleBtn").click()
+            time.sleep(0.35)
+            toggled_analog = driver.execute_script("""
+                return {
+                    sigCur: document.getElementById('signalModeCurVal').textContent,
+                    sigPulse: document.getElementById('signalModeToggleBtn').classList.contains('is-pulse-active'),
+                    lowDisabled: document.getElementById('lowerModeToggleBtn').disabled,
+                    lowCur: document.getElementById('lowerModeCurVal').textContent
+                };
+            """)
+            assert toggled_analog["sigCur"] == "Analog" and not toggled_analog["sigPulse"] and not toggled_analog["lowDisabled"], f"Manual switch to Analog failed: {toggled_analog}"
+            driver.find_element(By.ID, "signalModeToggleBtn").click()
+            time.sleep(0.35)
+            assert driver.find_element(By.ID, "signalModeCurVal").text == "Enkoder" and driver.find_element(By.ID, "lowerModeToggleBtn").get_attribute("disabled") is not None
+
+        print("  [PASS] Grouped findings, Tab 2/3, Settings, Adaptive Header Theme, Pulse Encoder Mode/Strip/Unlocked-Y, Global TR<->EN sync, W3C Middle-Pan vs Left-Box, Rapid V/div->2, Fullscreen preserved")
 
     finally:
         driver.quit()

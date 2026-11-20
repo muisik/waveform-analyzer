@@ -215,6 +215,23 @@ export function getMotionStateLabelText(code, slope = 0, lang = 'tr') {
 
 export function getLowerModeMeta(mode, lang = 'tr') {
   const l = normalizeLang(lang);
+  if (mode === 'pulse_plateau') {
+    return l === 'en'
+      ? {
+          yAxisTitle: 'Plateau ripple (mV)',
+          caption: 'Logic Plateau Ripple (Switching Edges Excluded · mV)',
+          lineLabel: 'Plateau ripple (P95)',
+          markerLabel: 'Plateau overshoot peak',
+          traceYTitle: 'Plateau ripple (mV)'
+        }
+      : {
+          yAxisTitle: 'Plato dalgalanması (mV)',
+          caption: 'Mantık Platosu Dalgalanması (Geçiş Kenarları Hariç · mV)',
+          lineLabel: 'Plato dalgalanması (P95)',
+          markerLabel: 'Plato taşma tepesi',
+          traceYTitle: 'Plato dalgalanması (mV)'
+        };
+  }
   if (mode === 'outlier') {
     return l === 'en'
       ? {
@@ -837,13 +854,22 @@ export const UI_I18N = Object.freeze({
     autoYBtn: '↕ Oto Y',
     autoYTitle: 'Görünür sinyallere otomatik ortak dikey ölçek sığdır (Kısayol: F)',
     viewDivTitle: 'Ekran dikey görüntü ölçeği (10 div · V/div — görünür sinyali otomatik ortalar, veriyi değiştirmez)',
-    lowerModePrefix: 'Tanım:',
+    signalModePrefix: 'Mod:',
+    signalModeAnalog: 'Analog',
+    signalModePulse: 'Enkoder',
+    signalModeToPulseHint: '→ Enkoder',
+    signalModeToAnalogHint: '→ Analog',
+    signalModeToPulseTitle: 'Aktif analiz modu: Analog (Konum / Gürültü / Genel) · Tıklayarak Enkoder (Kare Dalga · iki kanal) moduna geçin',
+    signalModeToAnalogTitle: 'Aktif analiz modu: Enkoder (Kare Dalga · iki kanal) · Tıklayarak Analog moda geçin',
+    lowerModePrefix: 'Alt Grafik:',
     lowerModeVarBtn: 'Dalgalanma',
     lowerModeOutBtn: 'Sıçrama',
+    lowerModePlateauBtn: 'Plato (mV)',
     lowerModeToOutHint: '→ Sıçrama',
     lowerModeToVarHint: '→ Dalgalanma',
     lowerModeToOutTitle: 'Şu anki alt grafik: Dalgalanma (P5–P95) · Tıklayınca Sıçrama moduna geçer',
     lowerModeToVarTitle: 'Şu anki alt grafik: Anlık Sıçrama Farkı · Tıklayınca Dalgalanma moduna geçer',
+    lowerModePlateauTitle: 'Enkoder modunda alt grafik sabit olarak mantık platosu dalgalanmasını gösterir (geçiş kenarları hariç).',
     stripNoiseBase: 'Zemin',
     stripNoisePeak: 'En büyük darbe',
     stripWiperBase: 'Pürüz',
@@ -876,7 +902,8 @@ export const UI_I18N = Object.freeze({
     addVisibleFromMenuBtn: '➕ Görünür Aralığı Rapora Ekle',
     openReportFromMenuBtn: '📑 Rapor Hazırla...',
     mouseHint: 'Tekerlek: X/Y Zoom · Shift: X · Ctrl: Y · Orta Tuş: Pan · Sol: Kutu',
-    mouseHintTitle: 'Fare kısayolları: Tekerlek=X+Y imleç merkezli zoom · Shift+Tekerlek=Sadece X · Ctrl+Tekerlek=Sadece Y · Orta tuş sürükle=Gezinme (Pan) · Sol sürükle=Kutu Zoom · Çift tık=Otomatik Ölçek',
+    mouseHintPulse: 'Tekerlek: Yatay (X) Zum · Ctrl: Y · Shift: X/Y · Orta Tuş: Pan · Sol: Yatay Şerit',
+    mouseHintTitle: 'Fare kısayolları: Tekerlek=İmleç merkezli zoom · Shift/Ctrl=Eksen seçimi · Orta tuş sürükle=Gezinme (Pan) · Sol sürükle=Kutu/Şerit Zoom · Çift tık=Otomatik Ölçek',
 
     // Mark form & Strip & Card
     markVerdictLabel: 'Değerlendirme',
@@ -1106,13 +1133,22 @@ export const UI_I18N = Object.freeze({
     autoYBtn: '↕ Fit Y',
     autoYTitle: 'Auto-fit shared vertical scale across visible traces (Shortcut: F)',
     viewDivTitle: 'Display vertical grid scale (10 div · V/div — auto-centers on visible signal, never alters data)',
-    lowerModePrefix: 'Mode:',
+    signalModePrefix: 'Mode:',
+    signalModeAnalog: 'Analog',
+    signalModePulse: 'Encoder',
+    signalModeToPulseHint: '→ Encoder',
+    signalModeToAnalogHint: '→ Analog',
+    signalModeToPulseTitle: 'Active analysis mode: Analog (Position / Noise / Generic) · Click to switch to Encoder (Square Wave · both channels) mode',
+    signalModeToAnalogTitle: 'Active analysis mode: Encoder (Square Wave · both channels) · Click to switch to Analog mode',
+    lowerModePrefix: 'Lower Plot:',
     lowerModeVarBtn: 'Fluctuation',
     lowerModeOutBtn: 'Outliers',
+    lowerModePlateauBtn: 'Plateau (mV)',
     lowerModeToOutHint: '→ Outliers',
     lowerModeToVarHint: '→ Fluctuation',
     lowerModeToOutTitle: 'Current lower plot: Local Fluctuation · Click to switch to Outliers',
     lowerModeToVarTitle: 'Current lower plot: Outliers Diff · Click to switch to Local Fluctuation',
+    lowerModePlateauTitle: 'In Encoder mode, the lower plot displays logic plateau ripple (switching edges excluded).',
     stripNoiseBase: 'Baseline',
     stripNoisePeak: 'Peak burst',
     stripWiperBase: 'Ripple',
@@ -1145,7 +1181,8 @@ export const UI_I18N = Object.freeze({
     addVisibleFromMenuBtn: '➕ Add Visible Range to Report',
     openReportFromMenuBtn: '📑 Build Report...',
     mouseHint: 'Wheel: X/Y Zoom · Shift: X · Ctrl: Y · Middle Drag: Pan · Left Drag: Box Zoom',
-    mouseHintTitle: 'Mouse shortcuts: Wheel=Cursor-centered X+Y zoom · Shift+Wheel=X only · Ctrl+Wheel=Y only · Middle drag=Pan/navigate only · Left drag=Box zoom · Double-click=Auto-scale',
+    mouseHintPulse: 'Wheel: Horizontal (X) Zoom · Ctrl: Y · Shift: X/Y · Middle Drag: Pan · Left Drag: Time Strip',
+    mouseHintTitle: 'Mouse shortcuts: Wheel=Cursor-centered zoom · Shift/Ctrl=Axis override · Middle drag=Pan · Left drag=Box/Strip zoom · Double-click=Auto-scale',
 
     // Mark form & Strip & Card
     markVerdictLabel: 'Evaluation',

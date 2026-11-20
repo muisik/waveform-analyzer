@@ -306,15 +306,10 @@ export function suggestChannelRoles(recording, channelValues, blockMetrics, lang
   const isMoving1 = stats[1].spanV >= 2.0 && stats[1].p90SpanV >= 1.0;
 
   if (pulseProbes[0].isPulse || pulseProbes[1].isPulse) {
-    const roles = [0, 1].map(c => {
-      if (pulseProbes[c].isPulse) return CHANNEL_ROLES.PULSE;
-      const moving = c === 0 ? isMoving0 : isMoving1;
-      if (!moving && stats[c].spanV < 2.0) return CHANNEL_ROLES.NOISE;
-      if (moving) return CHANNEL_ROLES.WIPER;
-      return CHANNEL_ROLES.UNKNOWN;
-    });
+    // ContextRail: TASK-0017
+    // Invariant: Digital Encoder mode always couples both channels to `pulse` (never half-pulse / half-analog).
     const out = {
-      roles,
+      roles: [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE],
       reasonKind: 'pulse_detected',
       stats,
       pulseProbes

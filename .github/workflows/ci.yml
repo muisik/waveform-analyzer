@@ -74,9 +74,18 @@ jobs:
               throw "Prod HTML leaked forbidden string: $forbidden"
             }
           }
-          $selfTest = & "dist/desktop-prod/Waveform_Analyzer.exe" --self-test
-          if ($LASTEXITCODE -ne 0 -or ($selfTest -notmatch 'SELF_TEST_OK:bytes=')) {
-            throw "Prod EXE --self-test failed: $selfTest"
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = (Resolve-Path "dist/desktop-prod/Waveform_Analyzer.exe").Path
+          $psi.Arguments = "--self-test"
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.UseShellExecute = $false
+          $p = [System.Diagnostics.Process]::Start($psi)
+          $selfTest = $p.StandardOutput.ReadToEnd().Trim()
+          $selfErr = $p.StandardError.ReadToEnd().Trim()
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0 -or ($selfTest -notmatch 'SELF_TEST_OK:bytes=')) {
+            throw "Prod EXE --self-test failed (exit=$($p.ExitCode)): out='$selfTest' err='$selfErr'"
           }
           Write-Host "Prod purity & self-test OK: $selfTest"
 

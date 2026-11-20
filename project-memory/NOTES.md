@@ -10,31 +10,31 @@ When a task is completed or cancelled, detailed implementation notes, acceptance
 
 ## REQ-0001 — Preserve raw waveform bytes, frame boundaries, and calibration provenance
 - Status: accepted
-- Related: TASK-0001, TASK-0002, DEC-0002, RISK-0001
+- Related: TASK-0001, TASK-0002, TASK-0013, DEC-0002, RISK-0001
 - Last updated: 2026-11-19
 
-Initial architecture requirement (2026-11-16). Source `.REC`/`.CSV` files must remain immutable; `validFrameCount` must strictly bound parsed `.REC` frames so stale bank slots (e.g., `SAMPLE_NOISY.rec` slots 37–75) are ignored; raw ADC codes must never be fabricated for CSV files; display scaling (`V/div`) must stay isolated from calibration and data values; intra-frame analytics and plots must never interpolate across unverified frame gaps.
+Source `.REC`/`.CSV` files must remain immutable; `validFrameCount` must strictly bound parsed `.REC` frames so stale bank slots beyond `validFrameCount` are ignored; raw ADC codes must never be fabricated for CSV files; display scaling (`V/div`) must stay isolated from calibration and data values; intra-frame analytics and plots must never interpolate across unverified frame gaps.
 
 ## REQ-0002 — Fully offline standalone HTML and single-file desktop EXE with fixture-free production mode
 - Status: accepted
-- Related: TASK-0001, TASK-0012, DEC-0001, RISK-0003
+- Related: TASK-0001, TASK-0012, DEC-0001, DEC-0008, RISK-0003
 - Last updated: 2026-11-19
 
-Offline-first packaging requirement (2026-11-16). No files leave the local machine; no local HTTP/TCP server or external browser launch is permitted in the desktop EXE; Plotly.js (with MIT license preserved), WebView2 assemblies, bilingual manual, and UI assets embed offline. Production `--no-fixtures` builds must embed zero sample `.rec`/`.csv` bytes or filenames.
+No files leave the local machine; no local HTTP/TCP server or external browser launch is permitted in the desktop EXE; Plotly.js (MIT license preserved in `third_party/plotly/`), WebView2 assemblies, bilingual manual, and UI assets embed offline. Production `--no-fixtures` builds must embed zero sample `.rec`/`.csv` bytes or filenames.
 
 ## REQ-0003 — Independent per-channel CH1/CH2 detection, monotonic tolerance thresholds, and unified findings
 - Status: accepted
 - Related: TASK-0002, TASK-0007, TASK-0009, DEC-0003, DEC-0006
 - Last updated: 2026-11-19
 
-User-directed requirement (2026-11-18). Noise and Position Output channels have distinct physical noise floors and must derive independent automatic thresholds from their own data. Explicit `CH1 Tol (mV)` and `CH2 Tol (mV)` must evaluate per channel monotonically (raising a threshold never increases finding count). Automatic findings (red), healthy-reference deviations (purple), and manual marks (gold) appear in one unified Findings table and toggle independently via plot legend pills.
+User-directed requirement (2026-11-18). DC / Noise Monitor and Position / Motion Output channels have distinct physical noise floors and must derive independent automatic thresholds from their own data. Explicit `CH1 Tol (mV)` and `CH2 Tol (mV)` must evaluate per channel monotonically (raising a threshold never increases finding count). Automatic findings (red), healthy-reference deviations (purple), and manual marks (gold) appear in one unified Findings table and toggle independently via plot legend pills.
 
 ## REQ-0004 — Non-verdict engineering inspection and Position-Output-only stroke estimation
 - Status: accepted
-- Related: TASK-0004, TASK-0005, TASK-0011, DEC-0007
+- Related: TASK-0004, TASK-0005, TASK-0011, TASK-0013, DEC-0007
 - Last updated: 2026-11-19
 
-Engineering inspection policy (2026-11-16). The software must never emit automated pass/fail warranty decisions; report technician evaluation defaults to `"Değerlendirme yapılmadı"` / `"Not evaluated"`. Stroke `%` and equivalent `mm` fluctuations apply exclusively to Position Output (`wiper`), never Noise Monitor voltage. Unmeasured stroke intervals render gray and are never assumed healthy; inferred min–max spans without explicit `Vmin–Vmax` carry provisional-span styling.
+The software must never emit automated pass/fail warranty decisions; report technician evaluation defaults to `"Değerlendirme yapılmadı"` / `"Not evaluated"`. Stroke `%` and equivalent `mm` fluctuations apply exclusively to Position / Motion Output (`wiper`), never DC / Noise Monitor voltage. Unmeasured stroke intervals render gray and are never assumed healthy; inferred min–max spans without explicit `Vmin–Vmax` carry provisional-span styling.
 
 ## REQ-0005 — Persistent 4-stroke-group healthy reference archive with mandatory integer Stroke
 - Status: accepted
@@ -56,7 +56,7 @@ User-directed requirement (2026-11-16/18). Language switching is governed solely
 - Last updated: 2026-11-19
 - Reflected in: scripts/Launcher.cs, scripts/build-bundle.js, project-memory/SYSTEM.md
 
-Replaced the legacy `TcpListener` HTTP launcher with a self-contained WinForms + WebView2 executable (`csc.exe` x64). Embedded HTML is served purely from RAM via `WebResourceRequested` (avoiding the 2 MB `NavigateToString` cap), managed WebView2 DLLs load via `AssemblyResolve`, and native `WebView2Loader.dll` extracts with SHA-256 verification to `%LOCALAPPDATA%\WaveformAnalyzer\native\`. File bytes, saves, and reference storage pass over `PostWebMessageAsJson`, eliminating firewall prompts and open TCP ports.
+Replaced the legacy `TcpListener` HTTP launcher with a self-contained WinForms + WebView2 executable (`csc.exe` x64). Embedded HTML is served purely from RAM via `WebResourceRequested` (avoiding the 2 MB `NavigateToString` cap), managed WebView2 DLLs load via `AssemblyResolve`, and native `WebView2Loader.dll` extracts with SHA-256 verification to `%LOCALAPPDATA%\WaveformAnalyzer\native\`. File bytes, saves, brand config, and reference storage pass over `PostWebMessageAsJson`, eliminating firewall prompts and open TCP ports.
 
 ## DEC-0002 — Use nominal frame-sequence X axis with null breaks instead of overlap trimming
 - Status: accepted
@@ -64,7 +64,7 @@ Replaced the legacy `TcpListener` HTTP launcher with a self-contained WinForms +
 - Last updated: 2026-11-19
 - Reflected in: src/time/nominal-axis.js, project-memory/SYSTEM.md
 
-Empirical REC timestamp deltas (~397 ms) differ from nominal 500 ms frame spans (~103 ms apparent overlap), and earlier prototype overlap trimming (v0.3) produced artificial spikes. Frames are placed sequentially on a clearly labeled nominal recording axis separated by `null` breaks, preserving 100% of raw samples and exposing raw uint64 REC timestamps separately in hover/inspector details.
+Empirical REC timestamp deltas (~397 ms) differ from nominal 500 ms frame spans (~103 ms apparent overlap), and earlier overlap trimming produced artificial spikes. Frames are placed sequentially on a clearly labeled nominal recording axis separated by `null` breaks, preserving 100% of raw samples and exposing raw uint64 REC timestamps separately in hover/inspector details.
 
 ## DEC-0003 — Independent per-channel auto baselines and fixed-pool NMS monotonic tolerance
 - Status: accepted
@@ -88,7 +88,7 @@ Chosen over SQLite to maintain zero runtime native dependencies and human-readab
 - Last updated: 2026-11-19
 - Reflected in: src/model/profiles.js, src/analysis/events.js, tests/run-tests.js, project-memory/SYSTEM.md
 
-User-directed engineering decision (2026-11-19). Comparing a recording to its own healthy reference previously triggered false purple deviations because Noise profiles stored detrended `p95P90Mv` while checking raw `rawP90Mv` against `1.3 * P95` (ignoring the top 5% normal tail and `+1 LSB` ADC steps). Rather than patching with a same-file fingerprint skip, Layer B compares identical metrics (`rawP90Mv` for Noise, `quadP90Mv` for Wiper) and stores reference `maxRawP90Mv` / `maxQuadP90Mv`, setting the deviation threshold to `max(refP95 * 1.45, refP95 + max(stepMv * 1.25, 60), refMaxP90 * 1.05, refBaseFloor + 60, 60)`. Identical signals naturally yield zero deviations without any bypass.
+User-directed engineering decision (2026-11-19). Layer B compares identical metrics (`rawP90Mv` for DC/Noise, `quadP90Mv` for Position/Motion) and stores reference `maxRawP90Mv` / `maxQuadP90Mv`, setting the deviation threshold to `max(refP95 * 1.45, refP95 + max(stepMv * 1.25, 60), refMaxP90 * 1.05, refBaseFloor + 60, 60)`. Identical signals naturally yield zero deviations without any fingerprint bypass.
 
 ## DEC-0006 — Single-frame paginated Tab 3 inspector with tolerance-driven notable frame stepping
 - Status: accepted
@@ -98,63 +98,68 @@ User-directed engineering decision (2026-11-19). Comparing a recording to its ow
 
 User-directed UX simplification (2026-11-19). Removed `◀ Blok / Blok ▶` and `◀ Sapmalı / Sapmalı ▶` buttons; each frame (`1600` samples) renders as a single unit with 64-row bottom-right numbered pagination. `isNotable` aligns strictly with active `CH1/CH2 Tol` or Auto findings; toggling `Yalnızca yüksek sapmalı örnekler` automatically skips clean frames and converts `◀ Kare / Kare ▶` into flagged-frame navigation.
 
-## DEC-0007 — Configurable topbar logo and PDF report branding
-- Status: proposed
-- Related: TASK-0011, REQ-0006
+## DEC-0007 — Configurable Brand/Header settings, Auto-Fill Report Builder, and selectable vector A4 PDF via WebView2 PrintToPdfAsync
+- Status: accepted
+- Related: TASK-0011, REQ-0004, REQ-0006
 - Last updated: 2026-11-19
+- Reflected in: src/ui/template.html, src/ui/styles.css, src/ui/viewer.js, src/export/evidence-export.js, scripts/Launcher.cs, project-memory/SYSTEM.md
 
-User-directed product decision (2026-11-19): support runtime configurable frameless topbar logo and customizable PDF inspection report header branding alongside final Report Builder adjustments.
+User-directed product decision (2026-11-19). Added runtime Settings Group 3 (`3. Marka ve Rapor Başlığı`): optional Company Name, frameless PNG/SVG Logo upload (`20–36 px` height slider, square/round companion name toggle, optional light backing), and Header/Report Color picker persisted to `%LOCALAPPDATA%\WaveformAnalyzer\brand.json` / `localStorage`. Replaced rasterized JPEG-only multi-page report PDF output with continuous-flow selectable UTF-8 vector HTML (`#printReportRoot`, `@media print`, ~3 finding cards per A4 page, right-aligned non-clipping stroke map ticks, unified `Model / Seri`) saved natively via `CoreWebView2.PrintToPdfAsync` in the desktop EXE (zero print dialog, zero external PDF printer dependency) and `window.print()` in standalone HTML.
 
-## DEC-0008 — Single-branch generic release and runtime branding strategy
-- Status: proposed
+## DEC-0008 — Consolidated single-branch generic main with synthetic fixtures and automated CI Prod EXE releases
+- Status: accepted
 - Related: TASK-0012, RISK-0003, REQ-0002
 - Last updated: 2026-11-19
+- Reflected in: .github/workflows/ci.yml, scripts/build-bundle.js, scripts/generate-sample-fixtures.mjs, third_party/plotly/, project-memory/SYSTEM.md
 
-Keep branding and domain defaults isolated behind runtime configuration so a single `main` branch serves general oscilloscope analysis without separate custom forks.
+User-directed repository strategy (2026-11-19). Because Company Name, Logo, and Header Color are user-configurable at runtime (`DEC-0007`), maintaining separate branches is unnecessary. Consolidated on single branch `main` with deterministic synthetic captures (`scripts/generate-sample-fixtures.mjs`), vendored MIT Plotly.js under `third_party/plotly/`, universal channel role names (`Sabit / Gürültü Kanalı`, `Konum / Hareket Çıkışı`, `Genel Sinyal`), and automated Linux verification + Windows `--no-fixtures` Prod EXE builds and `v*` GitHub Releases in `.github/workflows/ci.yml` starting at `v0.9.0`.
 
 ## RISK-0001 — Reverse-engineered UNI-T REC layout and unverified acquisition overlap
 - Status: active
 - Related: REQ-0001, DEC-0002, TASK-0002
 - Last updated: 2026-11-19
 
-The 4,208,032-byte `.REC` structure and `step_V = V/div / 25` conversion are verified only on `SAMPLE_CLEAN.rec`, `SAMPLE_NOISY.rec`, and `SAMPLE_FRAME1.csv` (UNI-T UTD2152S-E). Other firmware revisions or oscilloscope models (e.g., Hantek DSO4072C) could use different offsets or scaling. Mitigation: strict structural guards in `rec-parser.js` reject unrecognized headers/scales with explicit error messages instead of silently misplotting.
+The 4,208,032-byte `.REC` structure and `step_V = V/div / 25` conversion were empirically verified on UNI-T UTD2152S-E captures. Other firmware revisions or oscilloscope models (e.g., Hantek DSO4072C) could use different offsets or scaling. Mitigation: strict structural guards in `rec-parser.js` reject unrecognized headers/scales with explicit error messages instead of silently misplotting.
 
 ## RISK-0002 — Heterogeneous step sizes or sensor families inside Group Average references
 - Status: active
 - Related: REQ-0005, DEC-0004, TASK-0008
 - Last updated: 2026-11-19
 
-Averaging saved references across a stroke bracket assumes similar oscilloscope vertical resolution (`stepMv`) and transducer series. Mixing 40 mV/LSB and 80 mV/LSB recordings or different resistance tracks shifts baseline medians. Mitigation: `evaluateAgainstReferenceProfile` surfaces explicit `[Not: farklı adım ...]` mismatch notes, and operators can select an individual reference record instead of the group average.
+Averaging saved references across a stroke bracket assumes similar oscilloscope vertical resolution (`stepMv`) and transducer series. Mixing 40 mV/LSB and 80 mV/LSB recordings or different sensor series shifts baseline medians. Mitigation: `evaluateAgainstReferenceProfile` surfaces explicit `[Not: farklı adım ...]` mismatch notes, and operators can select an individual reference record instead of the group average.
 
-## RISK-0003 — Real bench capture fixtures must stay out of public repository and production builds
-- Status: active
+## RISK-0003 — Real bench capture fixtures excluded via deterministic synthetic generator
+- Status: mitigated
 - Related: TASK-0012, DEC-0008, REQ-0002
 - Last updated: 2026-11-19
 
-Regression fixtures for public distribution must be generated deterministically via `scripts/generate-sample-fixtures.mjs` rather than committing raw bench capture binaries, and `--no-fixtures` production builds must embed zero fixture payloads.
+Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synthetic captures generated via `scripts/generate-sample-fixtures.mjs` and enforcing fixture-free `--no-fixtures` production builds in CI.
 
-## TASK-0011 — Refine Report Builder modal, frameless header logo, and PDF report branding
+## TASK-0013 — Design and implement Square Wave / Pulse Encoder analysis profile
 - Status: proposed
+- Related: REQ-0001, REQ-0004
+- Last updated: 2026-11-19
+
+### Context and technical rationale
+- Analog stability analysis (`events.js` quadratic detrending + P5–P95 ripple windows) cannot reliably inspect digital square-wave / incremental pulse encoder waveforms because legitimate 5 V / 24 V logic transitions produce steep edges that trigger false spike/dropout findings while missing actual digital encoder defects.
+- Planned dedicated digital pulse profile (`pulse_encoder` role):
+  1. Automatic high/low logic plateau clustering (`V_low`, `V_high`, hysteresis thresholds) per frame without crossing frame boundaries.
+  2. Rising/falling edge detection, pulse period & duty-cycle statistics (`%` high time), and missing-pulse / extra-glitch / pulse-width jitter flagging.
+  3. Plateau ringing / overshoot / dropout amplitude quantification separated strictly from valid switching edges.
+  4. Optional dual-channel A/B quadrature 90-degree phase-offset and direction-reversal integrity check when both channels are assigned as Pulse Encoder A/B.
+  5. Dedicated synthetic square-wave & quadrature encoder regression fixtures in `tests/run-tests.js`.
+
+## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
+- Status: completed
 - Related: DEC-0007, REQ-0004, REQ-0006
 - Last updated: 2026-11-19
-
-### Context and planned scope
-- Support frameless runtime brand logo rendering directly on the header (`src/ui/styles.css`, `src/ui/template.html`).
-- Embed configurable brand logo into inspection report headers in `src/export/evidence-export.js`.
-- Fix observed modal/PDF polish gaps awaiting user confirmation:
-  - Duplicate `Model: SAMPLE_NOISY · Seri: SAMPLE_NOISY` summary text when product model field is unset.
-  - Wrapped `PDF Rapor Oluştur` / `Kapat` buttons in `.modal-footer` caused by long disclaimer text.
-  - Optional addition of active `CH1/CH2 Tol`, active Layer B reference profile summary, customer/case fields, and final limitations box length per user feedback.
+- History: project-memory/HISTORY.md#task-0011--refine-report-builder-configurable-brandheader-settings-auto-fill-and-selectable-vector-a4-pdf
 
 ## TASK-0012 — Consolidate single-branch generic Waveform Analyzer v0.9.0 with synthetic fixtures and CI Prod EXE release pipeline
-- Status: proposed
+- Status: completed
 - Related: DEC-0008, RISK-0003, REQ-0002, REQ-0006
 - Last updated: 2026-11-19
-
-### Context and planned scope
-- Complete configurable branding and report builder polish (`TASK-0011`).
-- Keep branding and domain defaults (app title, logo, universal channel roles, stroke brackets, report header) runtime-configurable on a single `main` branch.
-- Address `RISK-0003` before any public repository exposure.
+- History: project-memory/HISTORY.md#task-0012--consolidate-single-branch-generic-waveform-analyzer-v090-with-synthetic-fixtures-and-ci-prod-exe-release-pipeline
 
 ## TASK-0001 — Remove local HTTP server and migrate desktop host to single-file WebView2 EXE
 - Status: completed

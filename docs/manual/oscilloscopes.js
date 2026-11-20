@@ -198,7 +198,7 @@ export const OSCILLOSCOPE_PROFILES = [
     },
     auxiliarySteps: {
       tr: [
-        'Örnek dosyalar geliştirme ekibine ulaştığında dosya başlığı ve birim ölçekleri incelenecektir.',
+        'Doğrulanmış örnek dosyalar ulaştığında dosya başlığı ve birim ölçekleri incelenecektir.',
         'Doğrulanan format için ayrı Hantek parser modülü ve regresyon testleri eklenecektir.'
       ],
       en: [

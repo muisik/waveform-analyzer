@@ -142,7 +142,7 @@ def main():
         assert res_full["url"] == "https://app.waveform.local/index.html"
         assert res_full["plotlyType"] == "object"
         assert res_full["srcBadge"] == "Çalışma Dosyası"
-        assert "Noise Kanalı" in res_full["stripInitial"] and "Cetvel Çıkışı" in res_full["stripInitial"]
+        assert "Sabit / Gürültü Kanalı" in res_full["stripInitial"] and "Konum / Hareket Çıkışı" in res_full["stripInitial"]
         assert res_full["tabReviewActive"] is True
         assert res_full["findingsTabActive"] is True and res_full["findingRows"] >= 1
         # 0. Ensure dist/ root has no legacy TcpListener EXE or PDB artifacts
@@ -155,6 +155,7 @@ def main():
         assert res_full["metricParityOk"] is True, "Main Screen / Evidence / Report CH1 metric parity failed in WebView2"
         assert res_full["evidencePngOk"] is True, "Offline high-DPI PNG generation failed in WebView2"
         assert res_full["reportPdfOk"] is True, "Offline PDF report generation failed in WebView2"
+        assert res_full.get("vectorPrintPdfOk") is True, f"WebView2 CoreWebView2.PrintToPdfAsync selectable vector PDF check failed: {res_full}"
         assert res_full["exportPreservedZoomOk"] is True, "PNG/PDF export altered zoom viewport in WebView2"
         assert res_full["helpOpened"] is True, "Integrated Help modal did not open in WebView2"
         assert res_full["helpEnOk"] is True, "Help modal TR/EN language switch failed in WebView2"
@@ -170,7 +171,7 @@ def main():
         assert res_full["defaultContextMenusEnabled"] is False, "Default context menus must be disabled by default"
         assert res_full["browserAcceleratorKeysEnabled"] is False, "Browser accelerator keys (view-source) must be disabled by default"
         assert res_full["errText"] == ""
-        print(f"  [PASS] Isolated single-file EXE (no DLLs beside EXE) verified: WebView2 UI, Wheel 1/1.2<->1.2, 3 tabs, Help modal TR/EN, DevTools=False")
+        print(f"  [PASS] Isolated single-file EXE (no DLLs beside EXE) verified: WebView2 UI, PrintToPdfAsync ({res_full.get('vectorPrintPdfBytes')} B), Wheel, 3 tabs, Help TR/EN, DevTools=False")
     finally:
         shutil.rmtree(iso_dir, ignore_errors=True)
 
@@ -184,7 +185,7 @@ def main():
     res_prod_file = test_real_exe_verify_ui(DESKTOP_PROD_EXE, FIXTURES_DIR / "SAMPLE_NOISY.rec")
     assert res_prod_file["ok"] is True
     assert res_prod_file["srcBadge"] == "Çalışma Dosyası"
-    assert res_prod_file["findingRows"] >= 10
+    assert res_prod_file["findingRows"] >= 5
     print("  [PASS] Fixture-free production single-file EXE empty state & CLI file opening verified")
 
     # 3. Verify injection-safe filename handling
@@ -195,7 +196,7 @@ def main():
         shutil.copyfile(FIXTURES_DIR / "SAMPLE_FRAME1.csv", evil_path)
         res_evil = test_real_exe_verify_ui(DESKTOP_EXE, evil_path)
         assert res_evil["ok"] is True, f"Special-character filename failed: {res_evil}"
-        assert "1.600" in res_evil["stripInitial"] or "5.52–5.64" in res_evil["stripInitial"]
+        assert "1.600" in res_evil["stripInitial"] or "5.48–5.64" in res_evil["stripInitial"]
         assert res_evil["errText"] == ""
         print("  [PASS] Unsafe/special-character filename injection defense verified")
     finally:

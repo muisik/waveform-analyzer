@@ -1,8 +1,8 @@
 {
   "name": "waveform-analyzer",
-  "version": "2.1.0",
+  "version": "0.9.0",
   "private": true,
-  "description": "Offline Oscilloscope Waveform & Instability Analyzer",
+  "description": "Offline Oscilloscope Waveform & Sensor Stability Analyzer",
   "type": "module",
   "scripts": {
     "test": "node tests/run-tests.js",

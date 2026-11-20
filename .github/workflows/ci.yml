@@ -1,0 +1,124 @@
+name: CI & Release (Prod EXE)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-linux:
+    name: Verify Tests, Fixtures & ContextRail (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run canonical verification (unit tests + fixture parity + strict ContextRail)
+        run: node scripts/verify.mjs
+
+      - name: Check shared-work coordination
+        run: sh scripts/check-coordination.sh
+
+  build-prod-exe:
+    name: Build Production Single-File EXE (Windows x64)
+    needs: verify-linux
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download Microsoft.Web.WebView2 1.0.3856.49 SDK
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path vendor/webview2/pkg | Out-Null
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.3856.49" -OutFile "vendor/webview2/webview2.zip"
+          Expand-Archive -Path "vendor/webview2/webview2.zip" -DestinationPath "vendor/webview2/pkg" -Force
+          Remove-Item "vendor/webview2/webview2.zip" -Force
+
+      - name: Build fixture-free production HTML & single-file EXE (--no-fixtures)
+        shell: pwsh
+        run: node scripts/build-bundle.js --no-fixtures
+
+      - name: Verify production bundle purity & EXE self-test
+        shell: pwsh
+        run: |
+          $prodHtml = Get-Content -Raw -Encoding UTF8 "dist/prod/Waveform_Analyzer.html"
+          if ($prodHtml -notmatch 'window\.__WF_EMBEDDED_FIXTURES__ = \{\};') {
+            throw "Prod HTML is missing empty embedded fixtures guard."
+          }
+          foreach ($forbidden in @('SAMPLE_CLEAN.rec', 'SAMPLE_NOISY.rec', 'SAMPLE_FRAME1.csv')) {
+            if ($prodHtml.Contains($forbidden)) {
+              throw "Prod HTML leaked forbidden string: $forbidden"
+            }
+          }
+          $selfTest = & "dist/desktop-prod/Waveform_Analyzer.exe" --self-test
+          if ($LASTEXITCODE -ne 0 -or ($selfTest -notmatch 'SELF_TEST_OK:bytes=')) {
+            throw "Prod EXE --self-test failed: $selfTest"
+          }
+          Write-Host "Prod purity & self-test OK: $selfTest"
+
+      - name: Stage release artifacts & SHA-256 checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF.Substring('refs/tags/'.Length) } else { "dev-$($env:GITHUB_SHA.Substring(0, 7))" }
+          $exeName = "Waveform_Analyzer_${tag}_win-x64.exe"
+          Copy-Item "dist/desktop-prod/Waveform_Analyzer.exe" "release-out/$exeName"
+          Copy-Item "dist/desktop-prod/THIRD_PARTY_LICENSES.txt" "release-out/THIRD_PARTY_LICENSES.txt"
+          $hash = (Get-FileHash "release-out/$exeName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $exeName" | Out-File -Encoding ascii -FilePath "release-out/SHA256SUMS.txt"
+          "EXE_NAME=$exeName" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload Prod EXE workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Waveform_Analyzer_win-x64_prod
+          path: |
+            release-out/*.exe
+            release-out/THIRD_PARTY_LICENSES.txt
+            release-out/SHA256SUMS.txt
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $exeFile = "release-out/$env:EXE_NAME"
+          $notes = @(
+            "## Waveform Analyzer $tag (Production Win64 Single-File EXE)",
+            "",
+            "- 100% offline WinForms + WebView2 desktop executable built with ``--no-fixtures`` (zero sample data embedded, zero local HTTP server).",
+            "- Configurable company name, frameless logo, and header/report color in **Settings → 3. Brand & Report Header**.",
+            "- Auto-populated Report Builder with continuous-flow selectable vector A4 PDF output via WebView2 ``PrintToPdfAsync``.",
+            "",
+            "### Verification",
+            "- All unit, regression, fixture parity, and strict ContextRail checks passed on Linux before building this release.",
+            "- Verify integrity with ``SHA256SUMS.txt``."
+          ) -join "`n"
+          gh release create $tag $exeFile "release-out/THIRD_PARTY_LICENSES.txt" "release-out/SHA256SUMS.txt" --title "Waveform Analyzer $tag" --notes $notes

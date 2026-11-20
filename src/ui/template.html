@@ -4,15 +4,18 @@
     <header class="scope-topbar">
       <div class="topbar-left">
         <div class="brand-group">
-          <span class="brand-title">Waveform Analyzer</span>
+          <span id="brandLogoWrap" class="brand-logo-wrap" style="display:none">
+            <img id="brandLogo" class="brand-logo" src="" alt="">
+          </span>
+          <span id="brandTitleText" class="brand-title">Waveform Analyzer</span>
           <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
         </div>
 
         <span id="demoWrap" class="ctrl-inline"><span data-i18n="demoLabel">Örnek:</span>
           <select id="demo" data-i18n-title="demoTitle" title="Örnek kayıt seçimi">
             <option value="" data-i18n="demoWorkOpt">— Çalışma Dosyası —</option>
-            <option value="SAMPLE_NOISY" selected>SAMPLE_NOISY.rec (36 kare)</option>
-            <option value="SAMPLE_CLEAN">SAMPLE_CLEAN.rec (75 kare)</option>
+            <option value="SAMPLE_NOISY" selected>SAMPLE_NOISY.rec (24 kare)</option>
+            <option value="SAMPLE_CLEAN">SAMPLE_CLEAN.rec (36 kare)</option>
             <option value="SAMPLE_FRAME1">SAMPLE_FRAME1.csv (1 kare)</option>
           </select>
         </span>
@@ -507,6 +510,66 @@
           <div id="refAccordionsContainer" class="ref-accordions"></div>
           <div id="refStorageFooter" class="hint" style="margin-top:6px;font-size:11px"></div>
         </fieldset>
+
+        <fieldset class="settings-group">
+          <legend data-i18n="grpBrandLegend">3. Marka ve Rapor Başlığı</legend>
+          <div class="brand-settings-grid">
+            <label>
+              <span data-i18n="brandCompanyNameLabel">Firma / Marka Adı (Opsiyonel)</span>
+              <input id="brandCompanyNameInput" type="text" maxlength="80" data-i18n-placeholder="brandCompanyNamePlaceholder" placeholder="Boşsa: Waveform Analyzer">
+            </label>
+            <div class="brand-color-field">
+              <span class="field-lbl" data-i18n="brandHeaderColorLabel">Üst Çubuk ve Rapor Başlık Rengi</span>
+              <div class="row" style="gap:6px">
+                <input id="brandHeaderColorInput" type="color" value="#0f172a" class="brand-color-input" aria-label="Header color">
+                <div class="brand-color-swatches" id="brandColorSwatches">
+                  <button type="button" class="color-swatch" data-color="#0f172a" style="background:#0f172a" title="Slate (#0f172a)"></button>
+                  <button type="button" class="color-swatch" data-color="#1e3a8a" style="background:#1e3a8a" title="Navy (#1e3a8a)"></button>
+                  <button type="button" class="color-swatch" data-color="#0f4c5c" style="background:#0f4c5c" title="Teal (#0f4c5c)"></button>
+                  <button type="button" class="color-swatch" data-color="#1f2937" style="background:#1f2937" title="Charcoal (#1f2937)"></button>
+                  <button type="button" class="color-swatch" data-color="#7f1d1d" style="background:#7f1d1d" title="Crimson (#7f1d1d)"></button>
+                  <button type="button" class="color-swatch" data-color="#14532d" style="background:#14532d" title="Forest (#14532d)"></button>
+                </div>
+                <button id="brandResetColorBtn" class="sm" type="button" data-i18n="brandResetColorBtn">Varsayılan</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="brand-logo-section">
+            <div class="row-between" style="gap:8px">
+              <span class="field-lbl" data-i18n="brandLogoLabel">Üst Çubuk ve PDF Rapor Logosu</span>
+              <div class="row" style="gap:6px">
+                <button id="brandLogoUploadBtn" class="sm" type="button" data-i18n="brandLogoUploadBtn">🖼 Logo Yükle (PNG/SVG)</button>
+                <input id="brandLogoFileInput" type="file" accept="image/png,image/svg+xml,image/jpeg,image/webp" style="display:none">
+                <button id="brandLogoClearBtn" class="sm" type="button" data-i18n="brandLogoClearBtn" style="display:none">✕ Logoyu Kaldır</button>
+              </div>
+            </div>
+            <div class="hint" style="margin:2px 0 6px;font-size:11.5px" data-i18n="brandLogoHint">
+              Yatay (~2.5:1 – 4:1) şeffaf PNG/SVG önerilir. Kare/yuvarlak logolarda yüksekliği ayarlayıp "Logo yanında firma adını göster" seçeneğini açabilirsiniz.
+            </div>
+            <div id="brandHeaderPreview" class="brand-header-preview">
+              <span id="brandPreviewLogoWrap" class="brand-logo-wrap" style="display:none">
+                <img id="brandPreviewLogo" class="brand-logo" src="" alt="">
+              </span>
+              <span id="brandPreviewTitle" class="brand-title">Waveform Analyzer</span>
+            </div>
+            <div class="brand-logo-controls">
+              <label class="inline-field" style="gap:8px">
+                <span data-i18n="brandLogoHeightLabel">Logo Yüksekliği</span>
+                <input id="brandLogoHeightInput" type="range" min="20" max="36" step="1" value="26" style="width:120px;padding:0;border:none;background:transparent">
+                <span id="brandLogoHeightVal" class="badge badge-muted">26 px</span>
+              </label>
+              <label class="inline-check">
+                <input id="brandShowNameWithLogo" type="checkbox">
+                <span data-i18n="brandShowNameWithLogoLabel">Logo yanında firma adını göster (kare/yuvarlak logolar için önerilir)</span>
+              </label>
+              <label class="inline-check">
+                <input id="brandLogoLightBg" type="checkbox">
+                <span data-i18n="brandLogoLightBgLabel">Logo arkasına açık zemin ekle (koyu renkli logolar için)</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
       </div>
 
       <div class="modal-footer">
@@ -563,8 +626,8 @@
               <option value="further_inspection">Ek inceleme gerekli</option>
             </select>
           </label>
-          <label><span data-i18n="reportSerialLabel">Seri / Kayıt No (Opsiyonel)</span>
-            <input id="reportSerialInput" type="text" data-i18n-placeholder="reportSerialPlaceholder" placeholder="Dosya adı (ör. SN-2026-0412)">
+          <label><span data-i18n="reportSerialLabel">Model / Seri No (Opsiyonel)</span>
+            <input id="reportSerialInput" type="text" data-i18n-placeholder="reportSerialPlaceholder" placeholder="Dosya adı veya seri no (ör. SN-2026-0412)">
           </label>
           <label><span data-i18n="reportTechLabel">İnceleyen Personel Adı (Opsiyonel)</span>
             <input id="reportTechnicianInput" type="text" data-i18n-placeholder="reportTechPlaceholder" placeholder="Örn: Teknik Servis Müh.">
@@ -578,6 +641,7 @@
         <div class="row-between" style="margin-top:12px">
           <strong style="font-size:13px"><span data-i18n="reportQueueTitlePrefix">Rapora Seçilen İnceleme Bölgeleri</span> (<span id="reportQueueCountText">0</span>)</strong>
           <div class="row">
+            <button id="reportAutoFillBtn" class="sm" type="button" data-i18n="reportAutoFillBtn">✨ Bulguları Otomatik Doldur</button>
             <button id="reportAddCurrentViewBtn" class="sm" type="button" data-i18n="reportAddCurrentViewBtn">➕ Aktif Grafik Bölgesini Ekle</button>
             <button id="reportClearItemsBtn" class="sm" type="button" data-i18n="reportClearItemsBtn">Listeyi Temizle</button>
           </div>
@@ -595,3 +659,4 @@
     </div>
   </div>
 </main>
+<div id="printReportRoot" class="print-report-root" aria-hidden="true"></div>

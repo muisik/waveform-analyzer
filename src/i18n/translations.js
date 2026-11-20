@@ -28,32 +28,32 @@ export function getChannelRoleLabelText(role, lang = 'tr', variant = 'full') {
   const norm = role === 'reference' ? 'noise' : role;
   if (variant === 'short') {
     if (l === 'en') {
-      if (norm === 'noise') return 'Noise Monitor';
-      if (norm === 'wiper') return 'Position Output';
-      return 'Unknown';
+      if (norm === 'noise') return 'DC / Noise';
+      if (norm === 'wiper') return 'Position / Motion';
+      return 'Generic';
     }
-    if (norm === 'noise') return 'Noise Kanalı';
-    if (norm === 'wiper') return 'Cetvel Çıkışı';
-    return 'Bilinmiyor';
+    if (norm === 'noise') return 'Sabit / Gürültü';
+    if (norm === 'wiper') return 'Konum / Hareket';
+    return 'Genel Sinyal';
   }
   if (variant === 'badge') {
     if (l === 'en') {
       if (norm === 'noise') return 'Noise';
       if (norm === 'wiper') return 'Position';
-      return '?';
+      return 'Generic';
     }
-    if (norm === 'noise') return 'Noise';
-    if (norm === 'wiper') return 'Cetvel';
-    return '?';
+    if (norm === 'noise') return 'Gürültü';
+    if (norm === 'wiper') return 'Konum';
+    return 'Genel';
   }
   if (l === 'en') {
-    if (norm === 'noise') return 'Noise Monitor';
-    if (norm === 'wiper') return 'Position Output';
-    return 'Unknown / Undetermined';
+    if (norm === 'noise') return 'DC / Noise Monitor';
+    if (norm === 'wiper') return 'Position / Motion Output';
+    return 'Generic Signal';
   }
-  if (norm === 'noise') return 'Noise Kanalı';
-  if (norm === 'wiper') return 'Cetvel Çıkışı';
-  return 'Bilinmiyor / Belirsiz';
+  if (norm === 'noise') return 'Sabit / Gürültü Kanalı';
+  if (norm === 'wiper') return 'Konum / Hareket Çıkışı';
+  return 'Genel Sinyal';
 }
 
 export function getConversionStatusLabelText(status, lang = 'tr') {
@@ -453,19 +453,19 @@ export function formatRoleSuggestionReasons(rs, lang = 'tr') {
   if (rs.reasonKind === 'both_static') {
     const msg =
       l === 'en'
-        ? 'Both channels remain in a narrow voltage band; sweeping position output could not be distinguished.'
-        : 'Her iki kanal da dar gerilim aralığında sabit; değişken cetvel çıkışı ayırt edilemedi.';
+        ? 'Both channels remain in a narrow voltage band; sweeping position/motion output could not be distinguished.'
+        : 'Her iki kanal da dar gerilim aralığında sabit; değişken konum/hareket çıkışı ayırt edilemedi.';
     return [msg, msg];
   }
   const st = rs.stats;
   const fmtNoise = s =>
     l === 'en'
-      ? `Narrow voltage band (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, median ${s.medianV.toFixed(2)} V) · Noise Monitor candidate.`
-      : `Dar gerilim bandı (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, medyan ${s.medianV.toFixed(2)} V) · Noise kanalı adayı.`;
+      ? `Narrow voltage band (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, median ${s.medianV.toFixed(2)} V) · DC / Noise Monitor candidate.`
+      : `Dar gerilim bandı (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, medyan ${s.medianV.toFixed(2)} V) · Sabit / Gürültü Kanalı adayı.`;
   const fmtWiper = s =>
     l === 'en'
-      ? `Wide voltage sweep (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, Δ=${s.spanV.toFixed(2)} V) · Position Output candidate.`
-      : `Geniş gerilim değişimi (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, Δ=${s.spanV.toFixed(2)} V) · Cetvel çıkış kanalı adayı.`;
+      ? `Wide voltage sweep (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, Δ=${s.spanV.toFixed(2)} V) · Position / Motion Output candidate.`
+      : `Geniş gerilim değişimi (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, Δ=${s.spanV.toFixed(2)} V) · Konum / Hareket Çıkışı adayı.`;
   if (rs.reasonKind === 'ch0_noise_ch1_wiper') {
     return [fmtNoise(st[0]), fmtWiper(st[1])];
   }
@@ -906,8 +906,8 @@ export const UI_I18N = Object.freeze({
 
     // Settings Modal
     settingsModalTitle: '⚙ Uygulama Ayarları',
-    settingsSubtitle: 'Kanal rolleri ve sağlam referans profillerini yönetin.',
-    grpRoleLegend: '1. Kanal Rolleri (Noise / Cetvel Çıkışı)',
+    settingsSubtitle: 'Kanal rollerini, sağlam referans profillerini ve marka/rapor görünümünü yönetin.',
+    grpRoleLegend: '1. Kanal Rolleri (Sabit-Gürültü / Konum-Hareket / Genel)',
     roleCh1Label: 'CH1 Rolü',
     roleCh2Label: 'CH2 Rolü',
     grpRefLegend: '2. Sağlam Referans Profilleri (Katman B)',
@@ -921,6 +921,18 @@ export const UI_I18N = Object.freeze({
     refPendingStrokeLabel: 'Strok (mm · Zorunlu) *',
     confirmRefImportBtn: '✓ Referans Olarak Kaydet',
     cancelRefImportBtn: '✕ İptal',
+    grpBrandLegend: '3. Marka ve Rapor Başlığı',
+    brandCompanyNameLabel: 'Firma / Marka Adı (Opsiyonel)',
+    brandCompanyNamePlaceholder: 'Boşsa: Waveform Analyzer',
+    brandLogoLabel: 'Üst Çubuk ve PDF Rapor Logosu',
+    brandLogoUploadBtn: '🖼 Logo Yükle (PNG/SVG)',
+    brandLogoClearBtn: '✕ Logoyu Kaldır',
+    brandLogoHint: 'Yatay (~2.5:1 – 4:1) şeffaf PNG/SVG önerilir. Kare/yuvarlak logolarda yüksekliği ayarlayıp "Logo yanında firma adını göster" seçeneğini açabilirsiniz.',
+    brandLogoHeightLabel: 'Logo Yüksekliği',
+    brandShowNameWithLogoLabel: 'Logo yanında firma adını göster (kare/yuvarlak logolar için önerilir)',
+    brandLogoLightBgLabel: 'Logo arkasına açık zemin ekle (koyu renkli logolar için)',
+    brandHeaderColorLabel: 'Üst Çubuk ve Rapor Başlık Rengi',
+    brandResetColorBtn: 'Varsayılan',
     settingsFactoryResetBtn: '↺ Fabrika Varsayılanlarına Dön',
     settingsSaveBtn: '💾 Kaydet ve Uygula',
     settingsCancelBtn: 'Kapat',
@@ -928,13 +940,14 @@ export const UI_I18N = Object.freeze({
     // Report Modal
     reportModalTitle: '📑 Teknik İnceleme Raporu Hazırlama',
     reportAssessLabel: 'Teknik Personel Değerlendirmesi (Opsiyonel)',
-    reportSerialLabel: 'Seri / Kayıt No (Opsiyonel)',
-    reportSerialPlaceholder: 'Dosya adı (ör. SN-2026-0412)',
+    reportSerialLabel: 'Model / Seri No (Opsiyonel)',
+    reportSerialPlaceholder: 'Dosya adı veya seri no (ör. SN-2026-0412)',
     reportTechLabel: 'İnceleyen Personel Adı (Opsiyonel)',
     reportNoteLabel: 'Teknik Değerlendirme Notu',
     reportTechPlaceholder: 'Örn: Teknik Servis Müh.',
     reportNotePlaceholder: 'Varsa genel servis gözlemlerini ve test koşullarını ekleyin...',
     reportQueueTitlePrefix: 'Rapora Seçilen İnceleme Bölgeleri',
+    reportAutoFillBtn: '✨ Bulguları Otomatik Doldur',
     reportAddCurrentViewBtn: '➕ Aktif Grafik Bölgesini Ekle',
     reportClearItemsBtn: 'Listeyi Temizle',
     reportFooterDisclaimer: 'Yazılım otomatik sağlam/arızalı kararı vermez. Kanal rolü veya kalibrasyon güncellenirse rapor değerleri otomatik yenilenir.',
@@ -976,9 +989,9 @@ export const UI_I18N = Object.freeze({
       },
       roleCh: {
         auto: 'Otomatik Öneri',
-        noise: 'Noise Kanalı',
-        wiper: 'Cetvel Çıkışı (Değişken)',
-        unknown: 'Bilinmiyor'
+        noise: 'Sabit / Gürültü Kanalı',
+        wiper: 'Konum / Hareket Çıkışı',
+        unknown: 'Genel Sinyal'
       },
       scanModeSelect: {
         sensitive: 'Hassas',
@@ -1148,8 +1161,8 @@ export const UI_I18N = Object.freeze({
 
     // Settings Modal
     settingsModalTitle: '⚙ Application Settings',
-    settingsSubtitle: 'Configure channel roles and manage healthy reference profiles.',
-    grpRoleLegend: '1. Channel Roles (Noise Monitor / Position Output)',
+    settingsSubtitle: 'Configure channel roles, healthy reference profiles, and brand/report appearance.',
+    grpRoleLegend: '1. Channel Roles (DC-Noise / Position-Motion / Generic)',
     roleCh1Label: 'CH1 Role',
     roleCh2Label: 'CH2 Role',
     grpRefLegend: '2. Healthy Reference Profiles (Layer B)',
@@ -1163,6 +1176,18 @@ export const UI_I18N = Object.freeze({
     refPendingStrokeLabel: 'Stroke (mm · Required) *',
     confirmRefImportBtn: '✓ Save as Reference',
     cancelRefImportBtn: '✕ Cancel',
+    grpBrandLegend: '3. Brand & Report Header',
+    brandCompanyNameLabel: 'Company / Brand Name (Optional)',
+    brandCompanyNamePlaceholder: 'Default when empty: Waveform Analyzer',
+    brandLogoLabel: 'Topbar & PDF Report Logo',
+    brandLogoUploadBtn: '🖼 Upload Logo (PNG/SVG)',
+    brandLogoClearBtn: '✕ Remove Logo',
+    brandLogoHint: 'Horizontal (~2.5:1 – 4:1) transparent PNG/SVG recommended. For square/round logos, adjust height and enable "Show company name next to logo".',
+    brandLogoHeightLabel: 'Logo Height',
+    brandShowNameWithLogoLabel: 'Show company name next to logo (recommended for square/round logos)',
+    brandLogoLightBgLabel: 'Add subtle light backing behind logo (for dark-ink logos)',
+    brandHeaderColorLabel: 'Header & Report Banner Color',
+    brandResetColorBtn: 'Reset',
     settingsFactoryResetBtn: '↺ Factory Reset Defaults',
     settingsSaveBtn: '💾 Save & Apply',
     settingsCancelBtn: 'Close',
@@ -1170,13 +1195,14 @@ export const UI_I18N = Object.freeze({
     // Report Modal
     reportModalTitle: '📑 Technical Waveform Inspection Report Builder',
     reportAssessLabel: 'Technician Evaluation (Optional)',
-    reportSerialLabel: 'Serial / File ID (Optional)',
-    reportSerialPlaceholder: 'Filename (e.g. SN-2026-0412)',
+    reportSerialLabel: 'Model / Serial No (Optional)',
+    reportSerialPlaceholder: 'Filename or serial (e.g. SN-2026-0412)',
     reportTechLabel: 'Inspector Name (Optional)',
     reportNoteLabel: 'Technician Evaluation Notes',
     reportTechPlaceholder: 'e.g., Service Engineer',
     reportNotePlaceholder: 'Add general inspection observations and test fixture conditions...',
     reportQueueTitlePrefix: 'Queued Inspection Regions',
+    reportAutoFillBtn: '✨ Auto-Fill Findings',
     reportAddCurrentViewBtn: '➕ Add Active Plot Range',
     reportClearItemsBtn: 'Clear List',
     reportFooterDisclaimer: 'Software does not auto-judge pass/fail. Values refresh automatically if channel roles or calibration change.',
@@ -1218,9 +1244,9 @@ export const UI_I18N = Object.freeze({
       },
       roleCh: {
         auto: 'Auto Suggest',
-        noise: 'Noise Monitor',
-        wiper: 'Position Output (Sweeping)',
-        unknown: 'Unknown'
+        noise: 'DC / Noise Monitor',
+        wiper: 'Position / Motion Output',
+        unknown: 'Generic Signal'
       },
       scanModeSelect: {
         sensitive: 'Sensitive',

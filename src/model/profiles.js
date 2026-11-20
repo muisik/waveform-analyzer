@@ -220,7 +220,7 @@ function channelSummaryFromBaselines(channelIndex, base, role) {
 }
 
 /**
- * Standard linear potentiometer stroke lengths (mm) and 4 stroke brackets.
+ * Standard linear transducer / potentiometer stroke lengths (mm) and 4 stroke brackets.
  */
 export const STANDARD_STROKES_MM = Object.freeze([
   30, 50, 75, 100, 125, 130, 150, 175, 200, 225, 250, 275, 300,

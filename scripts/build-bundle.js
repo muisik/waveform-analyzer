@@ -3,7 +3,7 @@
  *
  * Modes:
  *   Default (`node scripts/build-bundle.js`):
- *     - Builds standalone HTML (with demo fixtures) -> dist/Waveform_Analyzer.html
+ *     - Builds standalone HTML (with synthetic demo fixtures) -> dist/Waveform_Analyzer.html
  *     - Builds single-file WinForms + WebView2 desktop EXE -> dist/desktop/Waveform_Analyzer.exe
  *   Production (`node scripts/build-bundle.js --no-fixtures` or `--prod`):
  *     - Builds standalone HTML WITHOUT demo fixtures -> dist/prod/Waveform_Analyzer.html
@@ -21,6 +21,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const noFixtures = args.includes('--no-fixtures') || args.includes('--prod');
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const appVersion = pkg.version || '0.9.0';
 
 const distDir = path.join(rootDir, 'dist');
 const htmlOutDir = noFixtures ? path.join(distDir, 'prod') : distDir;
@@ -29,13 +31,7 @@ const desktopOutDir = noFixtures ? path.join(distDir, 'desktop-prod') : path.joi
 fs.mkdirSync(htmlOutDir, { recursive: true });
 fs.mkdirSync(desktopOutDir, { recursive: true });
 
-// Remove legacy root & dist-root EXEs / temp build artifacts from older architectures
-for (const staleExe of [
-  path.join(rootDir, 'Waveform_Analyzer.exe'),
-  path.join(distDir, 'Waveform_Analyzer.exe')
-]) {
-  if (fs.existsSync(staleExe)) fs.unlinkSync(staleExe);
-}
+// Remove stale EXE/PDB files from dist root
 if (fs.existsSync(distDir)) {
   for (const entry of fs.readdirSync(distDir)) {
     if (/\.(exe|pdb)$/i.test(entry)) {
@@ -45,27 +41,17 @@ if (fs.existsSync(distDir)) {
   }
 }
 
-console.log(`=== Waveform Analyzer — Build (${noFixtures ? 'PRODUCTION / NO FIXTURES' : 'FULL / WITH DEMO FIXTURES'}) ===`);
+console.log(`=== Waveform Analyzer v${appVersion} — Build (${noFixtures ? 'PRODUCTION / NO FIXTURES' : 'FULL / WITH DEMO FIXTURES'}) ===`);
 
-// 1. Extract Plotly.js v3.3.1 (MIT license preserved)
-const protoPath = path.join(rootDir, 'prototype', 'Waveform_Viewer_v06.html');
-const protoHtml = fs.readFileSync(protoPath, 'utf8');
-const scriptStartMarker = '</style><script>/**';
-const scriptEndMarker = 'window.Plotly = Plotly;\nreturn Plotly;\n}));</script>';
-
-const startIdx = protoHtml.indexOf(scriptStartMarker);
-const endIdx = protoHtml.indexOf(scriptEndMarker);
-if (startIdx === -1 || endIdx === -1) {
-  throw new Error('Could not locate Plotly.js v3.3.1 block in prototype HTML.');
+// 1. Load bundled offline Plotly.js v3.3.1 (MIT license preserved)
+const plotlyPath = path.join(rootDir, 'third_party', 'plotly', 'plotly-3.3.1.min.js');
+if (!fs.existsSync(plotlyPath)) {
+  throw new Error(`Missing bundled Plotly.js at ${plotlyPath}`);
 }
+const plotlyScriptContent = fs.readFileSync(plotlyPath, 'utf8');
+console.log(`  [1/4] Loaded Plotly.js v3.3.1 (${(plotlyScriptContent.length / 1024 / 1024).toFixed(2)} MB, MIT license preserved)`);
 
-const plotlyScriptContent = protoHtml.slice(
-  startIdx + '</style><script>'.length,
-  endIdx + 'window.Plotly = Plotly;\nreturn Plotly;\n}));'.length
-);
-console.log(`  [1/4] Extracted Plotly.js v3.3.1 (${(plotlyScriptContent.length / 1024 / 1024).toFixed(2)} MB, MIT license preserved)`);
-
-// 2. Embed fixtures only when not building --no-fixtures production bundle
+// 2. Embed synthetic fixtures only when not building --no-fixtures production bundle
 let embeddedFixtures = {};
 if (!noFixtures) {
   const fixtureDefs = [
@@ -143,7 +129,7 @@ const finalHtml = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Waveform Analyzer | v2.1.0</title>
+<title>Waveform Analyzer | v${appVersion}</title>
 <style>
 ${cssContent}
 </style>
@@ -230,11 +216,13 @@ try {
 }
 
 const wvLicenseText = fs.existsSync(wvLicenseFile) ? fs.readFileSync(wvLicenseFile, 'utf8') : '';
+const plotlyLicenseFile = path.join(rootDir, 'third_party', 'plotly', 'LICENSE.txt');
+const plotlyLicenseText = fs.existsSync(plotlyLicenseFile) ? fs.readFileSync(plotlyLicenseFile, 'utf8') : 'MIT License';
 fs.writeFileSync(
   path.join(desktopOutDir, 'THIRD_PARTY_LICENSES.txt'),
-  `Waveform Analyzer — Third-Party Licenses\r\n` +
-  `==============================================\r\n\r\n` +
-  `1. Plotly.js v3.3.1 (MIT License) — embedded inside application bundle\r\n\r\n` +
+  `Waveform Analyzer v${appVersion} — Third-Party Licenses\r\n` +
+  `==================================================\r\n\r\n` +
+  `1. Plotly.js v3.3.1 (MIT License) — embedded inside application bundle\r\n${plotlyLicenseText}\r\n\r\n` +
   `2. Microsoft.Web.WebView2 (1.0.3856.49)\r\n${wvLicenseText}\r\n`,
   'utf8'
 );

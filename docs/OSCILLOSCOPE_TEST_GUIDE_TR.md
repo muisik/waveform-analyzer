@@ -7,29 +7,29 @@
 
 - Osiloskoplarda kanalların referans toprakları şase üzerinden birbirine bağlıdır (izole giriş değildir). Prob toprak klipslerini test düzeneğine bağlarken aynı güvenli referans noktasını koruyun.
 
-## 3. Standart Test Düzeneği
+## 3. Standart Test Düzeneği ve Kanal Rolleri
 
-> Mevcut çalışma varsayımımız test istasyonlarındaki standart test düzeneğinin geçerli ve karşılaştırılabilir ölçümler ürettiğidir. Ancak düzeneğin iç elektronik devresi ve transfer fonksiyonu henüz doğrulanmamıştır. Bu kılavuz mevcut test makinesi bağlantılarını değiştirmeyi gerektirmez.
+> Mevcut çalışma varsayımımız laboratuvar veya servis test düzeneğinin geçerli ve karşılaştırılabilir ölçümler ürettiğidir. Ancak düzeneğin iç elektronik devresi ve transfer fonksiyonu uygulama tarafından doğrulanmamıştır. Bu kılavuz mevcut test makinesi bağlantılarını değiştirmeyi gerektirmez.
 
-### Noise Monitor Kanalı
+### Sabit / Gürültü (DC / Noise Monitor) Kanalı
 
-- **Karakteristik:** Genellikle sabit bir DC çalışma noktası etrafında seyreden, test düzeneği tarafından üretilen gürültü sinyali.
-- **Saha Kullanımı:** Teknik servis ve üretim personeli bu sinyaldeki düzensizlikleri hoparlör üzerinden de dinlemektedir.
+- **Karakteristik:** Genellikle sabit bir DC çalışma noktası etrafında seyreden, test düzeneği veya yükselteç tarafından üretilen gürültü/stabilite sinyali.
+- **Saha Kullanımı:** Teknik servis ve üretim personeli bu sinyaldeki düzensizlikleri osiloskopta izleyebilir veya hoparlörlü test düzeneklerinde dinleyebilir.
 - **İncelenen Durumlar:** Sinyal kalınlığı, ani sıçramalar, seviye kayması, bölgesel kararsızlıklar ve tekrarlayan olay kümeleri.
-- **Önemli Kısıt:** Ölçülen gerilim doğrudan cetvelin mekanik konum hatası değildir ve milimetre cinsinden konum hatasına çevrilmez.
+- **Önemli Kısıt:** Ölçülen gerilim doğrudan sensörün mekanik konum hatası değildir ve milimetre cinsinden konum hatasına çevrilmez.
 
-### Position Output (Cetvel Çıkışı) Kanalı
+### Konum / Hareket Çıkışı (Position / Motion Output) Kanalı
 
-- **Karakteristik:** Cetvelin mekanik hareketine bağlı olarak tam çıkış aralığında (ör. 0–10 V) değişen gerilim sinyali.
-- **İncelenen Durumlar:** Hareket eğilimi, yön değişimi eğriliği, temas kopması/basamaklar, çıkış düzgünlüğü ve ürün bilgileri girilmişse tahmini strok konumu.
+- **Karakteristik:** Sensörün veya lineer transdüserin mekanik hareketine bağlı olarak tam çıkış aralığında (ör. 0–10 V) değişen gerilim sinyali.
+- **İncelenen Durumlar:** Hareket eğilimi, yön değişimi eğriliği, temas kopması/basamaklar, çıkış düzgünlüğü ve strok bilgisi girilmişse tahmini strok konumu.
 
-Kanal numaraları (CH1/CH2) ve grafik renkleri (mavi/turuncu) sabit rol tanımı değildir. Mevcut örnek kayıtlarda CH1 Noise Monitor, CH2 Position Output olmakla birlikte uygulama veriden otomatik rol önerisi üretir; kullanıcı bu rolü Ayarlar penceresinden doğrulayabilir veya değiştirebilir.
+Kanal numaraları (CH1/CH2) ve grafik renkleri (mavi/turuncu) sabit rol tanımı değildir. Uygulama veriden otomatik rol önerisi üretir; farklı analog sinyaller için Ayarlar penceresinden "Genel Sinyal" veya ilgili kanal rolü manuel olarak seçilebilir.
 
 ---
 
 ## 4. Genel Ölçüm Önerileri
 
-> Bunlar saha test pratiklerine dayanan başlangıç ölçüm önerileridir; doğrulanmış zorunlu üretim kalite limitleri değildir.
+> Bunlar genel saha test alışkanlıklarına dayanan başlangıç ölçüm önerileridir; doğrulanmış zorunlu üretim kalite limitleri değildir.
 
 ### Genel İnceleme ve Hassas İnceleme Ölçekleri
 
@@ -153,7 +153,7 @@ Orijinal dosyalar dönüştürülmemeli, düzenlenmemeli veya yeniden örneklenm
 
 ### Geliştirme ve Parser Yol Haritası
 
-1. Örnek dosyalar geliştirme ekibine ulaştığında dosya başlığı ve birim ölçekleri incelenecektir.
+1. Doğrulanmış örnek dosyalar ulaştığında dosya başlığı ve birim ölçekleri incelenecektir.
 2. Doğrulanan format için ayrı Hantek parser modülü ve regresyon testleri eklenecektir.
 
 > Örnek kayıtlar ulaşmadan Hantek desteği uygulamada doğrulanmış olarak gösterilmez.
@@ -182,7 +182,7 @@ Orijinal dosyalar dönüştürülmemeli, düzenlenmemeli veya yeniden örneklenm
 
 > Teknik değerlendirme sırasında aşağıdaki ölçüm ve analiz sınırlarını mutlaka göz önünde bulundurun:
 
-- **Standart Test Düzeneği:** Standart test düzeneğinin saha tecrübesine dayanarak geçerli ve karşılaştırılabilir sonuç ürettiği varsayılmaktadır.
+- **Test Düzeneği:** Standart test düzeneğinin saha tecrübesine dayanarak geçerli ve karşılaştırılabilir sonuç ürettiği varsayılmaktadır.
 - **Noise Devresi:** Noise ölçüm devresinin iç elektronik şeması ve kazancı / transfer fonksiyonu bilinmemektedir.
 - **REC Format Kapsamı:** UNI-T .REC ikili yapısı eldeki örnekler üzerinden çözümlenmiştir.
 - **Gerilim Dönüşümü:** Dönüşüm doğrulaması eldeki eşleşen REC ve CSV örnekleriyle sınırlıdır.

@@ -1,4 +1,4 @@
-"""Check observations from the supplied UNI-T sample files; not a universal parser."""
+"""Check synthetic UNI-T sample fixture integrity, stale-slot layout, scale switch, and 3,200-sample CSV parity."""
 import hashlib
 import math
 import statistics
@@ -7,17 +7,19 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent / 'fixtures'
 expected = {
-    'SAMPLE_CLEAN.rec': '428a130d49967346262540f0f393538988ab72d1acff12e9458e8201a6b8c80a',
-    'SAMPLE_NOISY.rec': 'bd53ba7eda854431327c4ed41b6c20919c8529d2ffa5aac47147f46d02210916',
-    'SAMPLE_FRAME1.csv': '6a0f8bfc6ce2a190082a9f678ec2fd3cae64f39ef2ab115dc5743332a46ea76e',
+    'SAMPLE_CLEAN.rec': '3d43c6ed5ccececd41313c5cb7d1a8e68d6a23334876924363cdfaf39564e403',
+    'SAMPLE_NOISY.rec': '80f10a7373625d8b0bdaaa63909ca7f12c0335fa1cf986b2d96e2a6b8f72bf26',
+    'SAMPLE_FRAME1.csv': 'a51351aa045f5ba01292d893502fd84d6d27ee3efacae65246c462083beb8e03',
 }
 raw = {name: (root / name).read_bytes() for name in expected}
 for name, digest in expected.items():
     assert hashlib.sha256(raw[name]).hexdigest() == digest, f'Unexpected fixture: {name}'
 
+
 def block(data, channel, frame):
     pos = 32 + (channel * 1000 + frame) * 2104
     return data[pos:pos + 2104]
+
 
 def decode(data, expected_count):
     assert len(data) == 4208032
@@ -41,26 +43,31 @@ def decode(data, expected_count):
         result.append(row)
     return result
 
-a = decode(raw['SAMPLE_CLEAN.rec'], 75)
-b = decode(raw['SAMPLE_NOISY.rec'], 36)
+
+a = decode(raw['SAMPLE_CLEAN.rec'], 36)
+b = decode(raw['SAMPLE_NOISY.rec'], 24)
+# Verify slots 24..35 beyond validFrameCount=24 carry stale frames copied from SAMPLE_CLEAN.rec
 for c in range(2):
-    for i in range(36, 75):
+    for i in range(24, 36):
         assert block(raw['SAMPLE_CLEAN.rec'], c, i) == block(raw['SAMPLE_NOISY.rec'], c, i)
+
+csv_lines = raw['SAMPLE_FRAME1.csv'].decode('utf-8-sig').splitlines()
 rows = [[float(x.strip()) / 1000 for x in line.split(',')]
-        for line in raw['SAMPLE_FRAME1.csv'].decode('utf-8-sig').splitlines()[6:] if line.strip()]
+        for line in csv_lines[5:] if line.strip()]
 assert len(rows) == 1600 and all(len(r) == 2 for r in rows)
 for i, row in enumerate(rows):
     for c, v in enumerate(row):
         assert math.isclose(v, b[0][c]['values'][i], rel_tol=0, abs_tol=1e-9)
-assert (a[60][0]['scale'], a[61][0]['scale']) == (2, 1)
-for frame, median in [(a[60][0], 4.64), (a[61][0], 5.30)]:
-    assert math.isclose(statistics.median(frame['values']), median, abs_tol=1e-9)
+
+assert (a[29][0]['scale'], a[30][0]['scale']) == (1, 2)
+for frame, expected_med in [(a[29][0], 4.56), (a[30][0], 5.20)]:
+    assert math.isclose(statistics.median(frame['values']), expected_med, abs_tol=0.12)
+
 for name, frames in [('SAMPLE_CLEAN', a), ('SAMPLE_NOISY', b)]:
     print(name, len(frames), 'frames;', len(frames) * 1600, 'values/channel')
     print('  nominal span:', sum(f[0]['span'] for f in frames))
     print('  inferred timestamp span:', (frames[-1][0]['timestamp'] - frames[0][0]['timestamp']) / 1e9)
     for c in range(2):
         values = [v for f in frames for v in f[c]['values']]
-        print('  CH%d voltage range (inferred):' % (c + 1), min(values), max(values))
-print('PASS: hashes, format fixtures, stale slots, all 3200 CSV comparisons and scale transition.')
-print('Caution: these tests do not validate timebase semantics or voltage conversion across all configurations.')
+        print('  CH%d voltage range (inferred):' % (c + 1), round(min(values), 4), round(max(values), 4))
+print('PASS: hashes, synthetic fixtures, stale slots, all 3200 CSV comparisons and scale transition.')

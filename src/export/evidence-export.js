@@ -19,6 +19,7 @@ import { computeEquivalentPosition, resolveVoltageSpanConfig } from '../model/pr
 import { POSITION_RELIABILITY_LABELS } from '../analysis/position.js';
 import { dataUrlToUint8Array, encodeImagesToPdfBytes } from './pdf-writer.js';
 import {
+  getChannelRoleLabelText,
   getCategoryLabelText,
   formatPositionDisplayText,
   formatDirectionLabelText,
@@ -39,10 +40,23 @@ export function getAssessmentLabel(code, lang = 'tr') {
 
 function getRoleDisplay(role, lang = 'tr') {
   const norm = normalizeChannelRole(role);
-  if (lang === 'en') {
-    return norm === 'noise' ? 'Noise Monitor' : norm === 'wiper' ? 'Position Output' : 'Unknown';
-  }
-  return norm === 'noise' ? 'Noise Kanalı' : norm === 'wiper' ? 'Cetvel Çıkışı' : 'Bilinmiyor';
+  return getChannelRoleLabelText(norm, lang, 'full');
+}
+
+function normalizeBrandConfig(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const hex = typeof b.headerColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.headerColor.trim())
+    ? b.headerColor.trim()
+    : '#0f172a';
+  const h = Number(b.logoHeightPx);
+  return {
+    companyName: typeof b.companyName === 'string' ? b.companyName.trim().slice(0, 80) : '',
+    logoDataUrl: typeof b.logoDataUrl === 'string' && b.logoDataUrl.startsWith('data:image/') ? b.logoDataUrl : '',
+    logoHeightPx: Number.isFinite(h) ? Math.max(20, Math.min(36, Math.round(h))) : 26,
+    showNameWithLogo: Boolean(b.showNameWithLogo),
+    logoLightBg: Boolean(b.logoLightBg),
+    headerColor: hex
+  };
 }
 
 function computeRangeStatsForChannel(session, channelIndex, rangeX, lang = 'tr') {
@@ -115,8 +129,14 @@ function buildProductSummaryStrings(session, lang = 'tr') {
   const prov = session.candidateScan ? session.candidateScan.provisionalRange : null;
   const resolved = resolveVoltageSpanConfig(cfg, prov);
 
-  const modelPart = cfg.productModel || cfg.serialNumber || (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
-  const serialPart = cfg.serialNumber || (lang === 'en' ? 'Unspecified' : 'Girilmedi');
+  const rawModel = String(cfg.productModel || '').trim();
+  const rawSerial = String(cfg.serialNumber || '').trim();
+  const modelPart = rawModel || rawSerial || (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
+  const serialPart = rawSerial || (lang === 'en' ? 'Unspecified' : 'Girilmedi');
+  const modelSerialPart =
+    rawModel && rawSerial && rawModel.toLowerCase() !== rawSerial.toLowerCase()
+      ? `${rawModel} / ${rawSerial}`
+      : rawSerial || rawModel || (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
   const strokePart = cfg.strokeMm ? `${cfg.strokeMm} mm` : (lang === 'en' ? 'Unspecified' : 'Belirtilmedi');
 
   let rangeText;
@@ -134,6 +154,7 @@ function buildProductSummaryStrings(session, lang = 'tr') {
   return {
     modelPart,
     serialPart,
+    modelSerialPart,
     strokePart,
     rangeText,
     resolved
@@ -289,14 +310,18 @@ export function buildEvidenceModel(session, opts = {}) {
 
   const limitationsText =
     lang === 'en'
-      ? 'Nominal time axis comes from oscilloscope window parameters and is NOT verified continuous real-time acquisition. Equivalent mm converts ONLY Position Output voltage variation; Noise Monitor voltage is never converted to position error. Raw data preserved without smoothing.'
-      : 'Nominal zaman ekseni osiloskop kare pencere ayarından türetilir ve kesintisiz fiziksel edinim zamanı olarak doğrulanmamıştır. Eşdeğer mm yalnızca Cetvel Çıkışı için geçerlidir; Noise kanalı gerilimi konum hatasına çevrilmez. Ham ölçüm değerleri yumuşatma yapılmadan korunmuştur.';
+      ? 'Nominal time axis comes from oscilloscope window parameters and is NOT verified continuous real-time acquisition. Equivalent mm converts ONLY Position / Motion Output voltage variation; DC / Noise Monitor voltage is never converted to position error. Raw data preserved without smoothing.'
+      : 'Nominal zaman ekseni osiloskop kare pencere ayarından türetilir ve kesintisiz fiziksel edinim zamanı olarak doğrulanmamıştır. Eşdeğer mm yalnızca Konum / Hareket Çıkışı için geçerlidir; Sabit / Gürültü kanalı gerilimi konum hatasına çevrilmez. Ham ölçüm değerleri yumuşatma yapılmadan korunmuştur.';
+
+  const brand = normalizeBrandConfig(opts.brand);
+  const titleText = brand.companyName ? `${brand.companyName} · Waveform Analyzer` : 'Waveform Analyzer';
 
   return {
     lang,
     scope,
     scopeTitle,
-    title: 'Waveform Analyzer',
+    title: titleText,
+    brand,
     generatedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
     fileName: rec.name,
     recordingKind: rec.kind,
@@ -540,20 +565,28 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
     lang === 'en'
       ? [
           'Software does NOT automatically classify products as pass or fail. Technician evaluation defaults to "Not evaluated".',
-          'Estimated stroke percentages reflect Position Output electrical measurements; unmeasured stroke zones are NOT assumed healthy.',
-          'Noise Monitor signal fluctuations are never converted to millimeter errors because the test fixture transfer function is unverified.',
+          'Estimated stroke percentages reflect Position / Motion Output electrical measurements; unmeasured stroke zones are NOT assumed healthy.',
+          'DC / Noise Monitor signal fluctuations are never converted to millimeter errors because the test fixture transfer function is unverified.',
           'Nominal time is derived from oscilloscope frame parameters and does not prove continuous gap-free real-time capture.'
         ]
       : [
           'Yazılım otomatik olarak sağlam / arızalı kararı üretmez. Değerlendirme alanı varsayılan olarak "Değerlendirme yapılmadı" başlar.',
-          'Tahmini strok yüzdeleri Cetvel Çıkışı geriliminden hesaplanır; ölçüm kapsamı dışındaki strok bölgeleri sağlıklı olarak işaretlenmez.',
-          'Test düzeneğinin elektriksel transfer fonksiyonu henüz doğrulanmadığından Noise Kanalı gerilimi milimetre konum hatasına çevrilmez.',
+          'Tahmini strok yüzdeleri Konum / Hareket Çıkışı geriliminden hesaplanır; ölçüm kapsamı dışındaki strok bölgeleri sağlıklı olarak işaretlenmez.',
+          'Test düzeneğinin elektriksel transfer fonksiyonu doğrulanmadığından Sabit / Gürültü Kanalı gerilimi milimetre konum hatasına çevrilmez.',
           'Nominal zaman ekseni osiloskop kare penceresinden hesaplanır ve kesintisiz fiziksel edinim kanıtı olarak sunulmaz.'
         ];
 
+  const brand = normalizeBrandConfig(reportOpts.brand);
+  const baseTitle = lang === 'en' ? 'Technical Waveform Inspection Report' : 'Teknik Waveform İnceleme Raporu';
+  const cfg = session.productConfig || {};
+  const activeRefName =
+    session.referenceProfile && session.referenceProfile.name ? session.referenceProfile.name : '';
+
   return {
     lang,
-    title: lang === 'en' ? 'Technical Waveform Inspection Report' : 'Teknik Waveform İnceleme Raporu',
+    brand,
+    title: brand.companyName ? `${brand.companyName} — ${baseTitle}` : baseTitle,
+    reportSubtitle: baseTitle,
     generatedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
     fileName: rec.name,
     recordingKind: rec.kind,
@@ -562,6 +595,11 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
     nominalSpanSec: extentBounds[1] - extentBounds[0],
     overviewRangeX: extentBounds,
     product: prodSummary,
+    analysisContext: {
+      tolCh1Mv: Number.isFinite(Number(cfg.toleranceMvCh1)) && Number(cfg.toleranceMvCh1) > 0 ? Number(cfg.toleranceMvCh1) : null,
+      tolCh2Mv: Number.isFinite(Number(cfg.toleranceMvCh2)) && Number(cfg.toleranceMvCh2) > 0 ? Number(cfg.toleranceMvCh2) : null,
+      referenceName: activeRefName
+    },
     channelStability,
     strokeCoverage: scan.strokeCoverage || null,
     spatialGroups: scan.spatialGroups || [],
@@ -579,12 +617,14 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
 // Offscreen White-Background Plotly Rasterizer + Technical Canvas Compositor
 // ---------------------------------------------------------------------------
 
-async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
+async function renderDualPlotDataUrl(Plotly, session, rangeX, opts = {}) {
   if (typeof document === 'undefined' || !Plotly) {
     throw new Error('Plotly veya DOM mevcut değil.');
   }
   const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-99999px;top:0;width:1440px;height:620px;background:#ffffff;pointer-events:none;';
+  const widthPx = opts.widthPx || 1440;
+  const heightPx = opts.heightPx || 620;
+  host.style.cssText = `position:fixed;left:-99999px;top:0;width:${widthPx}px;height:${heightPx}px;background:#ffffff;pointer-events:none;`;
   document.body.appendChild(host);
 
   try {
@@ -694,16 +734,17 @@ async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
     }
 
     const layout = {
-      width: 1440,
-      height: opts.heightPx || 620,
-      margin: { l: 74, r: 28, t: 38, b: 54 },
+      width: widthPx,
+      height: heightPx,
+      margin: { l: 68, r: 22, t: 32, b: 46 },
       paper_bgcolor: '#ffffff',
       plot_bgcolor: '#ffffff',
       font: { color: '#0f172a', family: 'Segoe UI, Arial, sans-serif', size: 12 },
       legend: { orientation: 'h', x: 0, y: 1.09, bgcolor: 'rgba(255,255,255,0.9)' },
       xaxis: {
+        anchor: 'y2',
         range: rangeX,
-        title: { text: opts.lang === 'en' ? 'Nominal Time Axis (s) — scope window' : 'Nominal Zaman Ekseni (s) — kare penceresi', font: { size: 12 } },
+        title: { text: opts.lang === 'en' ? 'Nominal Time Axis (s) — scope window' : 'Nominal Zaman Ekseni (s) — kare penceresi', font: { size: 12 }, standoff: 6 },
         gridcolor: '#e2e8f0',
         linecolor: '#94a3b8',
         mirror: true
@@ -717,7 +758,7 @@ async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
         mirror: true
       },
       yaxis2: {
-        domain: [0.02, 0.36],
+        domain: [0.0, 0.37],
         autorange: true,
         title: { text: opts.lang === 'en' ? 'Fluctuation (mV)' : 'Dalgalanma (mV)', font: { size: 12 } },
         gridcolor: '#e2e8f0',
@@ -729,14 +770,18 @@ async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
     };
 
     await Plotly.newPlot(host, traces, layout, { staticPlot: true });
-    const dataUrl = await Plotly.toImage(host, { format: 'png', width: 1440, height: opts.heightPx || 620, scale: 2 });
-    return await loadHtmlImage(dataUrl);
+    return await Plotly.toImage(host, { format: 'png', width: widthPx, height: heightPx, scale: opts.scale || 2 });
   } finally {
     try {
       Plotly.purge(host);
     } catch (_) {}
     host.remove();
   }
+}
+
+async function renderDualPlotImage(Plotly, session, rangeX, opts = {}) {
+  const dataUrl = await renderDualPlotDataUrl(Plotly, session, rangeX, opts);
+  return await loadHtmlImage(dataUrl);
 }
 
 function loadHtmlImage(src) {
@@ -874,9 +919,10 @@ function drawStrokeMapCanvas(ctx, x, y, w, h, coverage, spatialGroups, lang = 't
         ? strokeMm ? `${p}% (${Math.round((strokeMm * p) / 100)}mm)` : `${p}%`
         : strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)}mm)` : `%${p}`;
     }
-    const offset = p === 100 ? (isProvisional ? -105 : -65) : p === 0 ? 0 : -28;
-    ctx.fillText(lbl, tx + offset, barY + barH + 28);
+    ctx.textAlign = p === 100 ? 'right' : p === 0 ? 'left' : 'center';
+    ctx.fillText(lbl, tx, barY + barH + 28);
   }
+  ctx.textAlign = 'left';
 
   ctx.fillStyle = isProvisional ? '#b45309' : '#64748b';
   ctx.font = '15.5px "Segoe UI", Arial, sans-serif';
@@ -909,7 +955,8 @@ async function renderEvidenceCanvas(Plotly, session, model, widthPx, heightPx, o
   ctx.fillRect(0, 0, widthPx, heightPx);
 
   // Header band
-  ctx.fillStyle = '#0f172a';
+  const brand = normalizeBrandConfig(model.brand);
+  ctx.fillStyle = brand.headerColor;
   ctx.fillRect(0, 0, widthPx, 118);
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 34px "Segoe UI", Arial, sans-serif';
@@ -918,8 +965,10 @@ async function renderEvidenceCanvas(Plotly, session, model, widthPx, heightPx, o
   ctx.fillStyle = '#cbd5e1';
   ctx.fillText(model.scopeTitle, M, 86);
   ctx.font = '20px "Segoe UI", Arial, sans-serif';
-  ctx.fillText(model.generatedAt, widthPx - M - 240, 50);
-  ctx.fillText(`${model.fileName} (${model.recordingKind})`, widthPx - M - 380, 86);
+  ctx.textAlign = 'right';
+  ctx.fillText(model.generatedAt, widthPx - M, 50);
+  ctx.fillText(`${model.fileName} (${model.recordingKind})`, widthPx - M, 86);
+  ctx.textAlign = 'left';
 
   let y = 148;
 
@@ -937,10 +986,9 @@ async function renderEvidenceCanvas(Plotly, session, model, widthPx, heightPx, o
   ctx.font = '19px "Segoe UI", Arial, sans-serif';
   ctx.fillStyle = '#1e293b';
   const col2X = M + W * 0.52;
-  ctx.fillText(`${lang === 'en' ? 'Product:' : 'Ürün Modeli:'} ${model.product.modelPart}`, M + 20, y + 66);
-  ctx.fillText(`${lang === 'en' ? 'Serial No:' : 'Seri No:'} ${model.product.serialPart}`, col2X, y + 66);
-  ctx.fillText(`${lang === 'en' ? 'Effective Stroke:' : 'Etkin Strok:'} ${model.product.strokePart}`, M + 20, y + 96);
-  ctx.fillText(`${lang === 'en' ? 'Output Range:' : 'Çıkış Aralığı:'} ${model.product.rangeText}`, col2X, y + 96);
+  ctx.fillText(`${lang === 'en' ? 'Model / Serial:' : 'Model / Seri:'} ${model.product.modelSerialPart}`, M + 20, y + 66);
+  ctx.fillText(`${lang === 'en' ? 'Effective Stroke:' : 'Etkin Strok:'} ${model.product.strokePart}`, col2X, y + 66);
+  ctx.fillText(`${lang === 'en' ? 'Output Range:' : 'Çıkış Aralığı:'} ${model.product.rangeText}`, M + 20, y + 96);
   ctx.fillText(`${lang === 'en' ? 'Frames / Samples:' : 'Kare / Örnek:'} ${model.frameRangeText} · ${model.sampleRangeText}`, M + 20, y + 126);
   ctx.fillText(`${lang === 'en' ? 'Nominal Window:' : 'Nominal Aralık:'} ${model.nominalRangeText}`, M + 20, y + 156);
 
@@ -1096,7 +1144,8 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W_PX, H_PX);
 
-    ctx.fillStyle = '#0f172a';
+    const brand = normalizeBrandConfig(reportModel.brand);
+    ctx.fillStyle = brand.headerColor;
     ctx.fillRect(0, 0, W_PX, 108);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 31px "Segoe UI", Arial, sans-serif';
@@ -1104,7 +1153,9 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
     ctx.font = '19px "Segoe UI", Arial, sans-serif';
     ctx.fillStyle = '#cbd5e1';
     ctx.fillText(`${reportModel.fileName} · ${reportModel.generatedAt}`, M, 82);
-    ctx.fillText(`${lang === 'en' ? 'Page' : 'Sayfa'} ${pageNum}`, W_PX - M - 95, 82);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${lang === 'en' ? 'Page' : 'Sayfa'} ${pageNum}`, W_PX - M, 82);
+    ctx.textAlign = 'left';
     return { canvas: c, ctx };
   };
 
@@ -1123,8 +1174,8 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
   ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
   ctx.fillText(lang === 'en' ? '1. Product & Recording Summary' : '1. Ürün ve Kayıt Bilgileri', M + 18, y + 32);
   ctx.font = '18px "Segoe UI", Arial, sans-serif';
-  ctx.fillText(`${lang === 'en' ? 'Model:' : 'Model:'} ${reportModel.product.modelPart}   |   ${lang === 'en' ? 'Serial:' : 'Seri No:'} ${reportModel.product.serialPart}`, M + 18, y + 66);
-  ctx.fillText(`${lang === 'en' ? 'Stroke:' : 'Etkin Strok:'} ${reportModel.product.strokePart}   |   ${lang === 'en' ? 'Nominal Output:' : 'Çıkış Aralığı:'} ${reportModel.product.rangeText}`, M + 18, y + 96);
+  ctx.fillText(`${lang === 'en' ? 'Model / Serial:' : 'Model / Seri:'} ${reportModel.product.modelSerialPart}   |   ${lang === 'en' ? 'Stroke:' : 'Etkin Strok:'} ${reportModel.product.strokePart}`, M + 18, y + 66);
+  ctx.fillText(`${lang === 'en' ? 'Output Range:' : 'Çıkış Aralığı:'} ${reportModel.product.rangeText}`, M + 18, y + 96);
   ctx.fillText(`${lang === 'en' ? 'File:' : 'Dosya:'} ${reportModel.fileName} (${reportModel.recordingKind}, ${reportModel.frameCount} ${lang === 'en' ? 'frames' : 'kare'}, ${reportModel.samplesPerChannel.toLocaleString()} ${lang === 'en' ? 'samples/ch' : 'örnek/kn'})`, M + 18, y + 128);
   y += 176;
 
@@ -1308,17 +1359,17 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
       heightPx: H_PX
     });
 
-    for (let i = 0; i < reportModel.items.length; i += 2) {
-      const pageIdx = Math.floor(i / 2) + 2;
+    for (let i = 0; i < reportModel.items.length; i += 3) {
+      const pageIdx = Math.floor(i / 3) + 2;
       const pg = createPageCanvas(pageIdx);
-      let py = 136;
+      let py = 130;
 
-      for (let slot = 0; slot < 2 && i + slot < reportModel.items.length; slot++) {
+      for (let slot = 0; slot < 3 && i + slot < reportModel.items.length; slot++) {
         const it = reportModel.items[i + slot];
         pg.ctx.fillStyle = '#0f172a';
-        pg.ctx.font = 'bold 22px "Segoe UI", Arial, sans-serif';
-        pg.ctx.fillText(`#${i + slot + 1} · ${it.headline}`, M, py + 24);
-        py += 38;
+        pg.ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
+        pg.ctx.fillText(`#${i + slot + 1} · ${it.headline}`, M, py + 22);
+        py += 32;
 
         const hl = it.representativeFinding
           ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
@@ -1327,39 +1378,42 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
           lang,
           lowerMode: opts.lowerMode || 'variation',
           highlight: hl,
-          heightPx: 480
+          heightPx: 430
         });
-        pg.ctx.drawImage(zoomImg, M, py, CW, 560);
+        pg.ctx.drawImage(zoomImg, M, py, CW, 465);
         pg.ctx.strokeStyle = '#ef4444';
-        pg.ctx.strokeRect(M, py, CW, 560);
-        py += 574;
+        pg.ctx.strokeRect(M, py, CW, 465);
+        py += 475;
 
+        const detailH = it.note ? 164 : 136;
         pg.ctx.fillStyle = '#f8fafc';
         pg.ctx.strokeStyle = '#cbd5e1';
-        pg.ctx.fillRect(M, py, CW, 240);
-        pg.ctx.strokeRect(M, py, CW, 240);
+        pg.ctx.fillRect(M, py, CW, detailH);
+        pg.ctx.strokeRect(M, py, CW, detailH);
         pg.ctx.fillStyle = '#1e293b';
-        pg.ctx.font = '18px "Segoe UI", Arial, sans-serif';
-        pg.ctx.fillText(`${lang === 'en' ? 'Position:' : 'Konum:'} ${it.positionLabel}   |   ${lang === 'en' ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`, M + 18, py + 34);
+        pg.ctx.font = '17.5px "Segoe UI", Arial, sans-serif';
+        pg.ctx.fillText(`${lang === 'en' ? 'Position:' : 'Konum:'} ${it.positionLabel}   |   ${lang === 'en' ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`, M + 16, py + 30);
         const fPref = lang === 'en' ? 'F' : 'K';
         const evWord = lang === 'en' ? 'event(s)' : 'olay';
         const passTxt = it.passCountLabel || (it.passCount ? (lang === 'en' ? `${it.passCount} pass(es)` : `${it.passCount} geçiş`) : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
-        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} ${evWord} / ${passTxt} (${it.directionsText})`, M + 18, py + 66);
+        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} ${evWord} / ${passTxt} (${it.directionsText})`, M + 16, py + 58);
+        let rowY = py + 86;
         if (it.note) {
           pg.ctx.fillStyle = '#92400e';
-          pg.ctx.fillText(`${lang === 'en' ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`, M + 18, py + 98);
+          pg.ctx.fillText(`${lang === 'en' ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`, M + 16, rowY);
+          rowY += 28;
         }
         pg.ctx.fillStyle = '#475569';
-        pg.ctx.font = '16px "Segoe UI", Arial, sans-serif';
+        pg.ctx.font = '15.5px "Segoe UI", Arial, sans-serif';
         const traceSummary = it.traceabilityRows
           .slice(0, 4)
           .map(r => `${fPref}${r.frameNumber}#${r.startSampleNumber}-${r.endSampleNumber}(${Math.round(r.measuredDeviationMv || 0)}mV)`)
           .join(' · ');
-        pg.ctx.fillText(`${lang === 'en' ? 'Original Ranges:' : 'Orijinal Kayıt Aralıkları:'} ${traceSummary}${it.totalTracesCount > 4 ? ` (+${it.totalTracesCount - 4})` : ''}`, M + 18, py + 134);
+        pg.ctx.fillText(`${lang === 'en' ? 'Original Ranges:' : 'Orijinal Kayıt Aralıkları:'} ${traceSummary}${it.totalTracesCount > 4 ? ` (+${it.totalTracesCount - 4})` : ''}`, M + 16, rowY);
         if (it.disclaimer) {
-          drawWrappedText(pg.ctx, it.disclaimer, M + 18, py + 168, CW - 36, 22, 2);
+          drawWrappedText(pg.ctx, it.disclaimer, M + 16, rowY + 24, CW - 32, 20, 1);
         }
-        py += 290;
+        py += detailH + 28;
       }
 
       pages.push({
@@ -1375,6 +1429,364 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
     subject: `${reportModel.fileName} (${reportModel.assessmentLabel})`
   });
   return new Blob([pdfBytes], { type: 'application/pdf' });
+}
+
+function createEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null) el.textContent = String(text);
+  return el;
+}
+
+/**
+ * ContextRail: TASK-0011
+ * Invariant: Inspection report renders continuous-flow selectable vector HTML for native WebView2 PrintToPdfAsync / browser print with zero rasterized text.
+ */
+export async function renderPrintableReportInto(targetEl, Plotly, session, reportModel, opts = {}) {
+  if (!targetEl || typeof document === 'undefined') {
+    throw new Error('Printable report container is unavailable.');
+  }
+  const lang = reportModel.lang === 'en' ? 'en' : 'tr';
+  const isEn = lang === 'en';
+  const brand = normalizeBrandConfig(reportModel.brand);
+  const lowerMode = opts.lowerMode || 'variation';
+
+  // Render overview + zoomed finding plots as crisp high-DPI PNG data URLs
+  const overviewDataUrl = await renderDualPlotDataUrl(
+    Plotly,
+    session,
+    reportModel.overviewRangeX || getExtentBounds(session),
+    { lang, lowerMode, widthPx: 1440, heightPx: 460, scale: 2 }
+  );
+
+  const findingPlotUrls = [];
+  for (const it of reportModel.items || []) {
+    const hl = it.representativeFinding
+      ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
+      : null;
+    const url = await renderDualPlotDataUrl(Plotly, session, it.rangeX, {
+      lang,
+      lowerMode,
+      highlight: hl,
+      widthPx: 1440,
+      heightPx: 410,
+      scale: 2
+    });
+    findingPlotUrls.push(url);
+  }
+
+  targetEl.replaceChildren();
+  targetEl.style.setProperty('--pr-header-bg', brand.headerColor);
+
+  // 1. Report Header Banner (Brand color + frameless/light-bg logo + company name)
+  const header = createEl('header', 'pr-header');
+  const hLeft = createEl('div', 'pr-header-left');
+  if (brand.logoDataUrl) {
+    const lWrap = createEl('span', 'pr-logo-wrap' + (brand.logoLightBg ? ' has-light-bg' : ''));
+    const lImg = createEl('img', 'pr-logo-img');
+    lImg.src = brand.logoDataUrl;
+    lImg.alt = brand.companyName || 'Logo';
+    lImg.style.height = `${Math.max(20, Math.min(36, brand.logoHeightPx))}px`;
+    lWrap.append(lImg);
+    hLeft.append(lWrap);
+  }
+  const titleBlock = createEl('div', 'pr-title-block');
+  if (brand.companyName && (!brand.logoDataUrl || brand.showNameWithLogo)) {
+    titleBlock.append(createEl('div', 'pr-brand-name', brand.companyName));
+  }
+  titleBlock.append(createEl('div', 'pr-report-title', reportModel.reportSubtitle || reportModel.title));
+  hLeft.append(titleBlock);
+
+  const hRight = createEl('div', 'pr-header-right');
+  hRight.append(
+    createEl('div', '', `${reportModel.fileName} (${reportModel.recordingKind})`),
+    createEl('div', '', reportModel.generatedAt)
+  );
+  header.append(hLeft, hRight);
+  targetEl.append(header);
+
+  // 2. Section 1: Product & Recording Summary
+  const sec1 = createEl('section', 'pr-section pr-section-keep');
+  sec1.append(createEl('h2', 'pr-sec-title', isEn ? '1. Product & Recording Summary' : '1. Ürün ve Kayıt Bilgileri'));
+  const metaBox = createEl('div', 'pr-meta-box');
+  const addMeta = (lbl, val, span2 = false) => {
+    const row = createEl('div', 'pr-meta-item' + (span2 ? ' span-2' : ''));
+    row.append(createEl('span', 'pr-meta-lbl', lbl), createEl('span', 'pr-meta-val', val));
+    metaBox.append(row);
+  };
+  addMeta(isEn ? 'Model / Serial:' : 'Model / Seri:', reportModel.product.modelSerialPart);
+  addMeta(isEn ? 'Effective Stroke:' : 'Etkin Strok:', reportModel.product.strokePart);
+  addMeta(
+    isEn ? 'File / Frames:' : 'Dosya / Kare:',
+    `${reportModel.fileName} (${reportModel.recordingKind}, ${reportModel.frameCount} ${isEn ? 'frames' : 'kare'}, ${reportModel.samplesPerChannel.toLocaleString(isEn ? 'en-US' : 'tr-TR')} ${isEn ? 'samples/ch' : 'örnek/kn'})`
+  );
+  const ctxInfo = reportModel.analysisContext || {};
+  const tolParts = [];
+  if (ctxInfo.tolCh1Mv) tolParts.push(`CH1 ${ctxInfo.tolCh1Mv} mV`);
+  if (ctxInfo.tolCh2Mv) tolParts.push(`CH2 ${ctxInfo.tolCh2Mv} mV`);
+  const modeStr = tolParts.length > 0
+    ? `${isEn ? 'Manual Tol' : 'Manuel Tol'}: ${tolParts.join(' · ')}`
+    : isEn ? 'Adaptive auto scan' : 'Otomatik adaptif tarama';
+  const refStr = ctxInfo.referenceName ? ` · ${isEn ? 'Ref' : 'Ref'}: ${ctxInfo.referenceName}` : '';
+  addMeta(isEn ? 'Analysis Mode:' : 'Analiz Modu:', `${modeStr}${refStr}`);
+  addMeta(isEn ? 'Output Range:' : 'Çıkış Aralığı:', reportModel.product.rangeText, true);
+  sec1.append(metaBox);
+  targetEl.append(sec1);
+
+  // 3. Section 2: Overall Waveform
+  const sec2 = createEl('section', 'pr-section pr-section-keep');
+  sec2.append(createEl('h2', 'pr-sec-title', isEn ? '2. Overall Recording Waveform' : '2. Genel Waveform Görünümü'));
+  const ovFrame = createEl('div', 'pr-plot-frame');
+  const ovImgEl = createEl('img', 'pr-plot-img pr-overview-img');
+  ovImgEl.src = overviewDataUrl;
+  ovImgEl.alt = isEn ? 'Overall recording waveform' : 'Genel kayıt grafiği';
+  ovFrame.append(ovImgEl);
+  sec2.append(ovFrame);
+  targetEl.append(sec2);
+
+  // 4. Section 3: Channel Stability Summary
+  const sec3 = createEl('section', 'pr-section pr-section-keep');
+  sec3.append(createEl('h2', 'pr-sec-title', isEn ? '3. Channel Stability Summary' : '3. Kanal Bazlı Stabilite Özeti'));
+  const tbl = createEl('table', 'pr-stability-table');
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  const cols = isEn
+    ? ['Channel & Role', 'Step / Voltage', 'Block P5–P95 (med / P95)', 'Block Max P-P', 'Full Raw P-P', 'Equiv. Position']
+    : ['Kanal ve Rol', 'Adım / Gerilim', 'Blok P5–P95 (med / P95)', 'Blok Maks P-P', 'Tüm Aralık P-P', 'Konum Karşılığı'];
+  for (const h of cols) hr.append(createEl('th', '', h));
+  thead.append(hr);
+  const tbody = document.createElement('tbody');
+  for (let i = 0; i < (reportModel.channelStability || []).length; i++) {
+    const cs = reportModel.channelStability[i];
+    const tr = document.createElement('tr');
+    const stepStr = cs.stepMv ? `${cs.stepMv} mV/LSB` : 'CSV';
+    const voltSpan = cs.fullMinV !== null && cs.fullMaxV !== null ? `${cs.fullMinV.toFixed(2)}–${cs.fullMaxV.toFixed(2)} V` : '—';
+    const spanPp = cs.fullRangeRawPpMv !== null ? `${cs.fullRangeRawPpMv.toFixed(0)} mV` : '—';
+    tr.append(
+      createEl('td', i === 0 ? 'pr-ch1' : 'pr-ch2', `${cs.channelName} (${cs.roleLabel})`),
+      createEl('td', '', `${stepStr} · ${voltSpan}`),
+      createEl('td', '', `${cs.metricBasisLabel}: ${cs.medianRippleMv.toFixed(0)} / ${cs.p95RippleMv.toFixed(0)} mV`),
+      createEl('td', '', `${cs.blockMaxPpMv.toFixed(0)} mV`),
+      createEl('td', '', spanPp),
+      createEl('td', '', cs.equivText || '—')
+    );
+    tbody.append(tr);
+  }
+  tbl.append(thead, tbody);
+  sec3.append(tbl);
+  targetEl.append(sec3);
+
+  // 5. Section 4: Pure HTML Stroke Map (Zero clipping, selectable text)
+  const cov = reportModel.strokeCoverage;
+  const isProv = Boolean(cov && cov.rangeSource === 'provisional_inferred');
+  const isUndet = !cov || !cov.usable || cov.rangeSource === 'undetermined';
+  const sec4 = createEl('section', 'pr-section pr-section-keep');
+  const sCard = createEl('div', 'pr-stroke-card' + (isProv ? ' is-provisional' : ''));
+  const mapTitle = isUndet
+    ? isEn
+      ? '4. Stroke Inspection Map (Output Span Undetermined)'
+      : '4. Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
+    : isProv
+      ? isEn
+        ? '4. Provisional Observed-Span Map (~0–100% Relative · Full Stroke Unverified)'
+        : '4. Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
+      : isEn
+        ? '4. Estimated Stroke Inspection Map (0–100% · Verified Output Span)'
+        : '4. Tahmini Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
+  sCard.append(createEl('div', 'pr-stroke-head', mapTitle));
+
+  const bar = createEl('div', 'pr-stroke-bar');
+  if (cov && cov.usable && cov.visitedBins) {
+    const nBins = cov.binCount || cov.visitedBins.length;
+    let runStart = -1;
+    for (let i = 0; i <= nBins; i++) {
+      const visited = i < nBins && Boolean(cov.visitedBins[i]);
+      if (visited && runStart === -1) runStart = i;
+      else if (!visited && runStart !== -1) {
+        const seg = createEl('div', 'pr-stroke-cov');
+        seg.style.left = `${(runStart / nBins) * 100}%`;
+        seg.style.width = `${((i - runStart) / nBins) * 100}%`;
+        bar.append(seg);
+        runStart = -1;
+      }
+    }
+  }
+  for (const sg of reportModel.spatialGroups || []) {
+    const p0 = Math.max(0, Math.min(100, sg.minPct));
+    const p1 = Math.max(p0 + 1.2, Math.min(100, sg.maxPct));
+    const bEl = createEl('div', `pr-stroke-band tier-${sg.priorityTier || 'medium'}`);
+    bEl.style.left = `${p0}%`;
+    bEl.style.width = `${Math.max(1.2, p1 - p0)}%`;
+    bar.append(bEl);
+  }
+  sCard.append(bar);
+
+  const ticks = createEl('div', 'pr-stroke-ticks');
+  const strokeMm = cov && cov.strokeMm;
+  for (let p = 0; p <= 100; p += 20) {
+    let lbl;
+    if (isProv) {
+      const mmTag = strokeMm ? ` (${isEn ? 'prov. ~' : 'geçici ~'}${Math.round((strokeMm * p) / 100)} mm)` : '';
+      lbl =
+        p === 0
+          ? isEn ? `~0% low${mmTag}` : `~%0 alt${mmTag}`
+          : p === 100
+            ? isEn ? `~100% high${mmTag}` : `~%100 üst${mmTag}`
+            : isEn ? `~${p}%` : `~%${p}`;
+    } else {
+      lbl = isEn
+        ? strokeMm ? `${p}% (${Math.round((strokeMm * p) / 100)} mm)` : `${p}%`
+        : strokeMm ? `%${p} (${Math.round((strokeMm * p) / 100)} mm)` : `%${p}`;
+    }
+    ticks.append(createEl('span', '', lbl));
+  }
+  sCard.append(ticks);
+
+  sCard.append(
+    createEl(
+      'div',
+      'pr-stroke-note',
+      isProv
+        ? isEn
+          ? 'NOTE: Provisional span from observed sweep ONLY (Vmin–Vmax not manually verified; full mechanical stroke % is not assumed).'
+          : 'NOT: Kullanıcı Vmin–Vmax girmediğinden geçici gözlenen aralık gösterilir (tam mekanik strok % varsayılmaz).'
+        : isEn
+          ? 'Light blue = measured stroke span · Gray = unmeasured (NOT assumed healthy) · Red/Amber = inspection bands'
+          : 'Açık mavi = ölçüm kapsanan aralık · Gri = ölçülmemiş (sağlıklı sayılmaz) · Kırmızı/Turuncu = inceleme bantları'
+    )
+  );
+  sec4.append(sCard);
+  targetEl.append(sec4);
+
+  // 6. Section 5: Continuous-Flow Selected Inspection Regions (~3 cards per A4 page, no artificial page break)
+  const sec5 = createEl('section', 'pr-section');
+  sec5.append(
+    createEl(
+      'h2',
+      'pr-sec-title',
+      isEn
+        ? `5. Inspection Findings & Zoomed Evidence (${(reportModel.items || []).length})`
+        : `5. İnceleme Bulguları ve Yakınlaştırılmış Grafikler (${(reportModel.items || []).length})`
+    )
+  );
+
+  if (!reportModel.items || reportModel.items.length === 0) {
+    sec5.append(
+      createEl(
+        'div',
+        'pr-meta-box',
+        isEn
+          ? 'No individual finding was queued; this is an overview-only technical summary.'
+          : 'Bu rapora tekil bulgu seçilmeden genel özet oluşturuldu.'
+      )
+    );
+  } else {
+    const listWrap = createEl('div', 'pr-findings-list');
+    const fPref = isEn ? 'F' : 'K';
+    const evWord = isEn ? 'event(s)' : 'olay';
+    reportModel.items.forEach((it, idx) => {
+      const card = createEl('article', 'pr-finding-card');
+
+      const fHead = createEl('div', 'pr-finding-head');
+      fHead.append(
+        createEl('span', '', `#${idx + 1} · ${it.headline}`),
+        createEl('span', 'pr-finding-dev-pill', `${Math.round(it.maxDeviationMv || 0)} mV`)
+      );
+
+      const fPlot = createEl('div', 'pr-finding-plot');
+      const fImg = createEl('img', 'pr-finding-img');
+      fImg.src = findingPlotUrls[idx];
+      fImg.alt = `#${idx + 1} ${it.headline}`;
+      fPlot.append(fImg);
+
+      const fDetails = createEl('div', 'pr-finding-details');
+      const passTxt =
+        it.passCountLabel ||
+        (it.passCount
+          ? isEn ? `${it.passCount} pass(es)` : `${it.passCount} geçiş`
+          : isEn ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
+
+      const row1 = createEl('div', 'pr-finding-row');
+      row1.append(
+        createEl('span', '', `${isEn ? 'Position:' : 'Konum:'} ${it.positionLabel}`),
+        createEl('span', '', `|  ${isEn ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`),
+        createEl('span', '', `|  ${isEn ? 'Repeat:' : 'Tekrar:'} ${it.occurrenceCount} ${evWord} / ${passTxt}${it.directionsText && it.directionsText !== '—' ? ` (${it.directionsText})` : ''}`)
+      );
+      fDetails.append(row1);
+
+      if (it.note) {
+        fDetails.append(
+          createEl('div', 'pr-finding-note', `${isEn ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`)
+        );
+      }
+
+      const traceSummary = (it.traceabilityRows || [])
+        .slice(0, 5)
+        .map(r => `${fPref}${r.frameNumber}#${r.startSampleNumber}-${r.endSampleNumber} (${Math.round(r.measuredDeviationMv || 0)} mV)`)
+        .join(' · ');
+      const extraCnt = (it.totalTracesCount || 0) > 5 ? ` (+${it.totalTracesCount - 5})` : '';
+      fDetails.append(
+        createEl(
+          'div',
+          'pr-finding-trace',
+          `${isEn ? 'Original Ranges:' : 'Orijinal Kayıt Aralıkları:'} ${traceSummary}${extraCnt}` +
+            (it.disclaimer ? ` — ${it.disclaimer}` : '')
+        )
+      );
+
+      card.append(fHead, fPlot, fDetails);
+      listWrap.append(card);
+    });
+    sec5.append(listWrap);
+  }
+  targetEl.append(sec5);
+
+  // 7. Section 6: Technician Evaluation & Measurement Limitations (Continuous flow, kept together)
+  const sec6 = createEl('section', 'pr-section pr-section-keep');
+  const evalBox = createEl('div', 'pr-eval-box');
+  evalBox.append(
+    createEl(
+      'div',
+      'pr-eval-title',
+      `${isEn ? 'Technician Evaluation:' : 'Teknik Personel Değerlendirmesi:'} ${reportModel.assessmentLabel}`
+    )
+  );
+  if (reportModel.technicianName) {
+    evalBox.append(createEl('div', '', `${isEn ? 'Inspector:' : 'Değerlendiren:'} ${reportModel.technicianName}`));
+  }
+  evalBox.append(
+    createEl(
+      'div',
+      '',
+      `${isEn ? 'Notes:' : 'Değerlendirme Notu:'} ${reportModel.technicianNote || (isEn ? 'None recorded.' : 'Not girilmedi.')}`
+    )
+  );
+
+  const limBox = createEl('div', 'pr-limits-box');
+  limBox.append(
+    createEl('div', 'pr-limits-title', isEn ? 'Measurement & Analysis Limitations' : 'Ölçüm ve Analiz Sınırlamaları')
+  );
+  const ul = document.createElement('ul');
+  for (const lim of reportModel.limitations || []) {
+    ul.append(createEl('li', '', lim));
+  }
+  limBox.append(ul);
+
+  sec6.append(evalBox, limBox);
+  targetEl.append(sec6);
+
+  // Wait until every embedded data-URI <img> has finished decoding before printing!
+  const imgs = Array.from(targetEl.querySelectorAll('img'));
+  await Promise.all(
+    imgs.map(im =>
+      im.complete
+        ? Promise.resolve()
+        : new Promise(res => {
+            im.onload = () => res();
+            im.onerror = () => res();
+          })
+    )
+  );
 }
 
 export function triggerBlobDownload(blob, filename) {

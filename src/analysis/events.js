@@ -2,7 +2,7 @@
  * Adaptive Multi-Scale Stability Analysis, Event Grouping & Layer A/B/C Evaluation (Sections 2, 6, 7, 8, 9, 10)
  *
  * Principles:
- *   - Role-aware terminology: 'noise' (Noise Kanalı), 'wiper' (Cetvel Çıkışı), 'unknown' (Bilinmiyor).
+ *   - Role-aware terminology: 'noise' (Sabit / Gürültü Kanalı), 'wiper' (Konum / Hareket Çıkışı), 'unknown' (Genel Sinyal).
  *   - Multi-scale overlapping window analysis within frame boundaries (W = 16, 64, 256).
  *   - Stratified robust adaptive baselines (median + 1.4826 * MAD) by:
  *       (channel, role, active frameConversionParams step_mV, motion regime).
@@ -664,7 +664,7 @@ export function scanInspectionCandidates(
       strata.set(spec.scaleTag, { strataMap, stepFallbackMap });
     }
 
-    // Per-contiguous-calibration-segment DC location baseline (prevents scale switches like SAMPLE_CLEAN F61->F62 from polluting DC baseline)
+    // Per-contiguous-calibration-segment DC location baseline (prevents mid-recording scale switches from polluting DC baseline)
     const { segIds } = buildContiguousCalSegments(recording, frameConversionParams, c);
     const segMedsBySeg = new Map();
     for (const w of medWindows) {
@@ -1142,7 +1142,7 @@ export function scanInspectionCandidates(
               });
             }
 
-            // Prolonged noise elevation across 256 samples (captures slow/sustained bursts like SAMPLE_NOISY F19-F28)
+            // Prolonged noise elevation across 256 samples (captures slow/sustained bursts)
             const macroSpread = win.rawP90Mv;
             const baseMacro = Math.max(quantFloor, ref.spread.median);
             const macroZ = (macroSpread - baseMacro) / Math.max(quantFloor * 0.5, ref.spread.mad);

@@ -12,11 +12,13 @@ Verifies:
   8. Fixture-free `--no-fixtures` HTML build empty state & upload.
 """
 
+import base64
 import json
 import pathlib
 import subprocess
 import tempfile
 import time
+import zlib
 from selenium import webdriver
 from selenium.webdriver.common.actions import interaction
 from selenium.webdriver.common.actions.action_builder import ActionBuilder
@@ -29,8 +31,6 @@ from selenium.webdriver.support.ui import Select
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HTML_PATH = ROOT / "dist" / "Waveform_Analyzer.html"
 PROD_HTML_PATH = ROOT / "dist" / "prod" / "Waveform_Analyzer.html"
-EXE_PATH = ROOT / "dist" / "Waveform_Analyzer.exe"
-PROD_EXE_PATH = ROOT / "dist" / "prod" / "Waveform_Analyzer.exe"
 FIXTURES_DIR = ROOT / "fixtures"
 
 
@@ -187,22 +187,22 @@ def run_browser_smoke_tests():
         """)
         assert len(bad_hover_tags) == 0, f"Plotly hovertemplate contains unsupported HTML tags: {bad_hover_tags}"
         strip_txt = driver.find_element(By.ID, "compactChannelStrip").text
-        assert "Noise Kanalı" in strip_txt and "Cetvel Çıkışı" in strip_txt, f"Unexpected role labels: {strip_txt}"
+        assert "Sabit / Gürültü Kanalı" in strip_txt and "Konum / Hareket Çıkışı" in strip_txt, f"Unexpected role labels: {strip_txt}"
         legend_txt = driver.execute_script("return Array.from(document.querySelectorAll('#plot .legendtext')).map(x=>x.textContent).join('|');")
-        assert "Noise Kanalı" in legend_txt and "Cetvel Çıkışı" in legend_txt, f"Legend missing explicit roles: {legend_txt}"
+        assert "Sabit / Gürültü" in legend_txt and "Konum / Hareket" in legend_txt, f"Legend missing explicit roles: {legend_txt}"
         print("  [PASS] Three-tab UI, role legend & compact channel strip verified")
 
         # 2. Switch fixtures & upload working file (verify stale hoverReadout resets cleanly on file load)
         Select(driver.find_element(By.ID, "demo")).select_by_value("SAMPLE_CLEAN")
         time.sleep(0.7)
-        assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
+        assert "CH1 · Sabit / Gürültü Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
         driver.execute_script("const hr=document.getElementById('hoverReadout'); hr.textContent='STALE_HOVER'; hr.dataset.hasData='1';")
 
         driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_NOISY.rec"))
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
         assert "STALE_HOVER" not in driver.find_element(By.ID, "hoverReadout").text, "New file load must reset stale hoverReadout"
-        assert "Zemin 120 (P95: 200) mV · En büyük darbe 600 mV" in driver.find_element(By.ID, "compactChannelStrip").text
+        assert "Zemin 160 (P95: 160) mV · En büyük darbe 640 mV" in driver.find_element(By.ID, "compactChannelStrip").text
 
         # 3. Strok (mm) & CH1/CH2 Tol (mV) always-visible ↵ / Set / ✓↔✕ workflow + Oto:[Manuel/Hassas/Dengeli/Yüksek Eşik]
         default_badge_cnt = int(driver.find_element(By.ID, "clueCountBadge").text)
@@ -455,14 +455,14 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "cursorClearBtn").click()
         time.sleep(0.1)
 
-        # Double-click auto-scale resets back to full extent [0, 18.0]
+        # Double-click auto-scale resets back to full extent [0, 12.0] for SAMPLE_NOISY (24 frames)
         driver.execute_script("""
             const p = document.getElementById('plot');
             p.dispatchEvent(new MouseEvent('dblclick', { clientX: arguments[0], clientY: arguments[1], bubbles: true, cancelable: true }));
         """, center_xy["x"], center_xy["y"])
         time.sleep(0.35)
         x_after_dbl = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
-        assert abs(x_after_dbl[0]) < 1e-6 and abs(x_after_dbl[1] - 18.0) < 1e-6, f"Double-click must auto-scale full extent: {x_after_dbl}"
+        assert abs(x_after_dbl[0]) < 1e-6 and abs(x_after_dbl[1] - 12.0) < 1e-6, f"Double-click must auto-scale full extent: {x_after_dbl}"
         print("  [PASS] Exact inverse Wheel (1/1.2 <-> 1.2), Shift+Wheel, Ctrl+Wheel, Middle-Drag Pan & Dblclick verified")
 
         # 5. Stepped Priority Navigation & Translucent Band Click + Viewport Preservation Across Tabs/Modal/Fullscreen
@@ -625,6 +625,39 @@ def run_browser_smoke_tests():
         finally:
             pathlib.Path(batch_path).unlink(missing_ok=True)
 
+        # Test Section 3: Brand & Report Header settings (Company name, custom header color, frameless logo upload)
+        brand_name_inp = driver.find_element(By.ID, "brandCompanyNameInput")
+        brand_name_inp.clear()
+        brand_name_inp.send_keys("TestLab Instrumentation")
+        time.sleep(0.1)
+        assert driver.find_element(By.ID, "brandTitleText").text == "TestLab Instrumentation", "Company name must appear in topbar when no logo is uploaded"
+        driver.find_element(By.CSS_SELECTOR, "#brandColorSwatches .color-swatch[data-color='#1e3a8a']").click()
+        time.sleep(0.1)
+        hdr_bg = driver.execute_script("return getComputedStyle(document.documentElement).getPropertyValue('--header-bg').trim();")
+        assert hdr_bg.lower() == "#1e3a8a", f"Header color swatch did not update --header-bg: {hdr_bg}"
+        # Upload minimal SVG logo -> verify frameless default (no has-light-bg) & height control
+        svg_logo = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="36"><rect width="120" height="36" rx="4" fill="#ef4444"/><text x="12" y="24" fill="#ffffff" font-size="18" font-family="Arial">LAB</text></svg>'
+        with tempfile.NamedTemporaryFile("w", suffix=".svg", delete=False, encoding="utf-8") as lf:
+            lf.write(svg_logo)
+            logo_path = lf.name
+        try:
+            driver.find_element(By.ID, "brandLogoFileInput").send_keys(logo_path)
+            time.sleep(0.25)
+            logo_state = driver.execute_script("""
+                const wrap = document.getElementById('brandLogoWrap');
+                const img = document.getElementById('brandLogo');
+                return { visible: wrap.style.display !== 'none', hasLightBg: wrap.classList.contains('has-light-bg'), hasDataUri: img.src.startsWith('data:image/') };
+            """)
+            assert logo_state["visible"] and not logo_state["hasLightBg"] and logo_state["hasDataUri"], f"Frameless logo upload failed: {logo_state}"
+            driver.find_element(By.ID, "brandLogoLightBg").click()
+            time.sleep(0.1)
+            assert driver.execute_script("return document.getElementById('brandLogoWrap').classList.contains('has-light-bg');")
+            driver.find_element(By.ID, "brandLogoClearBtn").click()
+            time.sleep(0.1)
+            assert driver.execute_script("return document.getElementById('brandLogoWrap').style.display === 'none';")
+        finally:
+            pathlib.Path(logo_path).unlink(missing_ok=True)
+
         # Delete all test rows cleanly
         while driver.find_elements(By.CSS_SELECTOR, "#refAccordionsContainer .ref-row-delete-btn"):
             driver.find_elements(By.CSS_SELECTOR, "#refAccordionsContainer .ref-row-delete-btn")[0].click()
@@ -632,6 +665,7 @@ def run_browser_smoke_tests():
         driver.find_element(By.ID, "settingsFactoryResetBtn").click()
         time.sleep(0.3)
         assert driver.find_element(By.ID, "scanModeSelect").get_attribute("value") == "balanced"
+        assert driver.find_element(By.ID, "brandTitleText").text == "Waveform Analyzer"
         driver.find_element(By.ID, "settingsCancelBtn").click()
         time.sleep(0.15)
         x_after_modal = driver.execute_script("return document.getElementById('plot').layout.xaxis.range.slice();")
@@ -717,8 +751,7 @@ def run_browser_smoke_tests():
         y_post_exp = driver.execute_script("return document.getElementById('plot').layout.yaxis.range.slice();")
         assert abs(x_post_exp[0] - x_pre_exp[0]) < 1e-9 and abs(y_post_exp[0] - y_pre_exp[0]) < 1e-9, "Export must preserve zoom"
 
-        # Verify exact full-recording Main Screen (from initial load above) == Evidence PNG Model == PDF Report Model on SAMPLE_NOISY CH1 (120 / 200 / 600 mV)
-        # AND verify current zoomed view strip matches visible Evidence Model!
+        # Verify exact full-recording Main Screen == Evidence PNG Model == PDF Report Model on SAMPLE_NOISY CH1 (160 / 160 / 640 mV)
         parity = driver.execute_script("""
             const strip = document.getElementById('compactChannelStrip').textContent;
             const evFull = window.__WF_TEST_HOOKS__.getEvidenceModel('full').channels[0];
@@ -731,8 +764,8 @@ def run_browser_smoke_tests():
             };
         """)
         assert parity["visMatchesStrip"], f"Zoomed visible strip must match visible Evidence Model: {parity}"
-        assert parity["evMed"] == 120 and parity["evP95"] == 200 and parity["evMax"] == 600, f"Evidence metrics mismatch: {parity}"
-        assert parity["rptMed"] == 120 and parity["rptP95"] == 200 and parity["rptMax"] == 600, f"Report metrics mismatch: {parity}"
+        assert parity["evMed"] == 160 and parity["evP95"] == 160 and parity["evMax"] == 640, f"Evidence metrics mismatch: {parity}"
+        assert parity["rptMed"] == 160 and parity["rptP95"] == 160 and parity["rptMax"] == 640, f"Report metrics mismatch: {parity}"
 
         # Stroke Map (verify clear Provisional Observed-Span warning when Vmin/Vmax omitted, then Verified Output Span + mm ticks after 100 mm preset)
         driver.find_element(By.ID, "tabBtnFindings").click()
@@ -779,24 +812,49 @@ def run_browser_smoke_tests():
         assert map_info["cov"] >= 1 and map_info["bands"] >= 1 and map_info["isProvisionalCls"] and "mm" in map_info["ticksText"], f"Expected provisional stroke map with mm ticks when Vmin/Vmax omitted: {map_info}"
         assert "120 mV" in map_info["layerSummary"], f"Committed Tolerance (120 mV) must reflect in Layer C summary: {map_info}"
 
-        # Click first spatial cluster button -> opens detail card & add group + manual view + row to report
-        driver.execute_script("document.querySelector('#spatialGroupsBar button').click();")
-        time.sleep(0.15)
-        assert driver.execute_script("return document.getElementById('spatialDetailCard').style.display !== 'none';")
-        driver.execute_script("document.querySelector('#spatialDetailCard button.primary').click();")
-        time.sleep(0.1)
-        driver.find_element(By.ID, "addVisibleToReportBtn").click()
-        time.sleep(0.1)
-        assert "(2)" in driver.find_element(By.ID, "openReportModalBtn").text
-
+        # Open Report Builder with empty queue -> MUST auto-fill findings, merge Model / Seri, and align footer buttons on 1 line!
         driver.find_element(By.ID, "openReportModalBtn").click()
-        time.sleep(0.15)
+        time.sleep(0.2)
         assert driver.execute_script("return document.getElementById('reportModalBackdrop').classList.contains('open');")
         assert driver.find_element(By.ID, "reportSerialInput").get_attribute("value") == "SAMPLE_NOISY", "Report serial must default to filename base"
+        summary_bar = driver.find_element(By.ID, "reportProductSummaryBar").text
+        assert "Model / Seri: SAMPLE_NOISY" in summary_bar and "Model: SAMPLE_NOISY · Seri: SAMPLE_NOISY" not in summary_bar, f"Summary bar must unify Model / Seri: {summary_bar}"
+        auto_filled_cnt = int(driver.find_element(By.ID, "reportQueueCountText").text)
+        assert auto_filled_cnt >= 2, f"Opening empty Report Builder must auto-fill findings: got {auto_filled_cnt}"
+        footer_align = driver.execute_script("""
+            const b1 = document.getElementById('reportGeneratePdfBtn').getBoundingClientRect();
+            const b2 = document.getElementById('reportCloseBtn').getBoundingClientRect();
+            return { diffTop: Math.abs(b1.top - b2.top), sideBySide: b1.right < b2.left + 2 };
+        """)
+        assert footer_align["diffTop"] <= 2.5 and footer_align["sideBySide"], f"Report modal footer buttons must stay side-by-side on 1 line: {footer_align}"
         assert driver.find_element(By.ID, "reportAssessmentSelect").get_attribute("value") == "not_evaluated", "Report assessment MUST default to not_evaluated"
         Select(driver.find_element(By.ID, "reportAssessmentSelect")).select_by_value("further_inspection")
         assert driver.execute_script("return !document.getElementById('reportLangTrBtn') && !document.getElementById('reportLangEnBtn');"), "Secondary report modal language buttons must be removed"
         assert "Teknik İnceleme Raporu" in driver.find_element(By.ID, "reportModalTitle").text
+
+        # Verify selectable vector HTML print report + Chromium Page.printToPDF selectable PDF generation
+        prep_info = driver.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            (async () => {
+                const res = await window.__WF_TEST_HOOKS__.preparePrintableReport('tr', 'further_inspection');
+                done(res);
+            })();
+        """)
+        assert prep_info["suggestedName"] == "SAMPLE_NOISY_Teknik_Rapor_TR.pdf" and prep_info["itemCount"] >= 2 and prep_info["textLength"] > 300, f"Printable vector report prep failed: {prep_info}"
+        cdp_pdf = driver.execute_cdp_cmd("Page.printToPDF", {
+            "printBackground": True,
+            "preferCSSPageSize": True,
+            "paperWidth": 8.27,
+            "paperHeight": 11.69,
+            "marginTop": 0.32,
+            "marginBottom": 0.32,
+            "marginLeft": 0.35,
+            "marginRight": 0.35
+        })
+        vec_pdf_bytes = base64.b64decode(cdp_pdf["data"])
+        assert vec_pdf_bytes.startswith(b"%PDF-") and len(vec_pdf_bytes) > 15000, f"Invalid CDP vector PDF size={len(vec_pdf_bytes)}"
+        # Verify Chromium embedded vector text (Font / ToUnicode streams -> selectable text, NOT rasterized JPEG-only pages)
+        assert b"/Font" in vec_pdf_bytes and b"/ToUnicode" in vec_pdf_bytes, "Generated vector PDF must embed selectable vector fonts (not rasterized images)"
 
         rpt_pdf = driver.execute_async_script("""
             const done = arguments[arguments.length - 1];
@@ -805,10 +863,11 @@ def run_browser_smoke_tests():
                 const buf = new Uint8Array(await b.arrayBuffer());
                 let txt = '';
                 for (let i = 0; i < buf.length; i++) if (buf[i] >= 32 && buf[i] <= 126) txt += String.fromCharCode(buf[i]);
-                done({ size: buf.length, startsPdf: txt.startsWith('%PDF-1.4'), hasCount2: txt.includes('/Count 2'), endsEof: txt.endsWith('%%EOF') });
+                done({ size: buf.length, startsPdf: txt.startsWith('%PDF-1.4'), hasPages: txt.includes('/Count '), endsEof: txt.endsWith('%%EOF') });
             })();
         """)
-        assert rpt_pdf["startsPdf"] and rpt_pdf["hasCount2"] and rpt_pdf["endsEof"], f"Expected 2-page EN inspection report PDF: {rpt_pdf}"
+        assert rpt_pdf["startsPdf"] and rpt_pdf["hasPages"] and rpt_pdf["endsEof"], f"Expected valid EN inspection report PDF blob: {rpt_pdf}"
+        driver.execute_script("document.getElementById('printReportRoot').replaceChildren();")
         driver.find_element(By.ID, "reportCloseBtn").click()
         time.sleep(0.1)
         assert driver.execute_script("return !document.getElementById('reportModalBackdrop').classList.contains('open');")
@@ -847,9 +906,9 @@ def run_browser_smoke_tests():
             };
         """)
         assert en_checks["lang"] == "en" and "Review" in en_checks["tab1"] and "Full Span" in en_checks["resetBtn"], f"Topbar EN switch failed: {en_checks}"
-        assert "Noise Monitor" in en_checks["strip"] and "Position Output" in en_checks["strip"] and "Baseline" in en_checks["strip"], f"Summary strip EN role failed: {en_checks}"
+        assert "DC / Noise Monitor" in en_checks["strip"] and "Position / Motion Output" in en_checks["strip"] and "Baseline" in en_checks["strip"], f"Summary strip EN role failed: {en_checks}"
         assert "Local variation" in en_checks["y2Title"], f"Lower plot axis EN failed: {en_checks}"
-        assert en_checks["evRole0"] == "Noise Monitor" and en_checks["evRole1"] == "Position Output"
+        assert en_checks["evRole0"] == "DC / Noise Monitor" and en_checks["evRole1"] == "Position / Motion Output"
 
         driver.find_element(By.ID, "openHelpBtn").click()
         time.sleep(0.15)
@@ -882,7 +941,7 @@ def run_prod_html_smoke_test():
     prod_text = PROD_HTML_PATH.read_text("utf-8")
     assert "window.__WF_EMBEDDED_FIXTURES__ = {};" in prod_text, "Prod HTML must not embed demo fixtures"
     for forbidden in ["SAMPLE_CLEAN.rec", "SAMPLE_NOISY.rec", "SAMPLE_FRAME1.csv"]:
-        assert forbidden not in prod_text, f"Prod HTML leaked fixture name: {forbidden}"
+        assert forbidden not in prod_text, f"Prod HTML leaked forbidden string: {forbidden}"
 
     opts = Options()
     opts.add_argument("--headless=new")
@@ -934,7 +993,7 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "file").send_keys(str(FIXTURES_DIR / "SAMPLE_NOISY.rec"))
         time.sleep(0.6)
         assert "Çalışma Dosyası" in driver.find_element(By.ID, "sourceBadge").text
-        assert "CH1 · Noise Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
+        assert "CH1 · Sabit / Gürültü Kanalı" in driver.find_element(By.ID, "compactChannelStrip").text
 
         driver.find_element(By.ID, "openSettingsBtn").click()
         time.sleep(0.15)
@@ -945,11 +1004,10 @@ def run_prod_html_smoke_test():
           return {
             type: inp.getAttribute('type'),
             hasList: inp.hasAttribute('list'),
-            datalistExists: Boolean(document.getElementById('strokeSuggestions')),
             val: inp.value
           };
         """)
-        assert stroke_check["type"] == "text" and not stroke_check["hasList"] and not stroke_check["datalistExists"] and stroke_check["val"] == "", f"Stroke input check failed: {stroke_check}"
+        assert stroke_check["type"] == "text" and not stroke_check["hasList"] and stroke_check["val"] == "", f"Stroke input check failed: {stroke_check}"
         driver.find_element(By.ID, "refProfileNameInput").clear()
         driver.find_element(By.ID, "refProfileNameInput").send_keys("LIN-100-Saglam")
         driver.find_element(By.ID, "refProfileStrokeInput").send_keys("400,5.2abc")
@@ -977,7 +1035,7 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "tabBtnReview").click()
         time.sleep(0.2)
 
-        # Tab 3 tolerance filtering + auto-skip clean frames + pagination: 600 mV -> checking onlyNotable jumps straight to Kare 32 (#1543); 700 mV -> 0 flagged frames
+        # Tab 3 tolerance filtering + auto-skip clean frames + pagination: 600 mV -> checking onlyNotable jumps straight to Kare 20 (#1541); 700 mV -> 0 flagged frames
         driver.find_element(By.ID, "prodTolCh1Mv").send_keys("600\n")
         time.sleep(0.2)
         driver.find_element(By.ID, "prodTolCh2Mv").send_keys("600\n")
@@ -987,9 +1045,9 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "onlyNotableSamples").click()
         time.sleep(0.2)
         si_title = driver.find_element(By.ID, "sampleInspectorTitle").text
-        assert "Kare 32" in si_title, f"Checking onlyNotable must auto-jump clean frames straight to Kare 32 under Tol 600 mV, got: {si_title}"
+        assert "Kare 20" in si_title, f"Checking onlyNotable must auto-jump clean frames straight to Kare 20 under Tol 600 mV, got: {si_title}"
         si_rows = driver.find_elements(By.CSS_SELECTOR, "#sampleInspectorTable tbody tr.sample-row")
-        assert len(si_rows) >= 1 and any("#1543" in r.text for r in si_rows), "Expected #1543 inside filtered notable rows"
+        assert len(si_rows) >= 1 and any("#1541" in r.text for r in si_rows), "Expected #1541 inside filtered notable rows"
 
         driver.find_element(By.ID, "tabBtnReview").click()
         time.sleep(0.2)
@@ -1010,7 +1068,7 @@ def run_prod_html_smoke_test():
         driver.find_element(By.ID, "closeHelpTopBtn").click()
         time.sleep(0.1)
         assert driver.execute_script("return !document.getElementById('helpModalBackdrop').classList.contains('open');")
-        print("  [PASS] Fixture-free production HTML (--no-fixtures) empty save error, single .rec prompt, active save, Tab 3 Tol filter & Help verified")
+        print("  [PASS] Fixture-free production HTML (--no-fixtures) purity, empty save error, single .rec prompt, active save, Tab 3 Tol filter & Help verified")
     finally:
         driver.quit()
 

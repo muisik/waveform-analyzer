@@ -19,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyDescription("Offline Oscilloscope Waveform & Adaptive Stability Analyzer (WebView2 Desktop)")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyProduct("Waveform Analyzer")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
 
 namespace WaveformAnalyzer
 {
@@ -154,6 +154,14 @@ namespace WaveformAnalyzer
         internal const string VirtualOrigin = "https://app.waveform.local";
         internal const string VirtualIndexUrl = "https://app.waveform.local/index.html";
 
+        internal static string GetAppDataDir()
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "WaveformAnalyzer"
+            );
+        }
+
         internal static byte[] LoadEmbeddedHtmlBytes()
         {
             Assembly asm = Assembly.GetExecutingAssembly();
@@ -180,11 +188,7 @@ namespace WaveformAnalyzer
 
         internal static string GetCrashLogPath()
         {
-            string baseDataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "WaveformAnalyzer"
-            );
-            return Path.Combine(baseDataDir, "crash.log");
+            return Path.Combine(GetAppDataDir(), "crash.log");
         }
 
         internal static void AppendCrashLog(string context, string details)
@@ -494,10 +498,7 @@ namespace WaveformAnalyzer
         {
             try
             {
-                string appDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "WaveformAnalyzer"
-                );
+                string appDir = Program.GetAppDataDir();
                 Directory.CreateDirectory(appDir);
                 string htmlPath = Path.Combine(appDir, "Waveform_Analyzer_offline.html");
                 File.WriteAllBytes(htmlPath, _htmlBytes);
@@ -567,10 +568,7 @@ namespace WaveformAnalyzer
         {
             try
             {
-                string baseDataDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "WaveformAnalyzer"
-                );
+                string baseDataDir = Program.GetAppDataDir();
                 string primaryDir = !string.IsNullOrEmpty(_verifyUiOutPath)
                     ? Path.Combine(baseDataDir, "WebView2Data_Verify_" + Process.GetCurrentProcess().Id)
                     : Path.Combine(baseDataDir, "WebView2Data");
@@ -781,11 +779,14 @@ namespace WaveformAnalyzer
         {
             if (!string.IsNullOrEmpty(_verifyUiOutPath) && !string.IsNullOrEmpty(_ephemeralUserDataDir))
                 return Path.Combine(_ephemeralUserDataDir, "references.json");
-            string baseDataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "WaveformAnalyzer"
-            );
-            return Path.Combine(baseDataDir, "references.json");
+            return Path.Combine(Program.GetAppDataDir(), "references.json");
+        }
+
+        private string GetBrandStorePath()
+        {
+            if (!string.IsNullOrEmpty(_verifyUiOutPath) && !string.IsNullOrEmpty(_ephemeralUserDataDir))
+                return Path.Combine(_ephemeralUserDataDir, "brand.json");
+            return Path.Combine(Program.GetAppDataDir(), "brand.json");
         }
 
         private void HandleRefStoreLoad()
@@ -843,6 +844,121 @@ namespace WaveformAnalyzer
             File.Move(tmpPath, storePath);
         }
 
+        private void HandleBrandStoreLoad()
+        {
+            if (_webView == null || _webView.CoreWebView2 == null)
+                return;
+            string storePath = GetBrandStorePath();
+            object brandObj = null;
+            try
+            {
+                if (File.Exists(storePath))
+                {
+                    string raw = File.ReadAllText(storePath, Encoding.UTF8);
+                    Dictionary<string, object> parsed = _json.Deserialize<Dictionary<string, object>>(raw);
+                    if (parsed != null && parsed.ContainsKey("brand"))
+                        brandObj = parsed["brand"];
+                }
+            }
+            catch (Exception ex)
+            {
+                Program.AppendCrashLog("HandleBrandStoreLoad", ex.ToString());
+            }
+            Dictionary<string, object> resp = new Dictionary<string, object>();
+            resp["type"] = "brand-store-loaded";
+            resp["brand"] = brandObj;
+            _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(resp));
+        }
+
+        private void HandleBrandStoreSave(Dictionary<string, object> msg)
+        {
+            string storePath = GetBrandStorePath();
+            string dir = Path.GetDirectoryName(storePath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["schemaVersion"] = 1;
+            payload["updatedAt"] = DateTime.UtcNow.ToString("o");
+            payload["brand"] = msg.ContainsKey("brand") ? msg["brand"] : null;
+
+            string tmpPath = storePath + "." + Process.GetCurrentProcess().Id + ".tmp";
+            File.WriteAllText(tmpPath, _json.Serialize(payload), Encoding.UTF8);
+            if (File.Exists(storePath))
+                File.Delete(storePath);
+            File.Move(tmpPath, storePath);
+        }
+
+        // ContextRail: TASK-0011
+        // Invariant: Desktop host exports selectable vector A4 PDFs directly via CoreWebView2.PrintToPdfAsync without print dialogs or external PDF printers.
+        private async Task<bool> PrintCurrentPageToPdfFileAsync(string targetPath)
+        {
+            if (_webView == null || _webView.CoreWebView2 == null)
+                return false;
+            CoreWebView2PrintSettings ps = _webView.CoreWebView2.Environment.CreatePrintSettings();
+            ps.Orientation = CoreWebView2PrintOrientation.Portrait;
+            ps.PageWidth = 8.27;
+            ps.PageHeight = 11.69;
+            ps.MarginTop = 0.32;
+            ps.MarginBottom = 0.32;
+            ps.MarginLeft = 0.35;
+            ps.MarginRight = 0.35;
+            ps.ShouldPrintBackgrounds = true;
+            ps.ShouldPrintHeaderAndFooter = false;
+            return await _webView.CoreWebView2.PrintToPdfAsync(targetPath, ps);
+        }
+
+        private async Task HandlePrintReportPdfAsync(Dictionary<string, object> msg)
+        {
+            if (_webView == null || _webView.CoreWebView2 == null)
+                return;
+
+            string suggestedName = msg.ContainsKey("suggestedName")
+                ? Convert.ToString(msg["suggestedName"])
+                : (_lang == "en" ? "Waveform_Technical_Report_EN.pdf" : "Waveform_Teknik_Rapor_TR.pdf");
+            if (string.IsNullOrWhiteSpace(suggestedName))
+                suggestedName = "Waveform_Teknik_Rapor_TR.pdf";
+
+            string chosenPath = null;
+            bool isEn = _lang == "en";
+            using (SaveFileDialog sfd = new SaveFileDialog())
+            {
+                sfd.Title = isEn ? "Save Technical PDF Report" : "PDF Teknik Raporu Kaydet";
+                sfd.Filter = isEn
+                    ? "PDF Document (*.pdf)|*.pdf|All Files (*.*)|*.*"
+                    : "PDF Belgesi (*.pdf)|*.pdf|Tüm Dosyalar (*.*)|*.*";
+                sfd.FileName = suggestedName;
+                if (sfd.ShowDialog(this) == DialogResult.OK)
+                {
+                    chosenPath = sfd.FileName;
+                }
+            }
+
+            Dictionary<string, object> resp = new Dictionary<string, object>();
+            resp["type"] = "report-pdf-done";
+            if (string.IsNullOrEmpty(chosenPath))
+            {
+                resp["ok"] = false;
+                resp["error"] = "cancelled";
+                _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(resp));
+                return;
+            }
+
+            try
+            {
+                bool ok = await PrintCurrentPageToPdfFileAsync(chosenPath);
+                resp["ok"] = ok;
+                resp["path"] = chosenPath;
+                if (!ok) resp["error"] = "PrintToPdfAsync returned false";
+            }
+            catch (Exception ex)
+            {
+                Program.AppendCrashLog("HandlePrintReportPdfAsync", ex.ToString());
+                resp["ok"] = false;
+                resp["error"] = ex.Message;
+            }
+            _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(resp));
+        }
+
         private async void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs args)
         {
             try
@@ -857,6 +973,7 @@ namespace WaveformAnalyzer
                 {
                     _appReady = true;
                     HandleRefStoreLoad();
+                    HandleBrandStoreLoad();
                     if (!string.IsNullOrEmpty(_initialFilePath) && !_initialFileDispatched)
                     {
                         _initialFileDispatched = true;
@@ -874,6 +991,18 @@ namespace WaveformAnalyzer
                 else if (msgType == "ref-store-save")
                 {
                     HandleRefStoreSave(msg);
+                }
+                else if (msgType == "brand-store-load")
+                {
+                    HandleBrandStoreLoad();
+                }
+                else if (msgType == "brand-store-save")
+                {
+                    HandleBrandStoreSave(msg);
+                }
+                else if (msgType == "print-report-pdf")
+                {
+                    await HandlePrintReportPdfAsync(msg);
                 }
                 else if (msgType == "lang-changed")
                 {
@@ -899,6 +1028,29 @@ namespace WaveformAnalyzer
                             dict["devToolsEnabled"] = s.AreDevToolsEnabled;
                             dict["defaultContextMenusEnabled"] = s.AreDefaultContextMenusEnabled;
                             dict["browserAcceleratorKeysEnabled"] = s.AreBrowserAcceleratorKeysEnabled;
+                        }
+                        if (!string.IsNullOrEmpty(_ephemeralUserDataDir) && dict.ContainsKey("printablePrepared") && Convert.ToBoolean(dict["printablePrepared"]))
+                        {
+                            try
+                            {
+                                string testPdf = Path.Combine(_ephemeralUserDataDir, "verify_vector_report.pdf");
+                                bool printed = await PrintCurrentPageToPdfFileAsync(testPdf);
+                                bool validPdf = false;
+                                long pdfLen = 0;
+                                if (printed && File.Exists(testPdf))
+                                {
+                                    byte[] head = File.ReadAllBytes(testPdf);
+                                    pdfLen = head.Length;
+                                    validPdf = pdfLen > 12000 && Encoding.ASCII.GetString(head, 0, Math.Min(8, head.Length)).StartsWith("%PDF-");
+                                }
+                                dict["vectorPrintPdfOk"] = validPdf;
+                                dict["vectorPrintPdfBytes"] = pdfLen;
+                            }
+                            catch (Exception pdfEx)
+                            {
+                                dict["vectorPrintPdfOk"] = false;
+                                dict["vectorPrintPdfError"] = pdfEx.Message;
+                            }
                         }
                     }
                     File.WriteAllText(_verifyUiOutPath, _json.Serialize(payloadObj), Encoding.UTF8);
@@ -1012,6 +1164,7 @@ namespace WaveformAnalyzer
                             let metricParityOk = false;
                             let evidencePngOk = false;
                             let reportPdfOk = false;
+                            let printablePrepared = false;
                             let exportPreservedZoomOk = false;
                             if (p && p.data && p.data.length > 0 && p.layout && p.layout.xaxis) {
                                 const evM = window.__WF_TEST_HOOKS__.getEvidenceModel('full').channels[0];
@@ -1025,11 +1178,13 @@ namespace WaveformAnalyzer
                                 const pngBlob = await window.__WF_TEST_HOOKS__.generateEvidencePng('visible');
                                 const pngHead = pngBlob ? new Uint8Array(await pngBlob.arrayBuffer()).slice(0, 4) : [];
                                 evidencePngOk = pngHead.length === 4 && pngHead[0] === 0x89 && pngHead[1] === 0x50 && pngHead[2] === 0x4e && pngHead[3] === 0x47;
-                                window.__WF_TEST_HOOKS__.addVisibleToReport();
+                                window.__WF_TEST_HOOKS__.autoFillReport(true);
                                 const rptBlob = await window.__WF_TEST_HOOKS__.generateInspectionReportPdf('tr', 'not_evaluated');
                                 const rptBytes = rptBlob ? new Uint8Array(await rptBlob.arrayBuffer()) : new Uint8Array(0);
                                 const rptHead = String.fromCharCode.apply(null, Array.from(rptBytes.slice(0, 8)));
                                 reportPdfOk = rptBytes.length > 10000 && rptHead.startsWith('%PDF-1.4');
+                                const prep = await window.__WF_TEST_HOOKS__.preparePrintableReport('tr', 'not_evaluated');
+                                printablePrepared = Boolean(prep && prep.textLength > 200);
                                 const postExpX = p.layout.xaxis.range.slice();
                                 exportPreservedZoomOk = Math.abs(postExpX[0] - preExpX[0]) < 1e-9 && Math.abs(postExpX[1] - preExpX[1]) < 1e-9;
                             }
@@ -1059,7 +1214,7 @@ namespace WaveformAnalyzer
                             await wait(260);
                             const globalEnTabOk = document.getElementById('tabBtnReview').textContent.includes('Review');
                             const globalEnEvM = hasSessionData ? window.__WF_TEST_HOOKS__.getEvidenceModel('full').channels[0] : null;
-                            const globalEnEvOk = !hasSessionData || Boolean(globalEnEvM && globalEnEvM.roleLabel === 'Noise Monitor');
+                            const globalEnEvOk = !hasSessionData || Boolean(globalEnEvM && globalEnEvM.roleLabel === 'DC / Noise Monitor');
                             document.getElementById('openHelpBtn').click();
                             await wait(160);
                             const globalEnHelpSyncedOk = document.getElementById('helpModalTitle').textContent.includes('User Manual');
@@ -1132,6 +1287,7 @@ namespace WaveformAnalyzer
                                     metricParityOk: metricParityOk,
                                     evidencePngOk: evidencePngOk,
                                     reportPdfOk: reportPdfOk,
+                                    printablePrepared: printablePrepared,
                                     exportPreservedZoomOk: exportPreservedZoomOk,
                                     modalClosedInitially: modalClosedInitially,
                                     modalOpened: modalOpened,

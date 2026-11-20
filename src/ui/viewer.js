@@ -40,6 +40,7 @@ import {
   generateEvidencePngBlob,
   generateEvidencePdfBlob,
   generateInspectionReportPdfBlob,
+  renderPrintableReportInto,
   triggerBlobDownload
 } from '../export/evidence-export.js';
 import { initHelpManualController } from './manual-viewer.js';
@@ -60,6 +61,15 @@ const SETTINGS_STORAGE_KEY = 'wf_analyzer_settings_v2';
 
 const FIXED_BLOCK_SIZE = 64;
 
+const DEFAULT_BRAND_CONFIG = Object.freeze({
+  companyName: '',
+  logoDataUrl: '',
+  logoHeightPx: 26,
+  showNameWithLogo: false,
+  logoLightBg: false,
+  headerColor: '#0f172a'
+});
+
 const FACTORY_DEFAULTS = Object.freeze({
   lang: 'tr',
   lowerMode: 'variation',
@@ -72,7 +82,8 @@ const FACTORY_DEFAULTS = Object.freeze({
   prodTolCh1Mv: null,
   prodTolCh2Mv: null,
   selectedRefProfileId: '',
-  referenceProfiles: []
+  referenceProfiles: [],
+  brand: { ...DEFAULT_BRAND_CONFIG }
 });
 
 const PLOTLY_CONFIG = {
@@ -128,6 +139,8 @@ let renamingRefId = null;
 let pendingRecImportQueue = [];
 let renderPendingRecImportCard = () => {};
 let desktopRefStorePath = '';
+let brandConfig = { ...DEFAULT_BRAND_CONFIG };
+let desktopBrandStoreReady = false;
 let desktopRefStoreReady = false;
 let suppressPlotClickUntil = 0;
 let helpController = null;
@@ -413,14 +426,82 @@ function applyStaticUiTranslations(lang) {
   }
 }
 
+function normalizeLocalBrandConfig(raw) {
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const hex = typeof b.headerColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.headerColor.trim())
+    ? b.headerColor.trim()
+    : DEFAULT_BRAND_CONFIG.headerColor;
+  const h = Number(b.logoHeightPx);
+  return {
+    companyName: typeof b.companyName === 'string' ? b.companyName.trim().slice(0, 80) : '',
+    logoDataUrl: typeof b.logoDataUrl === 'string' && b.logoDataUrl.startsWith('data:image/') ? b.logoDataUrl : '',
+    logoHeightPx: Number.isFinite(h) ? Math.max(20, Math.min(36, Math.round(h))) : DEFAULT_BRAND_CONFIG.logoHeightPx,
+    showNameWithLogo: Boolean(b.showNameWithLogo),
+    logoLightBg: Boolean(b.logoLightBg),
+    headerColor: hex
+  };
+}
+
+function applyBrandToUi() {
+  const cfg = brandConfig;
+  document.documentElement.style.setProperty('--header-bg', cfg.headerColor);
+
+  const hasLogo = Boolean(cfg.logoDataUrl);
+  const titleText = hasLogo
+    ? (cfg.showNameWithLogo && cfg.companyName ? cfg.companyName : 'Waveform Analyzer')
+    : (cfg.companyName || 'Waveform Analyzer');
+
+  const applyLogoPair = (wrapEl, imgEl, titleEl) => {
+    if (wrapEl && imgEl) {
+      if (hasLogo) {
+        wrapEl.style.display = 'inline-flex';
+        wrapEl.classList.toggle('has-light-bg', Boolean(cfg.logoLightBg));
+        imgEl.src = cfg.logoDataUrl;
+        imgEl.alt = cfg.companyName || 'Logo';
+        imgEl.style.height = `${cfg.logoHeightPx}px`;
+      } else {
+        wrapEl.style.display = 'none';
+        wrapEl.classList.remove('has-light-bg');
+        imgEl.removeAttribute('src');
+      }
+    }
+    if (titleEl) {
+      titleEl.textContent = titleText;
+    }
+  };
+
+  applyLogoPair($('brandLogoWrap'), $('brandLogo'), $('brandTitleText'));
+  applyLogoPair($('brandPreviewLogoWrap'), $('brandPreviewLogo'), $('brandPreviewTitle'));
+
+  if ($('brandHeaderPreview')) {
+    $('brandHeaderPreview').style.background = cfg.headerColor;
+  }
+  if ($('brandCompanyNameInput') && document.activeElement !== $('brandCompanyNameInput')) {
+    $('brandCompanyNameInput').value = cfg.companyName;
+  }
+  if ($('brandHeaderColorInput')) $('brandHeaderColorInput').value = cfg.headerColor;
+  if ($('brandLogoHeightInput')) $('brandLogoHeightInput').value = String(cfg.logoHeightPx);
+  if ($('brandLogoHeightVal')) $('brandLogoHeightVal').textContent = `${cfg.logoHeightPx} px`;
+  if ($('brandShowNameWithLogo')) $('brandShowNameWithLogo').checked = Boolean(cfg.showNameWithLogo);
+  if ($('brandLogoLightBg')) $('brandLogoLightBg').checked = Boolean(cfg.logoLightBg);
+  if ($('brandLogoClearBtn')) $('brandLogoClearBtn').style.display = hasLogo ? '' : 'none';
+  for (const sw of document.querySelectorAll('#brandColorSwatches .color-swatch')) {
+    sw.classList.toggle('active', String(sw.dataset.color || '').toLowerCase() === cfg.headerColor.toLowerCase());
+  }
+}
+
 function loadStoredSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...FACTORY_DEFAULTS };
+    if (!raw) return { ...FACTORY_DEFAULTS, brand: { ...DEFAULT_BRAND_CONFIG } };
     const parsed = JSON.parse(raw);
-    return { ...FACTORY_DEFAULTS, ...parsed };
+    return {
+      ...FACTORY_DEFAULTS,
+      ...parsed,
+      brand: normalizeLocalBrandConfig(parsed.brand)
+    };
   } catch (_) {
-    return { ...FACTORY_DEFAULTS };
+    return { ...FACTORY_DEFAULTS, brand: { ...DEFAULT_BRAND_CONFIG } };
   }
 }
 
@@ -447,6 +528,18 @@ function syncRefStoreToDesktopHost() {
   }
 }
 
+function syncBrandStoreToDesktopHost() {
+  if (!desktopBrandStoreReady) return;
+  if (window.chrome && window.chrome.webview) {
+    try {
+      window.chrome.webview.postMessage({
+        type: 'brand-store-save',
+        brand: brandConfig
+      });
+    } catch (_) {}
+  }
+}
+
 function persistSettings() {
   try {
     const payload = {
@@ -461,13 +554,15 @@ function persistSettings() {
       prodTolCh1Mv: parseOptionalPositiveNum(committedTolCh1Raw),
       prodTolCh2Mv: parseOptionalPositiveNum(committedTolCh2Raw),
       selectedRefProfileId: selectedRefProfileId || '',
-      referenceProfiles: savedRefProfiles
+      referenceProfiles: savedRefProfiles,
+      brand: brandConfig
     };
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
   } catch (_) {
     // Ignore storage quota / sandbox restrictions cleanly
   }
   syncRefStoreToDesktopHost();
+  syncBrandStoreToDesktopHost();
 }
 
 function applySettingsToDom(cfg) {
@@ -494,6 +589,8 @@ function applySettingsToDom(cfg) {
   if (selectedRefProfileId && !resolveActiveReferenceProfile()) {
     selectedRefProfileId = '';
   }
+  brandConfig = normalizeLocalBrandConfig(cfg.brand);
+  applyBrandToUi();
   applyStaticUiTranslations(appLang);
   syncPlotOverlayUiButtons();
   updateStrokeGroupPreview();
@@ -4042,7 +4139,7 @@ export async function initApp() {
     try {
       localStorage.removeItem(SETTINGS_STORAGE_KEY);
     } catch (_) {}
-    applySettingsToDom({ ...FACTORY_DEFAULTS, referenceProfiles: keepRefs });
+    applySettingsToDom({ ...FACTORY_DEFAULTS, brand: { ...DEFAULT_BRAND_CONFIG }, referenceProfiles: keepRefs });
     if (session) {
       $('roleCh1').value = 'auto';
       $('roleCh2').value = 'auto';
@@ -4050,6 +4147,81 @@ export async function initApp() {
     }
     await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, force: true });
   };
+
+  // Section 3: Brand & Report Header live controls
+  if ($('brandCompanyNameInput')) {
+    $('brandCompanyNameInput').oninput = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, companyName: $('brandCompanyNameInput').value });
+      applyBrandToUi();
+    };
+  }
+  if ($('brandHeaderColorInput')) {
+    $('brandHeaderColorInput').oninput = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: $('brandHeaderColorInput').value });
+      applyBrandToUi();
+    };
+  }
+  for (const sw of document.querySelectorAll('#brandColorSwatches .color-swatch')) {
+    sw.onclick = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: sw.dataset.color });
+      applyBrandToUi();
+    };
+  }
+  if ($('brandResetColorBtn')) {
+    $('brandResetColorBtn').onclick = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: DEFAULT_BRAND_CONFIG.headerColor });
+      applyBrandToUi();
+    };
+  }
+  if ($('brandLogoUploadBtn') && $('brandLogoFileInput')) {
+    $('brandLogoUploadBtn').onclick = () => $('brandLogoFileInput').click();
+    $('brandLogoFileInput').onchange = e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) {
+        $('err').textContent =
+          appLang === 'en' ? 'Logo file must be 2 MB or smaller.' : 'Logo dosyası 2 MB veya daha küçük olmalıdır.';
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        if (res.startsWith('data:image/')) {
+          brandConfig = normalizeLocalBrandConfig({ ...brandConfig, logoDataUrl: res });
+          applyBrandToUi();
+          persistSettings();
+        }
+      };
+      reader.readAsDataURL(f);
+      e.target.value = '';
+    };
+  }
+  if ($('brandLogoClearBtn')) {
+    $('brandLogoClearBtn').onclick = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, logoDataUrl: '' });
+      applyBrandToUi();
+      persistSettings();
+    };
+  }
+  if ($('brandLogoHeightInput')) {
+    $('brandLogoHeightInput').oninput = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, logoHeightPx: Number($('brandLogoHeightInput').value) });
+      applyBrandToUi();
+    };
+  }
+  if ($('brandShowNameWithLogo')) {
+    $('brandShowNameWithLogo').onchange = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, showNameWithLogo: $('brandShowNameWithLogo').checked });
+      applyBrandToUi();
+    };
+  }
+  if ($('brandLogoLightBg')) {
+    $('brandLogoLightBg').onchange = () => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, logoLightBg: $('brandLogoLightBg').checked });
+      applyBrandToUi();
+    };
+  }
 
   // Topbar Product / Stroke / Tolerance Live Controls
   async function applyProductConfigQuickUpdate() {
@@ -4392,7 +4564,8 @@ export async function initApp() {
       if (!savedRefProfiles.length) return;
       const blob = new Blob([exportReferenceLibraryJson(savedRefProfiles)], { type: 'application/json;charset=utf-8' });
       const stamp = new Date().toISOString().slice(0, 10);
-      triggerBlobDownload(blob, `wf_referans_kutuphanesi_${stamp}.json`);
+      const fname = appLang === 'en' ? `wf_reference_library_${stamp}.json` : `wf_referans_kutuphanesi_${stamp}.json`;
+      triggerBlobDownload(blob, fname);
     };
   }
 
@@ -4838,6 +5011,7 @@ export async function initApp() {
         cursorA,
         cursorB,
         userNote: evNote,
+        brand: brandConfig,
         lang: appLang
       });
 
@@ -4868,6 +5042,112 @@ export async function initApp() {
 
   // Report Builder Modal Controller (Preserves active recording & viewport)
   const reportBackdrop = $('reportModalBackdrop');
+
+  const autoFillReportItems = ({ replace = false } = {}) => {
+    if (!session || !session.candidateScan) return 0;
+    if (replace) reportItems = [];
+    const MAX_AUTO_ITEMS = 12;
+    const scan = session.candidateScan;
+    const coveredFindingIds = new Set();
+    const tierRank = tier => (tier === 'high' ? 0 : tier === 'medium' ? 1 : 2);
+
+    // 1. Add spatial repeat groups first (highest priority & largest deviation first)
+    const sgs = (scan.spatialGroups || [])
+      .slice()
+      .sort((a, b) => tierRank(a.priorityTier) - tierRank(b.priorityTier) || (b.maxDeviationMv || 0) - (a.maxDeviationMv || 0));
+    for (const sg of sgs) {
+      if (reportItems.length >= MAX_AUTO_ITEMS) break;
+      const key = `sg:${sg.id}`;
+      for (const fid of sg.findingIds || []) coveredFindingIds.add(fid);
+      if (reportItems.some(it => it.key === key)) continue;
+      const rep = (sg.originalRanges || [])[0];
+      const noteParts = [];
+      for (const fid of sg.findingIds || []) {
+        const ann = findingAnnotations.get(fid);
+        if (ann && (ann.note || (ann.verdict && ann.verdict !== 'İnceleme Adayı'))) {
+          const txt = ann.note ? `${ann.verdict}: ${ann.note}` : ann.verdict;
+          if (!noteParts.includes(txt)) noteParts.push(txt);
+        }
+      }
+      reportItems.push({
+        key,
+        kind: 'spatial',
+        spatialGroupId: sg.id,
+        channelIndex: sg.channelName === 'CH1' ? 0 : 1,
+        startX: rep ? rep.startX : session.extent[0],
+        endX: rep ? rep.endX : session.extent[1],
+        startFrame: rep ? rep.frameNumber : 1,
+        startSample: rep ? rep.startSampleNumber : 1,
+        endSample: rep ? rep.endSampleNumber : 1,
+        title: sg.headline,
+        note: noteParts.join(' · ')
+      });
+    }
+
+    // 2. Add standalone / unlocated automatic findings & localized reference deviations not already covered
+    const extraFindings = (scan.findings || [])
+      .filter(f => !f.isSustainedSummary && !coveredFindingIds.has(f.id) && (f.priorityTier === 'high' || f.priorityTier === 'medium' || f.sourceKind === 'reference'))
+      .sort((a, b) => tierRank(a.priorityTier) - tierRank(b.priorityTier) || (b.measuredDeviationMv || 0) - (a.measuredDeviationMv || 0));
+    for (const f of extraFindings) {
+      if (reportItems.length >= MAX_AUTO_ITEMS) break;
+      const key = `f:${f.id}`;
+      if (reportItems.some(it => it.key === key)) continue;
+      const ann = findingAnnotations.get(f.id);
+      const noteVal = ann && ann.note
+        ? (ann.verdict && ann.verdict !== 'İnceleme Adayı' ? `${ann.verdict}: ${ann.note}` : ann.note)
+        : (ann && ann.verdict && ann.verdict !== 'İnceleme Adayı' ? ann.verdict : '');
+      reportItems.push({
+        key,
+        kind: 'temporal',
+        findingId: f.id,
+        channelIndex: f.channelIndex,
+        startX: f.startX,
+        endX: f.endX,
+        startFrame: f.frameNumber,
+        startSample: f.startSampleNumber,
+        endSample: f.endSampleNumber,
+        title: f.categoryLabel,
+        note: noteVal
+      });
+    }
+
+    // 3. Add manual gold marks preserving verdict + note
+    for (const m of marks) {
+      if (reportItems.length >= MAX_AUTO_ITEMS) break;
+      const key = `mark:${m.id}`;
+      if (reportItems.some(it => it.key === key)) continue;
+      const pA = locateByNominalX(session.windows, m.a);
+      const pB = locateByNominalX(session.windows, m.b);
+      const noteText = m.note ? `${m.verdict}: ${m.note}` : m.verdict;
+      reportItems.push({
+        key,
+        kind: 'manual',
+        channelIndex: m.channelIndex ?? 0,
+        startX: m.a,
+        endX: m.b,
+        startFrame: pA ? pA.frameIndex + 1 : 1,
+        startSample: pA ? pA.sampleIndex + 1 : 1,
+        endFrame: pB ? pB.frameIndex + 1 : session.recording.frames.length,
+        endSample: pB ? pB.sampleIndex + 1 : 1600,
+        title: m.verdict || (appLang === 'en' ? 'Manual Mark' : 'Manuel İşaret'),
+        note: noteText || ''
+      });
+    }
+
+    updateReportQueueButtons();
+    return reportItems.length;
+  };
+
+  const buildSuggestedReportFilename = () => {
+    const rawSerial = $('reportSerialInput') ? $('reportSerialInput').value.trim() : '';
+    const fallbackBase = session && session.recording ? session.recording.name.replace(/\.[^.]+$/, '') : 'Waveform';
+    const slug = (rawSerial || fallbackBase)
+      .replace(/[^a-zA-Z0-9_\u00C0-\u024F-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 72) || 'Waveform';
+    return appLang === 'en' ? `${slug}_Technical_Report_EN.pdf` : `${slug}_Teknik_Rapor_TR.pdf`;
+  };
+
   const renderReportModalContent = () => {
     if (!session) return;
     const isEn = appLang === 'en';
@@ -4875,15 +5155,16 @@ export async function initApp() {
       lang: appLang,
       assessment: $('reportAssessmentSelect').value,
       technicianName: $('reportTechnicianInput').value,
-      technicianNote: $('reportTechNoteInput').value
+      technicianNote: $('reportTechNoteInput').value,
+      brand: brandConfig
     });
 
     $('reportModalTitle').textContent = isEn
       ? '📑 Technical Waveform Inspection Report Builder'
       : '📑 Teknik İnceleme Raporu Hazırlama';
     $('reportProductSummaryBar').textContent = isEn
-      ? `${model.fileName} · Model: ${model.product.modelPart} · Serial: ${model.product.serialPart} · Stroke: ${model.product.strokePart} · Output: ${model.product.rangeText}`
-      : `${model.fileName} · Model: ${model.product.modelPart} · Seri: ${model.product.serialPart} · Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
+      ? `${model.fileName} · Model / Serial: ${model.product.modelSerialPart} · Stroke: ${model.product.strokePart} · Output: ${model.product.rangeText}`
+      : `${model.fileName} · Model / Seri: ${model.product.modelSerialPart} · Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
 
     const listEl = $('reportItemsList');
     listEl.replaceChildren();
@@ -4892,8 +5173,8 @@ export async function initApp() {
       empty.className = 'hint';
       empty.style.padding = '12px';
       empty.textContent = isEn
-        ? 'No inspection items selected yet. You can still generate an overview-only summary PDF, or add findings/clusters/manual view ranges.'
-        : 'Henüz rapora bulgu eklenmedi. Dilerseniz sadece genel özet raporu alabilir veya "+ Aktif Grafik Bölgesini Ekle" / Bulgular listesinden bölge ekleyebilirsiniz.';
+        ? 'No inspection items selected yet. Click "✨ Auto-Fill Findings" or "+ Add Active Plot Range", or generate an overview-only PDF.'
+        : 'Henüz rapora bulgu eklenmedi. "✨ Bulguları Otomatik Doldur" veya "+ Aktif Grafik Bölgesini Ekle" tuşunu kullanabilir ya da genel özet raporu alabilirsiniz.';
       listEl.append(empty);
     } else {
       model.items.forEach((it, idx) => {
@@ -4942,6 +5223,9 @@ export async function initApp() {
   };
 
   const openReportModal = () => {
+    if (session && reportItems.length === 0) {
+      autoFillReportItems();
+    }
     renderReportModalContent();
     reportBackdrop.classList.add('open');
     reportBackdrop.setAttribute('aria-hidden', 'false');
@@ -4964,6 +5248,12 @@ export async function initApp() {
     if (e.target === reportBackdrop) closeReportModal();
   };
   $('addVisibleToReportBtn').onclick = () => addVisibleRangeToReport();
+  if ($('reportAutoFillBtn')) {
+    $('reportAutoFillBtn').onclick = () => {
+      autoFillReportItems({ replace: false });
+      renderReportModalContent();
+    };
+  }
   $('reportAddCurrentViewBtn').onclick = () => {
     addVisibleRangeToReport();
     renderReportModalContent();
@@ -4975,25 +5265,54 @@ export async function initApp() {
   };
   $('reportGeneratePdfBtn').onclick = async () => {
     if (!session) return;
+    const genBtn = $('reportGeneratePdfBtn');
+    const prevText = genBtn ? genBtn.textContent : '';
     try {
       $('err').textContent = '';
+      if (genBtn) {
+        genBtn.disabled = true;
+        genBtn.textContent = appLang === 'en' ? '⏳ Preparing PDF...' : '⏳ PDF Hazırlanıyor...';
+      }
       const model = buildInspectionReportModel(session, reportItems, {
         lang: appLang,
         assessment: $('reportAssessmentSelect').value,
         technicianName: $('reportTechnicianInput').value,
-        technicianNote: $('reportTechNoteInput').value
+        technicianNote: $('reportTechNoteInput').value,
+        brand: brandConfig
       });
-      const blob = await generateInspectionReportPdfBlob(Plotly, session, model, {
-        lowerMode
-      });
-      const base = session.recording.name.replace(/\.[^.]+$/, '');
-      const langSuffix = appLang === 'en' ? 'inspection_report_en' : 'teknik_rapor_tr';
-      triggerBlobDownload(blob, `${base}_${langSuffix}.pdf`);
+      const printRoot = $('printReportRoot');
+      const suggestedName = buildSuggestedReportFilename();
+      await renderPrintableReportInto(printRoot, Plotly, session, model, { lowerMode });
+
+      if (window.chrome && window.chrome.webview) {
+        // Desktop WebView2 host saves crisp selectable vector PDF directly via CoreWebView2.PrintToPdfAsync
+        window.chrome.webview.postMessage({
+          type: 'print-report-pdf',
+          suggestedName
+        });
+      } else {
+        // Standalone offline HTML browser: vector A4 print/Save as PDF with suggested filename as document.title
+        const prevTitle = document.title;
+        document.title = suggestedName.replace(/\.pdf$/i, '');
+        const cleanup = () => {
+          document.title = prevTitle;
+          if (printRoot) printRoot.replaceChildren();
+          window.removeEventListener('afterprint', cleanup);
+        };
+        window.addEventListener('afterprint', cleanup);
+        window.print();
+        setTimeout(cleanup, 3000);
+      }
     } catch (err) {
       $('err').textContent =
         appLang === 'en'
           ? `Report generation error: ${err.message || err}`
           : `Rapor oluşturma hatası: ${err.message || err}`;
+    } finally {
+      if (genBtn) {
+        genBtn.disabled = false;
+        genBtn.textContent = prevText;
+      }
     }
   };
 
@@ -5011,6 +5330,14 @@ export async function initApp() {
     getSession: () => session,
     getLanguage: () => appLang,
     setLanguage: lang => setAppLanguage(lang),
+    getBrandConfig: () => ({ ...brandConfig }),
+    setBrandConfig: next => {
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, ...(next || {}) });
+      applyBrandToUi();
+      persistSettings();
+      return { ...brandConfig };
+    },
+    autoFillReport: (replace = false) => autoFillReportItems({ replace }),
     generateEvidencePng: async (scope = 'visible', lang = appLang) => {
       if (!session) return null;
       const model = buildEvidenceModel(session, {
@@ -5020,6 +5347,7 @@ export async function initApp() {
         lowerMode,
         cursorA,
         cursorB,
+        brand: brandConfig,
         lang
       });
       return await generateEvidencePngBlob(Plotly, session, model, { cursorA, cursorB });
@@ -5033,6 +5361,7 @@ export async function initApp() {
         lowerMode,
         cursorA,
         cursorB,
+        brand: brandConfig,
         lang
       });
       return await generateEvidencePdfBlob(Plotly, session, model, { cursorA, cursorB });
@@ -5050,6 +5379,7 @@ export async function initApp() {
         lowerMode,
         cursorA,
         cursorB,
+        brand: brandConfig,
         lang
       });
     },
@@ -5059,8 +5389,26 @@ export async function initApp() {
         lang,
         assessment,
         technicianName: $('reportTechnicianInput').value || '',
-        technicianNote: $('reportTechNoteInput').value || ''
+        technicianNote: $('reportTechNoteInput').value || '',
+        brand: brandConfig
       });
+    },
+    preparePrintableReport: async (lang = appLang, assessment = 'not_evaluated') => {
+      if (!session) return null;
+      const model = buildInspectionReportModel(session, reportItems, {
+        lang,
+        assessment,
+        technicianName: $('reportTechnicianInput').value || '',
+        technicianNote: $('reportTechNoteInput').value || '',
+        brand: brandConfig
+      });
+      const printRoot = $('printReportRoot');
+      await renderPrintableReportInto(printRoot, Plotly, session, model, { lowerMode });
+      return {
+        suggestedName: buildSuggestedReportFilename(),
+        itemCount: model.items.length,
+        textLength: printRoot ? printRoot.textContent.length : 0
+      };
     },
     generateInspectionReportPdf: async (lang = appLang, assessment = 'not_evaluated') => {
       if (!session) return null;
@@ -5068,7 +5416,8 @@ export async function initApp() {
         lang,
         assessment,
         technicianName: $('reportTechnicianInput').value || '',
-        technicianNote: $('reportTechNoteInput').value || ''
+        technicianNote: $('reportTechNoteInput').value || '',
+        brand: brandConfig
       });
       return await generateInspectionReportPdfBlob(Plotly, session, model, { lowerMode });
     }
@@ -5223,6 +5572,24 @@ export async function initApp() {
             updateMetadataAndHeader();
             renderFindingsTab();
             await refreshPlotPreservingViewport();
+          }
+        } else if (msg.type === 'brand-store-loaded') {
+          desktopBrandStoreReady = true;
+          if (msg.brand && typeof msg.brand === 'object') {
+            const loadedBrand = normalizeLocalBrandConfig(msg.brand);
+            if (loadedBrand.companyName || loadedBrand.logoDataUrl || loadedBrand.headerColor !== DEFAULT_BRAND_CONFIG.headerColor) {
+              brandConfig = loadedBrand;
+              applyBrandToUi();
+            } else if (brandConfig.companyName || brandConfig.logoDataUrl || brandConfig.headerColor !== DEFAULT_BRAND_CONFIG.headerColor) {
+              syncBrandStoreToDesktopHost();
+            }
+          }
+        } else if (msg.type === 'report-pdf-done') {
+          const printRoot = $('printReportRoot');
+          if (printRoot) printRoot.replaceChildren();
+          if (msg.ok === false && msg.error && msg.error !== 'cancelled') {
+            $('err').textContent =
+              appLang === 'en' ? `PDF save error: ${msg.error}` : `PDF kaydetme hatası: ${msg.error}`;
           }
         }
       } catch (err) {

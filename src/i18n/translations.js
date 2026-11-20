@@ -30,29 +30,35 @@ export function getChannelRoleLabelText(role, lang = 'tr', variant = 'full') {
     if (l === 'en') {
       if (norm === 'noise') return 'DC / Noise';
       if (norm === 'wiper') return 'Position / Motion';
+      if (norm === 'pulse') return 'Pulse / Encoder';
       return 'Generic';
     }
     if (norm === 'noise') return 'Sabit / Gürültü';
     if (norm === 'wiper') return 'Konum / Hareket';
+    if (norm === 'pulse') return 'Kare / Enkoder';
     return 'Genel Sinyal';
   }
   if (variant === 'badge') {
     if (l === 'en') {
       if (norm === 'noise') return 'Noise';
       if (norm === 'wiper') return 'Position';
+      if (norm === 'pulse') return 'Pulse';
       return 'Generic';
     }
     if (norm === 'noise') return 'Gürültü';
     if (norm === 'wiper') return 'Konum';
+    if (norm === 'pulse') return 'Enkoder';
     return 'Genel';
   }
   if (l === 'en') {
     if (norm === 'noise') return 'DC / Noise Monitor';
     if (norm === 'wiper') return 'Position / Motion Output';
+    if (norm === 'pulse') return 'Square Wave / Pulse Encoder';
     return 'Generic Signal';
   }
   if (norm === 'noise') return 'Sabit / Gürültü Kanalı';
   if (norm === 'wiper') return 'Konum / Hareket Çıkışı';
+  if (norm === 'pulse') return 'Kare Dalga / Enkoder';
   return 'Genel Sinyal';
 }
 
@@ -131,7 +137,13 @@ export function getCategoryLabelText(category, subVariant = null, lang = 'tr') {
       sustained_high_ripple: 'Sürekli Yüksek Gerilim Dalgalanması',
       sustained_quant: 'Sürekli Kuantalama / Taban Kalınlığı (1–2 LSB)',
       tolerance_exceedance: 'Tolerans Üstü Sapma (Tol mV)',
-      reference_deviation: 'Referans Profilinden Ayrışma'
+      reference_deviation: 'Referans Profilinden Ayrışma',
+      pulse_missing: 'Kayıp Darbe / Uzamış Periyot',
+      pulse_glitch: 'Parazit Darbesi / Kenar Sıçraması',
+      pulse_duty_drift: 'Doluluk Oranı (Duty) Kayması',
+      pulse_plateau_noise: 'Plato Çınlaması / Taşma',
+      pulse_stuck_level: 'Sabit Seviyede Takılma / Sinyal Yok',
+      pulse_quadrature_phase: 'Kuadratür A/B Faz Uyumsuzluğu'
     },
     en: {
       adc_saturation: 'ADC Measurement Rail / Clipping Limit',
@@ -147,7 +159,13 @@ export function getCategoryLabelText(category, subVariant = null, lang = 'tr') {
       sustained_high_ripple: 'Sustained Elevated Voltage Ripple',
       sustained_quant: 'Continuous Quantization / Baseline Thickness (1–2 LSB)',
       tolerance_exceedance: 'Above Tolerance Threshold (Tol mV)',
-      reference_deviation: 'Deviation vs Healthy Reference'
+      reference_deviation: 'Deviation vs Healthy Reference',
+      pulse_missing: 'Missing Pulse / Extended Period',
+      pulse_glitch: 'Spurious Pulse Glitch / Edge Bounce',
+      pulse_duty_drift: 'Duty Cycle / Symmetry Drift',
+      pulse_plateau_noise: 'Logic Plateau Ringing / Overshoot',
+      pulse_stuck_level: 'Stuck Logic Level / Dead Frame',
+      pulse_quadrature_phase: 'Quadrature A/B Phase Mismatch'
     }
   };
   const key = subVariant && table[l][subVariant] ? subVariant : category;
@@ -466,6 +484,19 @@ export function formatRoleSuggestionReasons(rs, lang = 'tr') {
     l === 'en'
       ? `Wide voltage sweep (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, Δ=${s.spanV.toFixed(2)} V) · Position / Motion Output candidate.`
       : `Geniş gerilim değişimi (${s.minV.toFixed(2)}–${s.maxV.toFixed(2)} V, Δ=${s.spanV.toFixed(2)} V) · Konum / Hareket Çıkışı adayı.`;
+  const fmtPulse = (s, pr) =>
+    l === 'en'
+      ? `Two-level digital square wave (${pr.vLow.toFixed(2)}–${pr.vHigh.toFixed(2)} V, ${pr.edgeCount} edges, ${Math.round(pr.railRatio * 100)}% on logic rails) · Square Wave / Pulse Encoder candidate.`
+      : `İki seviyeli dijital kare dalga (${pr.vLow.toFixed(2)}–${pr.vHigh.toFixed(2)} V, ${pr.edgeCount} geçiş, %${Math.round(pr.railRatio * 100)} mantık seviyesinde) · Kare Dalga / Enkoder adayı.`;
+  if (rs.reasonKind === 'pulse_detected') {
+    const probes = rs.pulseProbes || [];
+    return [0, 1].map(c => {
+      if (rs.roles && rs.roles[c] === 'pulse' && probes[c]) return fmtPulse(st[c], probes[c]);
+      if (rs.roles && rs.roles[c] === 'noise') return fmtNoise(st[c]);
+      if (rs.roles && rs.roles[c] === 'wiper') return fmtWiper(st[c]);
+      return l === 'en' ? 'Generic channel (companion to digital pulse channel).' : 'Genel kanal (dijital kare dalga kanalının yanında).';
+    });
+  }
   if (rs.reasonKind === 'ch0_noise_ch1_wiper') {
     return [fmtNoise(st[0]), fmtWiper(st[1])];
   }
@@ -484,7 +515,9 @@ export function formatCompanionSummary(meta, lang = 'tr') {
         : 'Cetvel'
       : meta.role === 'noise'
         ? 'Noise'
-        : '';
+        : meta.role === 'pulse'
+          ? (l === 'en' ? 'Pulse' : 'Enkoder')
+          : '';
   const chPrefix = roleTag ? `CH${meta.chanIndex + 1} (${roleTag})` : `CH${meta.chanIndex + 1}`;
   if (meta.isMoving) {
     const dir =
@@ -907,7 +940,7 @@ export const UI_I18N = Object.freeze({
     // Settings Modal
     settingsModalTitle: '⚙ Uygulama Ayarları',
     settingsSubtitle: 'Kanal rollerini, sağlam referans profillerini ve marka/rapor görünümünü yönetin.',
-    grpRoleLegend: '1. Kanal Rolleri (Sabit-Gürültü / Konum-Hareket / Genel)',
+    grpRoleLegend: '1. Kanal Rolleri (Sabit-Gürültü / Konum / Kare Dalga-Enkoder / Genel)',
     roleCh1Label: 'CH1 Rolü',
     roleCh2Label: 'CH2 Rolü',
     grpRefLegend: '2. Sağlam Referans Profilleri (Katman B)',
@@ -921,17 +954,19 @@ export const UI_I18N = Object.freeze({
     refPendingStrokeLabel: 'Strok (mm · Zorunlu) *',
     confirmRefImportBtn: '✓ Referans Olarak Kaydet',
     cancelRefImportBtn: '✕ İptal',
-    grpBrandLegend: '3. Marka ve Rapor Başlığı',
+    grpBrandLegend: '3. Marka ve Rapor Teması',
     brandCompanyNameLabel: 'Firma / Marka Adı (Opsiyonel)',
     brandCompanyNamePlaceholder: 'Boşsa: Waveform Analyzer',
     brandLogoLabel: 'Üst Çubuk ve PDF Rapor Logosu',
     brandLogoUploadBtn: '🖼 Logo Yükle (PNG/SVG)',
     brandLogoClearBtn: '✕ Logoyu Kaldır',
-    brandLogoHint: 'Yatay (~2.5:1 – 4:1) şeffaf PNG/SVG önerilir. Kare/yuvarlak logolarda yüksekliği ayarlayıp "Logo yanında firma adını göster" seçeneğini açabilirsiniz.',
+    brandLogoHint: 'Yatay (~2.5:1 – 4:1) şeffaf PNG/SVG önerilir. Aynı renk zeminle karışmaması için logoya otomatik çok ince dış çizgi uygulanır; isterseniz aşağıdan zemin ekleyebilirsiniz.',
     brandLogoHeightLabel: 'Logo Yüksekliği',
     brandShowNameWithLogoLabel: 'Logo yanında firma adını göster (kare/yuvarlak logolar için önerilir)',
-    brandLogoLightBgLabel: 'Logo arkasına açık zemin ekle (koyu renkli logolar için)',
-    brandHeaderColorLabel: 'Üst Çubuk ve Rapor Başlık Rengi',
+    brandLogoLightBgLabel: 'Logo arkasına kontrast zemin ekle (opsiyonel çerçeve)',
+    brandHeaderColorLabel: 'Üst Çubuk ve Rapor Teması (Koyu / Açık Otomatik Kontrast)',
+    brandThemeDarkBadge: 'Koyu Tema',
+    brandThemeLightBadge: 'Açık Tema',
     brandResetColorBtn: 'Varsayılan',
     settingsFactoryResetBtn: '↺ Fabrika Varsayılanlarına Dön',
     settingsSaveBtn: '💾 Kaydet ve Uygula',
@@ -985,12 +1020,19 @@ export const UI_I18N = Object.freeze({
         noise_level_shift: 'Noise Seviye Kayması',
         prolonged_instability: 'Uzamış Noise Yükselmesi',
         sustained_high_ripple: 'Sürekli Taban Dalgalanması',
-        adc_saturation: 'ADC Ölçüm Sınırı'
+        adc_saturation: 'ADC Ölçüm Sınırı',
+        pulse_missing: 'Kayıp Darbe / Uzamış Periyot',
+        pulse_glitch: 'Parazit Darbesi / Kenar Sıçraması',
+        pulse_duty_drift: 'Doluluk Oranı (Duty) Kayması',
+        pulse_plateau_noise: 'Plato Çınlaması / Taşma',
+        pulse_stuck_level: 'Sabit Seviyede Takılma',
+        pulse_quadrature_phase: 'Kuadratür A/B Faz Uyumsuzluğu'
       },
       roleCh: {
         auto: 'Otomatik Öneri',
         noise: 'Sabit / Gürültü Kanalı',
         wiper: 'Konum / Hareket Çıkışı',
+        pulse: 'Kare Dalga / Enkoder',
         unknown: 'Genel Sinyal'
       },
       scanModeSelect: {
@@ -1162,7 +1204,7 @@ export const UI_I18N = Object.freeze({
     // Settings Modal
     settingsModalTitle: '⚙ Application Settings',
     settingsSubtitle: 'Configure channel roles, healthy reference profiles, and brand/report appearance.',
-    grpRoleLegend: '1. Channel Roles (DC-Noise / Position-Motion / Generic)',
+    grpRoleLegend: '1. Channel Roles (DC-Noise / Position / Square Wave-Pulse / Generic)',
     roleCh1Label: 'CH1 Role',
     roleCh2Label: 'CH2 Role',
     grpRefLegend: '2. Healthy Reference Profiles (Layer B)',
@@ -1176,17 +1218,19 @@ export const UI_I18N = Object.freeze({
     refPendingStrokeLabel: 'Stroke (mm · Required) *',
     confirmRefImportBtn: '✓ Save as Reference',
     cancelRefImportBtn: '✕ Cancel',
-    grpBrandLegend: '3. Brand & Report Header',
+    grpBrandLegend: '3. Brand & Report Theme',
     brandCompanyNameLabel: 'Company / Brand Name (Optional)',
     brandCompanyNamePlaceholder: 'Default when empty: Waveform Analyzer',
     brandLogoLabel: 'Topbar & PDF Report Logo',
     brandLogoUploadBtn: '🖼 Upload Logo (PNG/SVG)',
     brandLogoClearBtn: '✕ Remove Logo',
-    brandLogoHint: 'Horizontal (~2.5:1 – 4:1) transparent PNG/SVG recommended. For square/round logos, adjust height and enable "Show company name next to logo".',
+    brandLogoHint: 'Horizontal (~2.5:1 – 4:1) transparent PNG/SVG recommended. A subtle thin outer contour is applied automatically so same-color logos stay legible against the header.',
     brandLogoHeightLabel: 'Logo Height',
     brandShowNameWithLogoLabel: 'Show company name next to logo (recommended for square/round logos)',
-    brandLogoLightBgLabel: 'Add subtle light backing behind logo (for dark-ink logos)',
-    brandHeaderColorLabel: 'Header & Report Banner Color',
+    brandLogoLightBgLabel: 'Add solid contrast backing behind logo (optional)',
+    brandHeaderColorLabel: 'Header & Report Theme (Auto Dark / Light Contrast)',
+    brandThemeDarkBadge: 'Dark Theme',
+    brandThemeLightBadge: 'Light Theme',
     brandResetColorBtn: 'Reset',
     settingsFactoryResetBtn: '↺ Factory Reset Defaults',
     settingsSaveBtn: '💾 Save & Apply',
@@ -1240,12 +1284,19 @@ export const UI_I18N = Object.freeze({
         noise_level_shift: 'Noise Level Shift',
         prolonged_instability: 'Prolonged Noise Elevation',
         sustained_high_ripple: 'Sustained Baseline Ripple',
-        adc_saturation: 'ADC Rail Limit'
+        adc_saturation: 'ADC Rail Limit',
+        pulse_missing: 'Missing Pulse / Period Gap',
+        pulse_glitch: 'Pulse Glitch / Edge Bounce',
+        pulse_duty_drift: 'Duty Cycle Drift',
+        pulse_plateau_noise: 'Plateau Ringing / Overshoot',
+        pulse_stuck_level: 'Stuck Logic Level',
+        pulse_quadrature_phase: 'Quadrature A/B Phase Mismatch'
       },
       roleCh: {
         auto: 'Auto Suggest',
         noise: 'DC / Noise Monitor',
         wiper: 'Position / Motion Output',
+        pulse: 'Square Wave / Pulse Encoder',
         unknown: 'Generic Signal'
       },
       scanModeSelect: {

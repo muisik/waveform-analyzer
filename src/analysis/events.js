@@ -37,6 +37,12 @@ import {
   buildSpatialFindingGroups
 } from './position.js';
 import {
+  detectPulseWaveformCandidate,
+  analyzePulseChannel,
+  analyzeQuadratureAB,
+  formatPulseFindingReason
+} from './pulse.js';
+import {
   normalizeLang,
   getSensitivityPresetLabelText,
   getPriorityLabelText,
@@ -59,20 +65,23 @@ import {
 export const CHANNEL_ROLES = Object.freeze({
   UNKNOWN: 'unknown',
   NOISE: 'noise',
-  WIPER: 'wiper'
+  WIPER: 'wiper',
+  PULSE: 'pulse'
 });
 
 export function normalizeChannelRole(role) {
   if (role === 'reference' || role === 'noise') return CHANNEL_ROLES.NOISE;
   if (role === 'wiper') return CHANNEL_ROLES.WIPER;
+  if (role === 'pulse') return CHANNEL_ROLES.PULSE;
   return CHANNEL_ROLES.UNKNOWN;
 }
 
 export const CHANNEL_ROLE_LABELS = Object.freeze({
-  unknown: 'Bilinmiyor / Belirsiz',
-  noise: 'Noise Kanalı',
-  reference: 'Noise Kanalı',
-  wiper: 'Cetvel Çıkışı'
+  unknown: 'Genel Sinyal',
+  noise: 'Sabit / Gürültü Kanalı',
+  reference: 'Sabit / Gürültü Kanalı',
+  wiper: 'Konum / Hareket Çıkışı',
+  pulse: 'Kare Dalga / Enkoder'
 });
 
 /**
@@ -292,8 +301,27 @@ export function suggestChannelRoles(recording, channelValues, blockMetrics, lang
     return out;
   }
 
+  const pulseProbes = [0, 1].map(c => detectPulseWaveformCandidate(channelValues[c] || []));
   const isMoving0 = stats[0].spanV >= 2.0 && stats[0].p90SpanV >= 1.0;
   const isMoving1 = stats[1].spanV >= 2.0 && stats[1].p90SpanV >= 1.0;
+
+  if (pulseProbes[0].isPulse || pulseProbes[1].isPulse) {
+    const roles = [0, 1].map(c => {
+      if (pulseProbes[c].isPulse) return CHANNEL_ROLES.PULSE;
+      const moving = c === 0 ? isMoving0 : isMoving1;
+      if (!moving && stats[c].spanV < 2.0) return CHANNEL_ROLES.NOISE;
+      if (moving) return CHANNEL_ROLES.WIPER;
+      return CHANNEL_ROLES.UNKNOWN;
+    });
+    const out = {
+      roles,
+      reasonKind: 'pulse_detected',
+      stats,
+      pulseProbes
+    };
+    out.reasons = formatRoleSuggestionReasons(out, l);
+    return out;
+  }
 
   if ((isMoving0 && isMoving1) || (!isMoving0 && !isMoving1)) {
     const out = {
@@ -776,6 +804,8 @@ export function scanInspectionCandidates(
 
   const rawTriggers = [];
   const channelFindingsSummaryOnly = [];
+  const pulseResults = [null, null];
+  const pulseFindings = [];
 
   function lookupBaseline(base, scaleTag, stepMv, motionKey) {
     const pack = base.strata.get(scaleTag);
@@ -848,6 +878,40 @@ export function scanInspectionCandidates(
           nearSettingChange: flagFrameSet.has(fi)
         });
       }
+    }
+
+    // Dedicated Square Wave / Pulse Encoder branch: evaluates digital logic timing & plateau ringing
+    // strictly inside frame boundaries instead of misclassifying 5 V / 24 V switching edges as analog spikes.
+    if (role === CHANNEL_ROLES.PULSE) {
+      const pRes = analyzePulseChannel({
+        recording,
+        windows,
+        channelValues,
+        frameConversionParams,
+        channelIndex: c,
+        chTolMv,
+        flagFrameSet,
+        blockSize: 64,
+        lang
+      });
+      pulseResults[c] = pRes;
+      if (base) {
+        base.canonicalMetricKind = 'pulse_plateau';
+        base.canonicalP90MedMv = pRes.summary.plateauP90MedMv;
+        base.canonicalP90P95Mv = pRes.summary.plateauP90P95Mv;
+        base.canonicalPpMedMv = pRes.summary.plateauP90MedMv;
+        base.canonicalPpP95Mv = pRes.summary.plateauP90P95Mv;
+        base.canonicalPpMaxMv = pRes.summary.plateauMaxMv;
+        base.medianPpMv = pRes.summary.plateauP90MedMv;
+        base.p95PpMv = pRes.summary.plateauP90P95Mv;
+        base.maxPpMv = pRes.summary.plateauMaxMv;
+        base.autoThresholdMv = Math.round(
+          Math.max(pRes.summary.amplitudeV * 1000 * 0.14, base.typicalStepMv ? base.typicalStepMv * 3.0 : 120, 180)
+        );
+        base.pulseSummary = pRes.summary;
+      }
+      for (const pf of pRes.findings) pulseFindings.push(pf);
+      continue;
     }
 
     // ContextRail: TASK-0007
@@ -1771,8 +1835,17 @@ export function scanInspectionCandidates(
     };
   });
 
-  // Merge grouped localized findings + optional recording-level sustained ripple summaries + localized reference deviations
-  const allFindings = [...groupedFindings, ...channelFindingsSummaryOnly, ...referenceFindings].sort(
+  // Optional dual-channel Quadrature A/B verification when BOTH channels are Square Wave / Pulse Encoder
+  const quadratureResult =
+    pulseResults[0] && pulseResults[1]
+      ? analyzeQuadratureAB({ recording, windows, pulseResults, flagFrameSet, lang })
+      : { active: false, findings: [] };
+  if (quadratureResult.findings && quadratureResult.findings.length > 0) {
+    for (const qf of quadratureResult.findings) pulseFindings.push(qf);
+  }
+
+  // Merge grouped localized findings + pulse findings + optional recording-level sustained ripple summaries + localized reference deviations
+  const allFindings = [...groupedFindings, ...pulseFindings, ...channelFindingsSummaryOnly, ...referenceFindings].sort(
     (a, b) => b.score - a.score || b.measuredDeviationMv - a.measuredDeviationMv
   );
 
@@ -1781,7 +1854,7 @@ export function scanInspectionCandidates(
     medium: allFindings.filter(f => f.priorityTier === 'medium').length,
     low: allFindings.filter(f => f.priorityTier === 'low').length,
     total: allFindings.length,
-    rawTriggersCount: rawTriggers.length
+    rawTriggersCount: rawTriggers.length + pulseFindings.length
   };
 
   // Top 10 High Local Variation Blocks (filtered cleanly with consistent metrics for diagnostic fallback)
@@ -1790,20 +1863,25 @@ export function scanInspectionCandidates(
     const otherC = 1 - c;
     const role = normalizedRoles[c];
     const otherRole = normalizedRoles[otherC];
-    const blocks = blockMetrics[c] || [];
+    const pulseBlocks = role === CHANNEL_ROLES.PULSE && pulseResults[c] ? pulseResults[c].plateauBlocks : null;
+    const blocks = pulseBlocks || blockMetrics[c] || [];
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
       const f = recording.frames[b.frameIndex];
       const stepMv = getActiveFrameStepMv(recording, frameConversionParams, c, b.frameIndex);
-      const motion = classifyBlockMotion(b, lang);
-      const metricMv = role === CHANNEL_ROLES.NOISE ? b.rawPpMv : b.quadPpMv;
-      const p90ShowMv = role === CHANNEL_ROLES.NOISE ? b.rawP90Mv : b.quadP90Mv;
+      const motion = pulseBlocks
+        ? { code: 'pulse', slope: 0, label: lang === 'en' ? 'Digital Pulse Stream' : 'Dijital Kare Dalga / Darbe' }
+        : classifyBlockMotion(b, lang);
+      const metricMv = pulseBlocks ? b.ppMv : (role === CHANNEL_ROLES.NOISE ? b.rawPpMv : b.quadPpMv);
+      const p90ShowMv = pulseBlocks ? b.p90Mv : (role === CHANNEL_ROLES.NOISE ? b.rawP90Mv : b.quadP90Mv);
+      const startSampleIdx = pulseBlocks ? b.startSampleNumber - 1 : b.startSampleIndex;
+      const endSampleIdx = pulseBlocks ? b.endSampleNumber - 1 : b.endSampleIndex;
       const _compMeta = extractCompanionMeta(
         channelValues[otherC][b.frameIndex],
         b.startX,
         b.endX,
-        b.startSampleIndex,
-        b.endSampleIndex,
+        startSampleIdx,
+        endSampleIdx,
         otherC,
         otherRole
       );
@@ -1815,9 +1893,9 @@ export function scanInspectionCandidates(
         stepMv,
         p90ShowMv,
         ppShowMv: metricMv,
-        p90Lsb: stepMv ? b.p90Mv / stepMv : null,
-        ppLsb: stepMv ? b.ppMv / stepMv : null,
-        outlierLsb: stepMv ? b.outlierDiffMv / stepMv : null,
+        p90Lsb: stepMv ? (b.p90Mv || 0) / stepMv : null,
+        ppLsb: stepMv ? (b.ppMv || 0) / stepMv : null,
+        outlierLsb: stepMv && b.outlierDiffMv ? b.outlierDiffMv / stepMv : null,
         motionLabel: motion.label,
         motionCode: motion.code,
         motionSlope: motion.slope,
@@ -1879,6 +1957,9 @@ export function scanInspectionCandidates(
     strokeClusters,
     topBlocks,
     channelBaselines,
+    pulseSummaries: pulseResults.map(r => (r ? r.summary : null)),
+    pulseBlocks: pulseResults.map(r => (r ? r.plateauBlocks : null)),
+    quadratureSummary: quadratureResult.active ? quadratureResult : null,
     _layerEvalMeta,
     layerEval
   };
@@ -1910,12 +1991,27 @@ export function localizeEventsAndScan(scan, flags, roleSuggestion, referenceProf
   if (scan.resolvedVoltageSpan) {
     scan.resolvedVoltageSpan.rangeLabel = formatResolvedRangeLabel(scan.resolvedVoltageSpan, l);
   }
+  if (scan.quadratureSummary && scan.quadratureSummary.active) {
+    const qs = scan.quadratureSummary;
+    qs.dirLabel = qs.isQuadrature
+      ? qs.targetDeg === 90
+        ? (l === 'en' ? 'A leads B (~90°)' : 'A önde (~90°)')
+        : (l === 'en' ? 'B leads A (~270°)' : 'B önde (~270°)')
+      : (l === 'en' ? `Phase ~${Math.round(qs.medianPhaseDeg)}°` : `Faz ~${Math.round(qs.medianPhaseDeg)}°`);
+  }
 
   for (const f of scan.findings || []) {
     f.categoryLabel = getCategoryLabelText(f.category, f.subVariant || null, l);
     f.priorityLabel = getPriorityLabelText(f.priorityTier, f.exceedsTolerance, f._nearQuantBorder, l);
 
-    if (f._sustMeta) {
+    if (f._pulseMeta) {
+      f.triggerReasons = [f.categoryLabel];
+      f.motionLabel = l === 'en' ? 'Digital Pulse Stream' : 'Dijital Kare Dalga / Darbe';
+      f.suspicionReason = formatPulseFindingReason(f._pulseMeta, l);
+      const cTxt = getConfidenceLabelText(f._confKind || 'multi_scale', f.nearSettingChange, l);
+      f.confidence = cTxt.confidence;
+      f.confidenceNote = cTxt.confidenceNote;
+    } else if (f._sustMeta) {
       const sTxt = formatFindingReasonText(f._sustMeta, l);
       f.suspicionReason = sTxt.suspicionReason;
       f.confidenceNote = sTxt.strokeNote;

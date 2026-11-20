@@ -388,6 +388,90 @@ const specs = [
         })
       });
     }
+  },
+
+  // 11. Square Wave / Pulse Encoder: Clean 0-5V TTL A/B 90-deg Quadrature (0 findings)
+  {
+    file: '11_PulseEncoder_5V_Clean_AB_Quadrature.rec',
+    strokeMm: null,
+    bracket: 'Enkoder / Kare Dalga',
+    validFrameCount: 24,
+    descEn: 'Clean 0–5 V TTL quadrature A/B square-wave encoder (90° phase lead, 50% duty, 0 false edge spikes).',
+    descTr: 'Temiz 0–5 V TTL kuadratür A/B kare dalga enkoder (90° faz farkı, %50 duty, 0 sahte kenar darbesi).',
+    build: () => {
+      const rng = makeRng(111);
+      const period = 200;
+      return buildRecBuffer({
+        validFrameCount: 24,
+        frameGenerator: () => {
+          const v1 = new Float64Array(EXPECTED_SAMPLES_PER_FRAME);
+          const v2 = new Float64Array(EXPECTED_SAMPLES_PER_FRAME);
+          for (let k = 0; k < EXPECTED_SAMPLES_PER_FRAME; k++) {
+            const pA = (k - 20 + period * 10) % period;
+            const pB = (k - 70 + period * 10) % period; // +50 samples = +90 deg lag
+            v1[k] = (pA < 100 ? 5.0 : 0.0) + (rng() - 0.5) * 0.03;
+            v2[k] = (pB < 100 ? 5.0 : 0.0) + (rng() - 0.5) * 0.03;
+          }
+          return [
+            { scaleVPerDiv: 2.0, offsetCode: 50, voltages: v1 },
+            { scaleVPerDiv: 2.0, offsetCode: 50, voltages: v2 }
+          ];
+        }
+      });
+    }
+  },
+
+  // 12. Square Wave / Pulse Encoder: 0-24V HTL A/B Quadrature with all 6 digital fault types
+  {
+    file: '12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec',
+    strokeMm: null,
+    bracket: 'Enkoder / Kare Dalga',
+    validFrameCount: 24,
+    descEn: '0–24 V HTL A/B encoder with injected missing pulse (F4), glitch (F8), duty drift (F12), plateau overshoot (F15), A/B phase slip (F18), and stuck CH2 frame (F21).',
+    descTr: '0–24 V HTL A/B enkoderde kayıp darbe (K4), parazit darbesi (K8), duty kayması (K12), plato taşması (K15), A/B faz kayması (K18) ve takılı CH2 karesi (K21).',
+    build: () => {
+      const rng = makeRng(112);
+      const period = 200;
+      return buildRecBuffer({
+        validFrameCount: 24,
+        frameGenerator: fi => {
+          const v1 = new Float64Array(EXPECTED_SAMPLES_PER_FRAME);
+          const v2 = new Float64Array(EXPECTED_SAMPLES_PER_FRAME);
+          for (let k = 0; k < EXPECTED_SAMPLES_PER_FRAME; k++) {
+            const pA = (k - 20 + period * 10) % period;
+            const pB = (k - 70 + period * 10) % period;
+            let aHigh = pA < 100;
+            let bHigh = pB < 100;
+
+            // F4 (fi=3): Missing pulse on CH1 (k in 620..720 suppressed)
+            if (fi === 3 && k >= 620 && k < 720) aHigh = false;
+            // F8 (fi=7): Narrow glitch sliver on CH1 inside LOW plateau
+            if (fi === 7 && k >= 545 && k < 551) aHigh = true;
+            // F12 (fi=11): Duty-cycle drift on CH1 (78% high on cycle k=620..820)
+            if (fi === 11 && k >= 620 && k < 776) aHigh = true;
+            // F18 (fi=17): Quadrature phase slip on CH2 (shift B pulse at k=670..770 by +48 samples keeping ~50% duty)
+            if (fi === 17 && k >= 660 && k < 835) bHigh = k >= 718 && k < 794;
+            // F21 (fi=20): Stuck LOW frame on CH2
+            if (fi === 20) bHigh = false;
+
+            let val1 = (aHigh ? 24.0 : 0.0) + (rng() - 0.5) * 0.12;
+            const val2 = (bHigh ? 24.0 : 0.0) + (rng() - 0.5) * 0.12;
+
+            // F15 (fi=14): Plateau overshoot / ringing (+5.2 V above 24 V rail, interior to plateau)
+            if (fi === 14 && k >= 445 && k < 475) {
+              val1 = 24.0 + 5.2 * Math.sin(((k - 445) / 30) * Math.PI);
+            }
+
+            v1[k] = val1;
+            v2[k] = val2;
+          }
+          return [
+            { scaleVPerDiv: 10.0, offsetCode: 50, voltages: v1 },
+            { scaleVPerDiv: 10.0, offsetCode: 50, voltages: v2 }
+          ];
+        }
+      });
+    }
   }
 ];
 
@@ -403,7 +487,7 @@ for (const sp of specs) {
   // Verify immediately through canonical parser & analyzer
   const rec = parseREC(buf, sp.file);
   const sess = createRecordingSession(rec, {
-    productConfig: { strokeMm: sp.strokeMm }
+    productConfig: sp.strokeMm ? { strokeMm: sp.strokeMm } : {}
   });
   const findings = sess.candidateScan.findings.filter(f => !f.isSustainedSummary);
   const sgs = sess.candidateScan.spatialGroups || [];
@@ -419,9 +503,13 @@ for (const sp of specs) {
     refDevCount = sess05WithRef.candidateScan.findings.filter(f => f.sourceKind === 'reference').length;
   }
 
+  const pulseCats = sess.effectiveRoles.includes('pulse')
+    ? ` | pulseCats=[${Array.from(new Set(findings.map(f => f.category))).join(',')}]`
+    : '';
   console.log(
-    `${sp.file.padEnd(42)} | ${String(rec.validFrameCount).padStart(2)}f | roles=${sess.effectiveRoles.join('/')} | findings=${findings.length} | groups=${sgs.length} | flags=${sess.flags.length} | stale=${stale}` +
-      (refDevCount !== null ? ` | vsRef04=${refDevCount}` : '')
+    `${sp.file.padEnd(52)} | ${String(rec.validFrameCount).padStart(2)}f | roles=${sess.effectiveRoles.join('/')} | findings=${findings.length} | groups=${sgs.length} | flags=${sess.flags.length} | stale=${stale}` +
+      (refDevCount !== null ? ` | vsRef04=${refDevCount}` : '') +
+      pulseCats
   );
   summaryRows.push({
     ...sp,
@@ -437,18 +525,19 @@ for (const sp of specs) {
 const mdLines = [
   '# Synthetic Sample Recordings (`samples/`)',
   '',
-  'Ready-to-open synthetic UNI-T `.REC` oscilloscope recordings spanning all 4 stroke brackets (`0–300 mm`, `301–500 mm`, `501–1250 mm`, `1251 mm+`).',
+  'Ready-to-open synthetic UNI-T `.REC` oscilloscope recordings spanning all 4 analog stroke brackets (`0–300 mm`, `301–500 mm`, `501–1250 mm`, `1251 mm+`) plus 2 Square Wave / Pulse Encoder A/B quadrature recordings.',
   '',
   '> **Note:** These files are stored in the GitHub repository strictly for interactive testing and demonstration. They are **never embedded** into standalone HTML or `--no-fixtures` production EXE builds.',
   '> All files are 100% synthetically generated via `node scripts/generate-demo-samples.mjs` (synthetic test waveforms, no external field captures).',
   '',
-  '| # | File | Stroke | Bracket | Frames | Findings | Scenario (EN / TR) |',
+  '| # | File | Stroke / Type | Bracket | Frames | Findings | Scenario (EN / TR) |',
   '|---|---|---|---|---|---|---|'
 ];
 
 summaryRows.forEach((r, idx) => {
+  const strokeCell = r.strokeMm ? `${r.strokeMm} mm` : 'Pulse A/B';
   mdLines.push(
-    `| ${idx + 1} | \`${r.file}\` | ${r.strokeMm} mm | ${r.bracket} | ${r.frames} | ${r.findingsCount} | ${r.descEn}<br>*${r.descTr}* |`
+    `| ${idx + 1} | \`${r.file}\` | ${strokeCell} | ${r.bracket} | ${r.frames} | ${r.findingsCount} | ${r.descEn}<br>*${r.descTr}* |`
   );
 });
 
@@ -458,7 +547,8 @@ mdLines.push(
   '',
   '1. Open `04_400mm_Clean_Reference.rec`, enter `Strok: 400` on the subbar, open **Settings → 2. Healthy Reference Profiles**, and click **Save Active Recording**.',
   '2. Activate that saved reference, then open `05_400mm_Elevated_Noise_vs_Ref.rec` to see purple **Layer B reference deviations** alongside red findings.',
-  '3. Open `08_750mm_MultiZone_Wear_And_Shift.rec`, set `Strok: 750`, click **Export → Build Report...** (`📑 Rapor Hazırla`) to test **Auto-Fill Findings** and **selectable vector A4 PDF** generation.'
+  '3. Open `08_750mm_MultiZone_Wear_And_Shift.rec`, set `Strok: 750`, click **Export → Build Report...** (`📑 Rapor Hazırla`) to test **Auto-Fill Findings** and **selectable vector A4 PDF** generation.',
+  '4. Open `11_PulseEncoder_5V_Clean_AB_Quadrature.rec` (0 false spikes, 90° quadrature verified) and `12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec` to test the **Square Wave / Pulse Encoder** profile.'
 );
 
 fs.writeFileSync(path.join(samplesDir, 'README.md'), mdLines.join('\n') + '\n', 'utf8');

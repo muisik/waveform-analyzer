@@ -580,7 +580,11 @@ export function createRecordingSession(recording, options = {}) {
       }
 
       const effRole = userRoleOverrides[channelIndex] || (roleSuggestion && roleSuggestion.roles[channelIndex]) || 'unknown';
-      const visBlocks = blockMetrics[channelIndex].filter(
+      const pulseBlocksAll =
+        effRole === 'pulse' && candidateScan && candidateScan.pulseBlocks && candidateScan.pulseBlocks[channelIndex]
+          ? candidateScan.pulseBlocks[channelIndex]
+          : null;
+      const visBlocks = (pulseBlocksAll || blockMetrics[channelIndex]).filter(
         b => b.endX >= vStart && b.startX <= vEnd
       );
       let medianBlockP90Mv = null;
@@ -595,7 +599,24 @@ export function createRecordingSession(recording, options = {}) {
       let detrendedBlockP90MedianMv = null;
       let detrendedBlockP90P95Mv = null;
       let detrendedBlockPpMaxMv = null;
-      if (visBlocks.length > 0) {
+      if (visBlocks.length > 0 && pulseBlocksAll) {
+        const p90Arr = Float64Array.from(visBlocks.map(b => b.p90Mv)).sort();
+        const ppArr = Float64Array.from(visBlocks.map(b => b.ppMv)).sort();
+        const mid = Math.floor(p90Arr.length / 2);
+        const medianOfSorted = arr => (arr.length % 2 === 1 ? arr[mid] : (arr[mid - 1] + arr[mid]) / 2);
+        medianBlockP90Mv = medianOfSorted(p90Arr);
+        p95BlockP90Mv = quantileSorted(p90Arr, 0.95);
+        maxBlockP90Mv = p90Arr[p90Arr.length - 1];
+        medianBlockPpMv = medianOfSorted(ppArr);
+        p95BlockPpMv = quantileSorted(ppArr, 0.95);
+        maxBlockPpMv = ppArr[ppArr.length - 1];
+        rawBlockP90MedianMv = medianBlockP90Mv;
+        rawBlockP90P95Mv = p95BlockP90Mv;
+        rawBlockPpMaxMv = maxBlockPpMv;
+        detrendedBlockP90MedianMv = medianBlockP90Mv;
+        detrendedBlockP90P95Mv = p95BlockP90Mv;
+        detrendedBlockPpMaxMv = maxBlockPpMv;
+      } else if (visBlocks.length > 0) {
         const rawP90Arr = Float64Array.from(visBlocks.map(b => b.rawP90Mv)).sort();
         const quadP90Arr = Float64Array.from(visBlocks.map(b => b.quadP90Mv)).sort();
         const rawPpArr = Float64Array.from(visBlocks.map(b => b.rawPpMv)).sort();
@@ -752,6 +773,54 @@ export function createRecordingSession(recording, options = {}) {
       const isOutlier = mode === 'outlier';
       const activeMode = isOutlier ? 'outlier' : 'variation';
       const lowerMeta = getLowerModeMeta(activeMode, l);
+      const effRole = userRoleOverrides[channelIndex] || (roleSuggestion && roleSuggestion.roles[channelIndex]) || 'unknown';
+      const pulseBlocks =
+        effRole === 'pulse' && candidateScan && candidateScan.pulseBlocks && candidateScan.pulseBlocks[channelIndex]
+          ? candidateScan.pulseBlocks[channelIndex]
+          : null;
+
+      if (pulseBlocks) {
+        const sx = [];
+        const lineY = [];
+        const markerY = [];
+        const blockRefs = [];
+        let currentFrame = -1;
+        for (let k = 0; k < pulseBlocks.length; k++) {
+          const b = pulseBlocks[k];
+          if (currentFrame !== -1 && b.frameIndex !== currentFrame) {
+            sx.push(null);
+            lineY.push(null);
+            markerY.push(null);
+            blockRefs.push(null);
+          }
+          currentFrame = b.frameIndex;
+          sx.push(b.centerX);
+          lineY.push(b.p90Mv);
+          markerY.push(b.ppMv);
+          blockRefs.push([
+            b.frameNumber,
+            b.startSampleNumber,
+            b.endSampleNumber,
+            b.startX,
+            b.endX,
+            b.p90Mv,
+            Math.max(0, b.ppMv - b.p90Mv)
+          ]);
+        }
+        return {
+          mode: activeMode,
+          sx,
+          lineY,
+          markerY,
+          blockRefs,
+          p90: lineY,
+          pp: markerY,
+          lineLabel: l === 'en' ? 'Plateau ripple (P95)' : 'Plato dalgalanması (P95)',
+          markerLabel: l === 'en' ? 'Plateau overshoot peak' : 'Plato taşma tepesi',
+          yAxisTitle: l === 'en' ? 'Plateau ripple (mV)' : 'Plato dalgalanması (mV)'
+        };
+      }
+
       const blocks = blockMetrics[channelIndex];
 
       const sx = [];

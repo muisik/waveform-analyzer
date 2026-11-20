@@ -12,10 +12,10 @@ Zero-dependency, 100% offline dual-channel oscilloscope waveform viewer, adaptiv
 
 ## Ready-to-Try Synthetic Samples (`samples/`)
 
-The [`samples/`](samples/) directory contains **10 ready-to-open synthetic `.REC` recordings** spanning all 4 stroke brackets (`100 mm`, `250 mm`, `400 mm`, `750 mm`, `1500 mm`), including clean baseline references, repeated contact noise clusters, sharp spikes, wiper dropout steps, DC noise shifts, mid-recording `1 → 2 V/div` scale switches, ADC rail clipping, and trailing stale slots.
+The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC` recordings** spanning all 4 analog stroke brackets (`100 mm`, `250 mm`, `400 mm`, `750 mm`, `1500 mm`) plus 2 Square Wave / Pulse Encoder A/B quadrature recordings (`5 V` TTL clean & `24 V` HTL faulted), covering clean baseline references, repeated contact noise clusters, sharp spikes, wiper dropout steps, DC noise shifts, mid-recording `1 → 2 V/div` scale switches, ADC rail clipping, trailing stale slots, missing pulses, glitches, duty-cycle drift, plateau overshoot, and A/B phase slip.
 
 - Stored **only in the GitHub repository** for convenient interactive testing — **never embedded** into standalone HTML or `--no-fixtures` production EXE builds.
-- See [`samples/README.md`](samples/README.md) for the full 10-file guide and suggested reference-comparison / report workflow.
+- See [`samples/README.md`](samples/README.md) for the full 12-file guide and suggested reference-comparison, pulse encoder, and report workflows.
 
 ## Key Features
 
@@ -26,12 +26,13 @@ The [`samples/`](samples/) directory contains **10 ready-to-open synthetic `.REC
 - **Exact Oscilloscope Intake & Raw Preservation:**
   - Parses UNI-T `.REC` binary multi-frame recordings (preserving raw uint8 ADC codes, uint64 timestamps, per-frame scale/offset, and `validFrameCount` truncation) and `.CSV` physical-unit files.
   - Never modifies source files, never fabricates ADC codes for CSVs, and never interpolates across frame boundaries.
-- **Adaptive Multi-Scale Analysis & Universal Channel Roles:**
-  - Supports **Auto Suggest**, **DC / Noise Monitor** (`Sabit / Gürültü Kanalı`), **Position / Motion Output** (`Konum / Hareket Çıkışı`), and **Generic Signal** (`Genel Sinyal`).
-  - Independent per-channel CH1/CH2 auto baselines, strictly monotonic explicit `CH1 Tol / CH2 Tol (mV)` thresholds, intra-frame event clustering, and pure-math Layer B healthy reference comparison across 4 collapsible stroke brackets persisted locally in JSON.
-  - Non-verdict engineering policy: software never issues automated pass/fail decisions, never converts DC / Noise Monitor voltage to `mm`, and leaves unmeasured stroke spans gray.
-- **Configurable Brand & Selectable Vector A4 PDF Reports:**
-  - **Settings → 3. Brand & Report Header:** Configure optional Company Name, frameless PNG/SVG logo (with height slider, companion name option for square/round logos, and optional light backing), and custom Header & Report banner color.
+- **Adaptive Multi-Scale Analog & Digital Square Wave / Pulse Encoder Analysis:**
+  - Supports **Auto Suggest**, **DC / Noise Monitor** (`Sabit / Gürültü Kanalı`), **Position / Motion Output** (`Konum / Hareket Çıkışı`), **Square Wave / Pulse Encoder** (`Kare Dalga / Enkoder`), and **Generic Signal** (`Genel Sinyal`).
+  - Analog profiles run independent per-channel CH1/CH2 auto baselines, strictly monotonic explicit `CH1 Tol / CH2 Tol (mV)` thresholds, intra-frame event clustering, and pure-math Layer B healthy reference comparison across 4 collapsible stroke brackets persisted locally in JSON.
+  - Digital **Square Wave / Pulse Encoder** profile detects missing pulses, narrow glitches/bounce, duty-cycle drift, edge-excluded plateau ringing/overshoot, stuck/dead frames, and dual-channel Quadrature A/B 90° phase mismatches without firing false spikes on legitimate 5 V / 24 V switching edges.
+  - Non-verdict engineering policy: software never issues automated pass/fail decisions, never converts DC / Noise Monitor or Pulse Encoder voltage to `mm`, and leaves unmeasured stroke spans gray.
+- **Adaptive Dark/Light Brand Theme & Selectable Vector A4 PDF Reports:**
+  - **Settings → 3. Brand & Report Theme:** Configure optional Company Name, frameless PNG/SVG logo (with height slider, companion name option for square/round logos, automatic subtle thin alpha-following outer contour so same-color logos stay visible, and optional contrast backing), and Dark/Light Header & Report Theme color with WCAG automatic text/control contrast.
   - **Auto-Fill Report Builder:** Automatically populates prioritized findings, reference deviations, and manual marks for review/editing, then generates continuous-flow **selectable/copyable UTF-8 vector A4 PDFs** natively via WebView2 `PrintToPdfAsync` (desktop EXE) or `window.print()` (browser).
 - **Full Bilingual TR / EN Support:** Topbar Globe+Flag switcher updates all tabs, axes, findings, reports, and the integrated offline User Manual (`docs/manual/`) live without resetting viewport zoom.
 
@@ -45,7 +46,7 @@ The [`samples/`](samples/) directory contains **10 ready-to-open synthetic `.REC
 ### Commands
 
 ```bash
-# Canonical verification (30 unit/regression/3.2M benchmark suites + fixture parity + strict ContextRail)
+# Canonical verification (32 unit/regression/pulse/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
 node scripts/verify.mjs
 
 # Build full offline HTML & single-file desktop EXE (with synthetic sample fixtures)

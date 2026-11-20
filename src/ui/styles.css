@@ -7,6 +7,20 @@
   --border-subtle: #e2e8f0;
   --header-bg: #0f172a;
   --header-text: #f8fafc;
+  --header-muted: rgba(241, 245, 249, 0.84);
+  --header-border: rgba(255, 255, 255, 0.16);
+  --header-surface: rgba(255, 255, 255, 0.11);
+  --header-surface-hover: rgba(255, 255, 255, 0.20);
+  --header-ctrl-border: rgba(255, 255, 255, 0.26);
+  --header-ctrl-text: #f1f5f9;
+  --header-tabs-bg: rgba(15, 23, 42, 0.34);
+  --header-tabs-border: rgba(255, 255, 255, 0.22);
+  --header-tab-text: #e2e8f0;
+  --header-tab-hover-bg: rgba(255, 255, 255, 0.16);
+  --header-tab-hover-text: #ffffff;
+  --header-logo-outline: drop-shadow(0.6px 0 0 rgba(255, 255, 255, 0.64)) drop-shadow(-0.6px 0 0 rgba(255, 255, 255, 0.64)) drop-shadow(0 0.6px 0 rgba(255, 255, 255, 0.64)) drop-shadow(0 -0.6px 0 rgba(255, 255, 255, 0.64));
+  --header-logo-backing: rgba(255, 255, 255, 0.94);
+  --header-logo-backing-border: rgba(255, 255, 255, 0.35);
   --primary: #1d4ed8;
   --primary-hover: #1e40af;
   --ch1-color: #2563eb;
@@ -51,7 +65,7 @@ main {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom: 1px solid var(--header-border);
   flex-shrink: 0;
 }
 
@@ -65,19 +79,19 @@ main {
 
 .topbar-tabs {
   margin: 0 auto !important;
-  background: rgba(15, 23, 42, 0.36) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
+  background: var(--header-tabs-bg) !important;
+  border-color: var(--header-tabs-border) !important;
   height: 26px !important;
 }
 
 .topbar-tabs .tab-btn {
-  color: #cbd5e1;
+  color: var(--header-tab-text);
   height: 20px;
 }
 
 .topbar-tabs .tab-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: var(--header-tab-hover-bg);
+  color: var(--header-tab-hover-text);
 }
 
 .topbar-tabs .tab-btn.active {
@@ -103,10 +117,11 @@ main {
 }
 
 .brand-logo-wrap.has-light-bg {
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--header-logo-backing);
+  border: 1px solid var(--header-logo-backing-border);
   border-radius: 5px;
   padding: 2px 6px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.26);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
 }
 
 .brand-logo {
@@ -116,12 +131,17 @@ main {
   width: auto;
   display: block;
   object-fit: contain;
+  filter: var(--header-logo-outline);
+}
+
+.brand-logo-wrap.has-light-bg .brand-logo {
+  filter: none;
 }
 
 .brand-title {
   font-size: 14.5px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--header-text);
   white-space: nowrap;
 }
 
@@ -214,7 +234,7 @@ label.file-btn-label input[type="file"] {
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--header-muted);
   font-weight: 500;
 }
 
@@ -232,22 +252,27 @@ label.file-btn-label input[type="file"] {
   gap: 5px;
   line-height: 1;
   border-radius: 5px;
-  border: 1px solid #475569;
-  background: #1e293b;
-  color: #e2e8f0;
+  border: 1px solid var(--header-ctrl-border);
+  background: var(--header-surface);
+  color: var(--header-ctrl-text);
   white-space: nowrap;
+}
+
+.scope-topbar select option {
+  background: #ffffff;
+  color: #0f172a;
 }
 
 .topbar-right button:hover:not(:disabled),
 .topbar-left button:hover:not(:disabled) {
-  background: #334155;
-  color: #ffffff;
-  border-color: #64748b;
+  background: var(--header-surface-hover);
+  color: var(--header-text);
+  border-color: var(--header-ctrl-border);
 }
 
 .topbar-right button.settings-btn {
-  background: #1e293b;
-  border-color: #475569;
+  background: var(--header-surface);
+  border-color: var(--header-ctrl-border);
   font-weight: 600;
 }
 
@@ -259,9 +284,9 @@ label.file-btn-label input[type="file"] {
   justify-content: center;
   font-weight: 700;
   font-size: 13px;
-  background: #1e293b;
-  border-color: #475569;
-  color: #e2e8f0;
+  background: var(--header-surface);
+  border-color: var(--header-ctrl-border);
+  color: var(--header-ctrl-text);
 }
 
 .topbar-right button.fs-icon-btn {
@@ -1368,6 +1393,11 @@ tr.selected-sample {
   outline-offset: 1px;
 }
 
+.color-swatch.swatch-light {
+  border: 1px solid #94a3b8;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
 .brand-logo-section {
   margin-top: 10px;
   padding-top: 8px;
@@ -2229,7 +2259,8 @@ summary {
 
   .pr-header {
     background: var(--pr-header-bg, #0f172a);
-    color: #ffffff;
+    color: var(--pr-header-text, #ffffff);
+    border: 1px solid var(--pr-header-border, transparent);
     padding: 9px 13px;
     border-radius: 6px;
     display: flex;
@@ -2255,7 +2286,7 @@ summary {
   }
 
   .pr-logo-wrap.has-light-bg {
-    background: rgba(255, 255, 255, 0.95);
+    background: var(--pr-logo-backing, rgba(255, 255, 255, 0.95));
     border-radius: 4px;
     padding: 2px 6px;
   }
@@ -2265,6 +2296,11 @@ summary {
     max-width: 150px;
     object-fit: contain;
     display: block;
+    filter: var(--pr-logo-outline, none);
+  }
+
+  .pr-logo-wrap.has-light-bg .pr-logo-img {
+    filter: none;
   }
 
   .pr-title-block {
@@ -2277,21 +2313,21 @@ summary {
   .pr-brand-name {
     font-size: 9pt;
     font-weight: 700;
-    color: rgba(255, 255, 255, 0.88);
+    color: var(--pr-header-muted, rgba(255, 255, 255, 0.88));
     letter-spacing: 0.02em;
   }
 
   .pr-report-title {
     font-size: 12.5pt;
     font-weight: 700;
-    color: #ffffff;
+    color: var(--pr-header-text, #ffffff);
     line-height: 1.2;
   }
 
   .pr-header-right {
     text-align: right;
     font-size: 8pt;
-    color: rgba(255, 255, 255, 0.86);
+    color: var(--pr-header-muted, rgba(255, 255, 255, 0.86));
     flex-shrink: 0;
     line-height: 1.35;
   }

@@ -93,7 +93,7 @@ export function resolveVoltageSpanConfig(productConfig, provisionalRange = null,
  */
 export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 'wiper', lang = 'tr') {
   const l = normalizeLang(lang);
-  if (channelRole === 'noise' || channelRole === 'reference') {
+  if (channelRole === 'noise' || channelRole === 'reference' || channelRole === 'pulse') {
     return {
       pctFs: null,
       equivMm: null,

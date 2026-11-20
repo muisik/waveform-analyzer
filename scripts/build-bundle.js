@@ -92,6 +92,7 @@ const moduleFiles = [
   'src/analysis/local-variation.js',
   'src/model/profiles.js',
   'src/analysis/position.js',
+  'src/analysis/pulse.js',
   'src/analysis/events.js',
   'src/model/recording.js',
   'src/export/measurements.js',

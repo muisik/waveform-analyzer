@@ -114,6 +114,22 @@ User-directed product decision (2026-11-19). Added runtime Settings Group 3 (`3.
 
 User-directed repository strategy (2026-11-19). Because Company Name, Logo, and Header Color are user-configurable at runtime (`DEC-0007`), maintaining separate branches is unnecessary. Consolidated on single branch `main` with deterministic synthetic captures (`scripts/generate-sample-fixtures.mjs`), vendored MIT Plotly.js under `third_party/plotly/`, universal channel role names (`Sabit / Gürültü Kanalı`, `Konum / Hareket Çıkışı`, `Genel Sinyal`), and automated Linux verification + Windows `--no-fixtures` Prod EXE builds and `v*` GitHub Releases in `.github/workflows/ci.yml` starting at `v0.9.0`.
 
+## DEC-0009 — Dedicated Square Wave / Pulse Encoder channel role (`pulse`) isolated from analog ripple detectors
+- Status: accepted
+- Related: TASK-0013, REQ-0001, REQ-0004
+- Last updated: 2026-11-20
+- Reflected in: src/analysis/pulse.js, src/analysis/events.js, src/model/recording.js, src/model/profiles.js, src/i18n/translations.js, project-memory/SYSTEM.md
+
+User-directed capability addition (2026-11-20). Added `CHANNEL_ROLES.PULSE = 'pulse'` (`Kare Dalga / Enkoder` / `Square Wave / Pulse Encoder`) with guarded bimodal auto-detection (`amplitudeV >= 1.8 V`, `railRatio >= 0.72`, `>= 4` Schmitt hysteresis edges) that never misclassifies analog Position sweeps or narrow Noise channels. `src/analysis/pulse.js` analyzes logic plateaus, missing pulses, narrow glitches, duty-cycle drift, edge-excluded interior plateau ringing (honoring monotonic `CH1/CH2 Tol`), dead/stuck frames, and dual-channel Quadrature A/B 90° phase strictly inside frame boundaries, feeds flat plateau-only ripple to the lower plot, and suppresses `mm` position conversion.
+
+## DEC-0010 — WCAG luminance-adaptive Dark/Light Header Theme with subtle alpha-following thin logo contour
+- Status: accepted
+- Related: TASK-0015, DEC-0007, REQ-0006
+- Last updated: 2026-11-20
+- Reflected in: src/export/evidence-export.js, src/ui/styles.css, src/ui/template.html, src/ui/viewer.js, project-memory/SYSTEM.md
+
+User-directed UX safeguard (2026-11-20). Selecting a header background color now derives a complete Dark or Light theme (`computeHeaderTheme(hexColor)`, WCAG sRGB relative luminance cutoff `L >= 0.34`) across topbar text, selects, tab pills, buttons, Settings preview, selectable vector A4 PDF banners, and canvas exports. A razor-thin alpha-following 4-way `0.6px` `drop-shadow` contour (`--header-logo-outline` / `--pr-logo-outline`, light on dark headers and dark on light headers) keeps same-color logos legible without adding a box frame unless the user opts into contrast backing.
+
 ## RISK-0001 — Reverse-engineered UNI-T REC layout and unverified acquisition overlap
 - Status: active
 - Related: REQ-0001, DEC-0002, TASK-0002
@@ -135,20 +151,6 @@ Averaging saved references across a stroke bracket assumes similar oscilloscope 
 
 Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synthetic captures generated via `scripts/generate-sample-fixtures.mjs` and enforcing fixture-free `--no-fixtures` production builds in CI.
 
-## TASK-0013 — Design and implement Square Wave / Pulse Encoder analysis profile
-- Status: proposed
-- Related: REQ-0001, REQ-0004
-- Last updated: 2026-11-19
-
-### Context and technical rationale
-- Analog stability analysis (`events.js` quadratic detrending + P5–P95 ripple windows) cannot reliably inspect digital square-wave / incremental pulse encoder waveforms because legitimate 5 V / 24 V logic transitions produce steep edges that trigger false spike/dropout findings while missing actual digital encoder defects.
-- Planned dedicated digital pulse profile (`pulse_encoder` role):
-  1. Automatic high/low logic plateau clustering (`V_low`, `V_high`, hysteresis thresholds) per frame without crossing frame boundaries.
-  2. Rising/falling edge detection, pulse period & duty-cycle statistics (`%` high time), and missing-pulse / extra-glitch / pulse-width jitter flagging.
-  3. Plateau ringing / overshoot / dropout amplitude quantification separated strictly from valid switching edges.
-  4. Optional dual-channel A/B quadrature 90-degree phase-offset and direction-reversal integrity check when both channels are assigned as Pulse Encoder A/B.
-  5. Dedicated synthetic square-wave & quadrature encoder regression fixtures in `tests/run-tests.js`.
-
 ## TASK-0014 — Test and add verified Hantek oscilloscope file format support
 - Status: proposed
 - Related: REQ-0001, RISK-0001
@@ -160,6 +162,18 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
   1. Reverse-engineer and verify exact file headers, delimiters, voltage/timebase scaling, and single-channel vs simultaneous dual-channel export semantics.
   2. Never assume time alignment across separate A/B capture runs (`docs/manual/oscilloscopes.js` invariant).
   3. Implement dedicated parser module under `src/io/` with strict negative tests and update `docs/manual/oscilloscopes.js` + `README.md`.
+
+## TASK-0013 — Design and implement Square Wave / Pulse Encoder analysis profile
+- Status: completed
+- Related: DEC-0009, REQ-0001, REQ-0004
+- Last updated: 2026-11-20
+- History: project-memory/HISTORY.md#task-0013--design-and-implement-square-wave--pulse-encoder-analysis-profile
+
+## TASK-0015 — Upgrade Header Color picker to WCAG adaptive Dark/Light Header Theme with subtle alpha-following logo contour
+- Status: completed
+- Related: DEC-0010, DEC-0007, REQ-0006
+- Last updated: 2026-11-20
+- History: project-memory/HISTORY.md#task-0015--upgrade-header-color-picker-to-wcag-adaptive-darklight-header-theme-with-subtle-alpha-following-logo-contour
 
 ## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
 - Status: completed

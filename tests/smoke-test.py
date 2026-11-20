@@ -930,7 +930,62 @@ def run_browser_smoke_tests():
         time.sleep(0.3)
         assert driver.execute_script("return document.documentElement.lang;") == "tr"
         assert "İnceleme" in driver.find_element(By.ID, "tabBtnReview").text
-        print("  [PASS] Grouped findings, Tab 2/3, Settings, Global TR<->EN sync, W3C Middle-Pan vs Left-Box, Rapid V/div->2, Fullscreen preserved")
+
+        # Adaptive Dark/Light Header Theme + Subtle Alpha Logo Contour verification (TASK-0015)
+        driver.find_element(By.ID, "openSettingsBtn").click()
+        time.sleep(0.15)
+        assert "Koyu Tema" in driver.find_element(By.ID, "brandThemeModeBadge").text
+        # Select Pure White light header swatch -> verify dark text, Açık Tema badge, dark logo outline, and light PDF header
+        driver.find_element(By.CSS_SELECTOR, "#brandColorSwatches .color-swatch[data-color='#ffffff']").click()
+        time.sleep(0.15)
+        light_theme = driver.execute_script("""
+            const rs = getComputedStyle(document.documentElement);
+            return {
+                mode: document.documentElement.dataset.headerTheme,
+                badge: document.getElementById('brandThemeModeBadge').textContent,
+                headerText: rs.getPropertyValue('--header-text').trim(),
+                logoOutline: rs.getPropertyValue('--header-logo-outline').trim()
+            };
+        """)
+        assert light_theme["mode"] == "light" and "Açık Tema" in light_theme["badge"], f"Light header theme failed: {light_theme}"
+        assert light_theme["headerText"] == "#0f172a" and "15, 23, 42" in light_theme["logoOutline"], f"Light theme contrast/outline failed: {light_theme}"
+
+        # Switch back to Navy dark swatch -> verify light text, Koyu Tema badge, and light logo outline
+        driver.find_element(By.CSS_SELECTOR, "#brandColorSwatches .color-swatch[data-color='#1e3a8a']").click()
+        time.sleep(0.15)
+        dark_theme = driver.execute_script("""
+            const rs = getComputedStyle(document.documentElement);
+            return {
+                mode: document.documentElement.dataset.headerTheme,
+                badge: document.getElementById('brandThemeModeBadge').textContent,
+                headerText: rs.getPropertyValue('--header-text').trim(),
+                logoOutline: rs.getPropertyValue('--header-logo-outline').trim()
+            };
+        """)
+        assert dark_theme["mode"] == "dark" and "Koyu Tema" in dark_theme["badge"], f"Dark header theme failed: {dark_theme}"
+        assert dark_theme["headerText"] == "#f8fafc" and "255, 255, 255" in dark_theme["logoOutline"], f"Dark theme contrast/outline failed: {dark_theme}"
+
+        # Verify Square Wave / Pulse Encoder option exists in role selectors
+        role_opts = driver.execute_script("return Array.from(document.getElementById('roleCh1').options).map(o => o.value);")
+        assert "pulse" in role_opts, f"Expected 'pulse' role option in #roleCh1: {role_opts}"
+        driver.find_element(By.ID, "brandResetColorBtn").click()
+        driver.find_element(By.ID, "settingsCancelBtn").click()
+        time.sleep(0.15)
+
+        # Load synthetic 24V Pulse Encoder sample and verify auto-role, digital compact strip & 6 digital findings (TASK-0013)
+        pulse_sample = ROOT / "samples" / "12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec"
+        if pulse_sample.exists():
+            driver.find_element(By.ID, "file").send_keys(str(pulse_sample))
+            time.sleep(0.65)
+            pulse_ui = driver.execute_script("""
+                const strip = document.getElementById('compactChannelStrip').textContent;
+                const badge = document.getElementById('clueCountBadge').textContent;
+                return { strip, badge };
+            """)
+            assert "Kare Dalga / Enkoder" in pulse_ui["strip"] and "darbe" in pulse_ui["strip"] and "Duty" in pulse_ui["strip"], f"Pulse compact strip failed: {pulse_ui}"
+            assert "6" in pulse_ui["badge"], f"Expected 6 findings badge for 24V Pulse sample: {pulse_ui}"
+
+        print("  [PASS] Grouped findings, Tab 2/3, Settings, Adaptive Header Theme, Pulse Encoder UI, Global TR<->EN sync, W3C Middle-Pan vs Left-Box, Rapid V/div->2, Fullscreen preserved")
 
     finally:
         driver.quit()
@@ -940,7 +995,10 @@ def run_prod_html_smoke_test():
     assert PROD_HTML_PATH.exists(), f"Missing prod HTML: {PROD_HTML_PATH}"
     prod_text = PROD_HTML_PATH.read_text("utf-8")
     assert "window.__WF_EMBEDDED_FIXTURES__ = {};" in prod_text, "Prod HTML must not embed demo fixtures"
-    for forbidden in ["SAMPLE_CLEAN.rec", "SAMPLE_NOISY.rec", "SAMPLE_FRAME1.csv"]:
+    for forbidden in [
+        "SAMPLE_CLEAN.rec", "SAMPLE_NOISY.rec", "SAMPLE_FRAME1.csv",
+        "01_100mm_Clean_Reference.rec", "11_PulseEncoder_5V_Clean_AB_Quadrature.rec", "12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec"
+    ]:
         assert forbidden not in prod_text, f"Prod HTML leaked forbidden string: {forbidden}"
 
     opts = Options()

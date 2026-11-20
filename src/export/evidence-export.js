@@ -59,6 +59,90 @@ function normalizeBrandConfig(raw) {
   };
 }
 
+/**
+ * Compute WCAG relative-luminance adaptive header theme tokens (Dark vs Light)
+ * plus a razor-thin alpha-following logo contour so header controls and same-color logos
+ * remain legible on any user-chosen color (including pure white or dark navy).
+ *
+ * ContextRail: TASK-0015
+ * Invariant: Any header hex color deterministically derives contrasting text, control surfaces,
+ * borders, PDF banner ink, and a subtle alpha-following thin logo outline without hiding content.
+ */
+export function computeHeaderTheme(hexColor) {
+  const bg = typeof hexColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(hexColor.trim())
+    ? hexColor.trim().toLowerCase()
+    : '#0f172a';
+  const r = parseInt(bg.slice(1, 3), 16);
+  const g = parseInt(bg.slice(3, 5), 16);
+  const b = parseInt(bg.slice(5, 7), 16);
+  const lin = c => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const isLight = luminance >= 0.34;
+
+  if (isLight) {
+    return {
+      bg,
+      luminance,
+      isLight: true,
+      mode: 'light',
+      text: '#0f172a',
+      muted: '#334155',
+      border: 'rgba(15, 23, 42, 0.16)',
+      surface: 'rgba(15, 23, 42, 0.06)',
+      surfaceHover: 'rgba(15, 23, 42, 0.13)',
+      ctrlBorder: 'rgba(15, 23, 42, 0.24)',
+      ctrlText: '#0f172a',
+      tabsBg: 'rgba(15, 23, 42, 0.07)',
+      tabsBorder: 'rgba(15, 23, 42, 0.18)',
+      tabText: '#334155',
+      tabHoverBg: 'rgba(15, 23, 42, 0.12)',
+      tabHoverText: '#0f172a',
+      logoOutlineFilter:
+        'drop-shadow(0.6px 0 0 rgba(15, 23, 42, 0.52)) ' +
+        'drop-shadow(-0.6px 0 0 rgba(15, 23, 42, 0.52)) ' +
+        'drop-shadow(0 0.6px 0 rgba(15, 23, 42, 0.52)) ' +
+        'drop-shadow(0 -0.6px 0 rgba(15, 23, 42, 0.52))',
+      logoBackingBg: 'rgba(15, 23, 42, 0.08)',
+      logoBackingBorder: 'rgba(15, 23, 42, 0.18)',
+      canvasTitle: '#0f172a',
+      canvasSubtitle: '#475569',
+      canvasBorder: '#cbd5e1'
+    };
+  }
+
+  return {
+    bg,
+    luminance,
+    isLight: false,
+    mode: 'dark',
+    text: '#f8fafc',
+    muted: 'rgba(241, 245, 249, 0.84)',
+    border: 'rgba(255, 255, 255, 0.16)',
+    surface: 'rgba(255, 255, 255, 0.11)',
+    surfaceHover: 'rgba(255, 255, 255, 0.20)',
+    ctrlBorder: 'rgba(255, 255, 255, 0.26)',
+    ctrlText: '#f1f5f9',
+    tabsBg: 'rgba(15, 23, 42, 0.34)',
+    tabsBorder: 'rgba(255, 255, 255, 0.22)',
+    tabText: '#e2e8f0',
+    tabHoverBg: 'rgba(255, 255, 255, 0.16)',
+    tabHoverText: '#ffffff',
+    logoOutlineFilter:
+      'drop-shadow(0.6px 0 0 rgba(255, 255, 255, 0.64)) ' +
+      'drop-shadow(-0.6px 0 0 rgba(255, 255, 255, 0.64)) ' +
+      'drop-shadow(0 0.6px 0 rgba(255, 255, 255, 0.64)) ' +
+      'drop-shadow(0 -0.6px 0 rgba(255, 255, 255, 0.64))',
+    logoBackingBg: 'rgba(255, 255, 255, 0.94)',
+    logoBackingBorder: 'rgba(255, 255, 255, 0.35)',
+    canvasTitle: '#ffffff',
+    canvasSubtitle: '#cbd5e1',
+    canvasBorder: null
+  };
+}
+
 function computeRangeStatsForChannel(session, channelIndex, rangeX, lang = 'tr') {
   const { recording, windows, values, frameConversionParams } = session;
   let minV = Infinity;
@@ -522,30 +606,49 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
         ? session.computeVisibleStats(c, extentBounds, false)
         : null;
 
+    const isPulse = role === CHANNEL_ROLES.PULSE;
+    const pulseSum = isPulse && scan.pulseSummaries ? scan.pulseSummaries[c] : null;
     // Canonical consistency across Main Screen, Evidence PNG, and PDF Report:
-    // Noise -> Raw block P5-P95 (median/P95) + Raw block max P-P; Wiper -> Detrended block P5-P95 + Detrended block max P-P
-    const p90MedMv = base.canonicalP90MedMv ?? (isWiper ? base.medianQuadP90Mv : base.medianRawP90Mv);
-    const p90P95Mv = base.canonicalP90P95Mv ?? (isWiper ? base.p95QuadP90Mv : base.p95RawP90Mv);
-    const blockMaxPpMv = base.canonicalPpMaxMv ?? (visAll ? visAll.maxBlockPpMv : base.maxPpMv);
+    // Noise -> Raw block P5-P95 (median/P95) + Raw block max P-P; Wiper -> Detrended block P5-P95 + Detrended block max P-P;
+    // Pulse -> Logic plateau ripple (excluding legitimate switching edges) + digital pulse summary.
+    const p90MedMv = isPulse && pulseSum
+      ? pulseSum.plateauP90MedMv
+      : (base.canonicalP90MedMv ?? (isWiper ? base.medianQuadP90Mv : base.medianRawP90Mv));
+    const p90P95Mv = isPulse && pulseSum
+      ? pulseSum.plateauP90P95Mv
+      : (base.canonicalP90P95Mv ?? (isWiper ? base.p95QuadP90Mv : base.p95RawP90Mv));
+    const blockMaxPpMv = isPulse && pulseSum
+      ? pulseSum.plateauMaxMv
+      : (base.canonicalPpMaxMv ?? (visAll ? visAll.maxBlockPpMv : base.maxPpMv));
     const rawBlockPpMaxMv = base.maxRawPpMv ?? (visAll ? visAll.rawBlockPpMaxMv : null);
     const detrendedBlockPpMaxMv = base.maxQuadPpMv ?? (visAll ? visAll.detrendedBlockPpMaxMv : null);
-    const metricBasisLabel = isWiper
+    const metricBasisLabel = isPulse
       ? lang === 'en'
-        ? 'Detrended block (quadratic)'
-        : 'Trend arındırılmış blok'
-      : lang === 'en'
-        ? 'Raw block'
-        : 'Ham blok';
-    const eqMed = isWiper
-      ? computeEquivalentPosition(p90MedMv, session.productConfig, 'wiper')
-      : { formattedText: lang === 'en' ? 'Not converted to mm' : 'mm konumuna çevrilmez' };
+        ? 'Plateau ripple'
+        : 'Plato dalgalanması'
+      : isWiper
+        ? lang === 'en'
+          ? 'Detrended block (quadratic)'
+          : 'Trend arındırılmış blok'
+        : lang === 'en'
+          ? 'Raw block'
+          : 'Ham blok';
+    const eqMed = isPulse && pulseSum
+      ? {
+          formattedText: lang === 'en'
+            ? `${pulseSum.totalPulses} pulses · Duty ${pulseSum.medianDutyPct.toFixed(1)}%${pulseSum.quadrature && pulseSum.quadrature.active ? ` · ${pulseSum.quadrature.dirLabel}` : ''} (not mm)`
+            : `${pulseSum.totalPulses} darbe · Duty %${pulseSum.medianDutyPct.toFixed(1)}${pulseSum.quadrature && pulseSum.quadrature.active ? ` · ${pulseSum.quadrature.dirLabel}` : ''} (mm çevrilmez)`
+        }
+      : isWiper
+        ? computeEquivalentPosition(p90MedMv, session.productConfig, 'wiper')
+        : { formattedText: lang === 'en' ? 'Not converted to mm' : 'mm konumuna çevrilmez' };
 
     return {
       channelIndex: c,
       channelName: `CH${c + 1}`,
       role,
       roleLabel: getRoleDisplay(role, lang),
-      metricKind: isWiper ? 'detrended' : 'raw',
+      metricKind: isPulse ? 'pulse_plateau' : (isWiper ? 'detrended' : 'raw'),
       metricBasisLabel,
       stepMv: base.typicalStepMv,
       medianRippleMv: p90MedMv,
@@ -557,6 +660,7 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
       fullRangeRawPpMv: statsAll.ppMv,
       fullMinV: statsAll.minV,
       fullMaxV: statsAll.maxV,
+      pulseSummary: pulseSum || null,
       equivText: eqMed.formattedText || '—'
     };
   });
@@ -954,15 +1058,20 @@ async function renderEvidenceCanvas(Plotly, session, model, widthPx, heightPx, o
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, widthPx, heightPx);
 
-  // Header band
+  // Header band (adaptive dark/light contrast from WCAG luminance)
   const brand = normalizeBrandConfig(model.brand);
-  ctx.fillStyle = brand.headerColor;
+  const hTheme = computeHeaderTheme(brand.headerColor);
+  ctx.fillStyle = hTheme.bg;
   ctx.fillRect(0, 0, widthPx, 118);
-  ctx.fillStyle = '#ffffff';
+  if (hTheme.canvasBorder) {
+    ctx.fillStyle = hTheme.canvasBorder;
+    ctx.fillRect(0, 116, widthPx, 2);
+  }
+  ctx.fillStyle = hTheme.canvasTitle;
   ctx.font = 'bold 34px "Segoe UI", Arial, sans-serif';
   ctx.fillText(model.title, M, 50);
   ctx.font = '22px "Segoe UI", Arial, sans-serif';
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = hTheme.canvasSubtitle;
   ctx.fillText(model.scopeTitle, M, 86);
   ctx.font = '20px "Segoe UI", Arial, sans-serif';
   ctx.textAlign = 'right';
@@ -1145,13 +1254,18 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
     ctx.fillRect(0, 0, W_PX, H_PX);
 
     const brand = normalizeBrandConfig(reportModel.brand);
-    ctx.fillStyle = brand.headerColor;
+    const hTheme = computeHeaderTheme(brand.headerColor);
+    ctx.fillStyle = hTheme.bg;
     ctx.fillRect(0, 0, W_PX, 108);
-    ctx.fillStyle = '#ffffff';
+    if (hTheme.canvasBorder) {
+      ctx.fillStyle = hTheme.canvasBorder;
+      ctx.fillRect(0, 106, W_PX, 2);
+    }
+    ctx.fillStyle = hTheme.canvasTitle;
     ctx.font = 'bold 31px "Segoe UI", Arial, sans-serif';
     ctx.fillText(reportModel.title, M, 46);
     ctx.font = '19px "Segoe UI", Arial, sans-serif';
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = hTheme.canvasSubtitle;
     ctx.fillText(`${reportModel.fileName} · ${reportModel.generatedAt}`, M, 82);
     ctx.textAlign = 'right';
     ctx.fillText(`${lang === 'en' ? 'Page' : 'Sayfa'} ${pageNum}`, W_PX - M, 82);
@@ -1476,7 +1590,14 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   }
 
   targetEl.replaceChildren();
-  targetEl.style.setProperty('--pr-header-bg', brand.headerColor);
+  const hTheme = computeHeaderTheme(brand.headerColor);
+  targetEl.dataset.prHeaderTheme = hTheme.mode;
+  targetEl.style.setProperty('--pr-header-bg', hTheme.bg);
+  targetEl.style.setProperty('--pr-header-text', hTheme.text);
+  targetEl.style.setProperty('--pr-header-muted', hTheme.muted);
+  targetEl.style.setProperty('--pr-header-border', hTheme.border);
+  targetEl.style.setProperty('--pr-logo-outline', hTheme.logoOutlineFilter);
+  targetEl.style.setProperty('--pr-logo-backing', hTheme.logoBackingBg);
 
   // 1. Report Header Banner (Brand color + frameless/light-bg logo + company name)
   const header = createEl('header', 'pr-header');

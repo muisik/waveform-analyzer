@@ -40,7 +40,7 @@ import {
   buildSpatialFindingGroups
 } from '../src/analysis/position.js';
 import { encodeImagesToPdfBytes } from '../src/export/pdf-writer.js';
-import { buildEvidenceModel, buildInspectionReportModel } from '../src/export/evidence-export.js';
+import { buildEvidenceModel, buildInspectionReportModel, computeHeaderTheme } from '../src/export/evidence-export.js';
 import { exportMeasurementsCSV } from '../src/export/measurements.js';
 import { getChannelRoleLabelText } from '../src/i18n/translations.js';
 import { exportAnnotationsCSV } from '../src/export/annotations.js';
@@ -1016,6 +1016,92 @@ test('Tab 3 getNotableFindingBlocks & isNotable align with active CH1/CH2 tolera
   assert.deepEqual(s.getNotableFrameIndices(), []);
   const f20After700 = s.getSampleNeighborhood(19, blocks600[0].startSampleIndex, 64);
   assert.equal(f20After700.filter(r => r.isNotable).length, 0);
+});
+
+// ContextRail: TASK-0013
+// Invariant: Square Wave / Pulse Encoder profile auto-detects digital square waves without analog mislabeling,
+// isolates all 6 digital fault classes with zero false edge spikes, suppresses mm conversion, and supports TR <-> EN.
+test('Square Wave / Pulse Encoder profile: clean 5V A/B quadrature, 24V 6-fault isolation, monotonic Tol & TR<->EN', () => {
+  const samplesDir = path.join(rootDir, 'samples');
+  const cleanRec = parseREC(
+    fs.readFileSync(path.join(samplesDir, '11_PulseEncoder_5V_Clean_AB_Quadrature.rec')),
+    '11_PulseEncoder_5V_Clean_AB_Quadrature.rec'
+  );
+  const sCleanPulse = createRecordingSession(cleanRec, { productConfig: { strokeMm: 400, fullScaleV: 10 } });
+  assert.deepEqual(sCleanPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  assert.equal(sCleanPulse.candidateScan.findings.length, 0, 'Clean 5V square-wave A/B quadrature must emit 0 false findings');
+  assert.ok(sCleanPulse.candidateScan.quadratureSummary?.isQuadrature, 'Expected verified 90° quadrature summary');
+  assert.ok(Math.abs(sCleanPulse.candidateScan.quadratureSummary.medianPhaseDeg - 90) <= 5);
+
+  // Lower plot for pulse channel must reflect plateau ripple (~0 mV), NOT 5,000 mV switching edges
+  const lower0 = sCleanPulse.buildLowerVariationTraces(0, 'variation', sCleanPulse.extent, 'tr');
+  const maxLowerMv = Math.max(...lower0.lineY.filter(v => Number.isFinite(v)));
+  assert.ok(maxLowerMv < 250, `Clean pulse lower plateau trace must stay low (<250 mV), got ${maxLowerMv}`);
+
+  // Equivalent mm conversion MUST remain suppressed for pulse role
+  const eqPulse = computeEquivalentPosition(500, { strokeMm: 400, fullScaleV: 10 }, CHANNEL_ROLES.PULSE, 'tr');
+  assert.equal(eqPulse.suppressedForRole, true);
+  assert.equal(eqPulse.equivMm, null);
+
+  // 24V faulted A/B encoder must isolate all 6 digital fault categories cleanly
+  const faultRec = parseREC(
+    fs.readFileSync(path.join(samplesDir, '12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec')),
+    '12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec'
+  );
+  const sFaultPulse = createRecordingSession(faultRec);
+  assert.deepEqual(sFaultPulse.effectiveRoles, [CHANNEL_ROLES.PULSE, CHANNEL_ROLES.PULSE]);
+  const cats = new Set(sFaultPulse.candidateScan.findings.map(f => f.category));
+  for (const expectedCat of [
+    'pulse_missing',
+    'pulse_glitch',
+    'pulse_duty_drift',
+    'pulse_plateau_noise',
+    'pulse_stuck_level',
+    'pulse_quadrature_phase'
+  ]) {
+    assert.ok(cats.has(expectedCat), `Expected pulse category '${expectedCat}', found: ${Array.from(cats).join(', ')}`);
+  }
+  assert.equal(sFaultPulse.candidateScan.findings.length, 6, 'Expected strictly 6 isolated digital findings with zero duplicates');
+
+  // Monotonic CH1 Tol (mV) suppresses plateau overshoot when raised above 5,200 mV
+  sFaultPulse.setProductConfig({ toleranceMvCh1: 6000 });
+  assert.equal(
+    sFaultPulse.candidateScan.findings.filter(f => f.category === 'pulse_plateau_noise').length,
+    0,
+    'Raising CH1 Tol above 5.2 V overshoot must suppress pulse_plateau_noise'
+  );
+  sFaultPulse.setProductConfig({ toleranceMvCh1: null });
+
+  // TR <-> EN reactive re-localization updates pulse category labels, suspicion reasons, and report stability summary
+  sFaultPulse.setLanguage('en');
+  const enMissing = sFaultPulse.candidateScan.findings.find(f => f.category === 'pulse_missing');
+  assert.ok(enMissing.categoryLabel.includes('Missing Pulse') && enMissing.suspicionReason.includes('Extended pulse period'));
+  const rptEn = buildInspectionReportModel(sFaultPulse, [], { lang: 'en' });
+  assert.equal(rptEn.channelStability[0].metricKind, 'pulse_plateau');
+  assert.ok(rptEn.channelStability[0].equivText.includes('not mm'));
+  sFaultPulse.setLanguage('tr');
+  assert.ok(sFaultPulse.candidateScan.findings.find(f => f.category === 'pulse_missing').categoryLabel.includes('Kayıp Darbe'));
+});
+
+// ContextRail: TASK-0015
+// Invariant: Adaptive header theme switches cleanly between dark and light ink + hairline alpha logo contour by WCAG luminance.
+test('Adaptive header theme derives contrasting dark/light palettes and subtle logo contours across WCAG luminance range', () => {
+  for (const darkHex of ['#0f172a', '#1e3a8a', '#0f4c5c', '#1f2937', '#7f1d1d', '#14532d', '#2563eb']) {
+    const th = computeHeaderTheme(darkHex);
+    assert.equal(th.isLight, false, `Expected dark theme for ${darkHex} (L=${th.luminance.toFixed(3)})`);
+    assert.equal(th.mode, 'dark');
+    assert.equal(th.text, '#f8fafc');
+    assert.ok(th.logoOutlineFilter.includes('255, 255, 255'), `Dark header must use subtle light hairline logo contour for ${darkHex}`);
+  }
+  for (const lightHex of ['#e2e8f0', '#f1f5f9', '#ffffff', '#f59e0b', '#cbd5e1']) {
+    const th = computeHeaderTheme(lightHex);
+    assert.equal(th.isLight, true, `Expected light theme for ${lightHex} (L=${th.luminance.toFixed(3)})`);
+    assert.equal(th.mode, 'light');
+    assert.equal(th.text, '#0f172a');
+    assert.ok(th.logoOutlineFilter.includes('15, 23, 42'), `Light header must use subtle dark hairline logo contour for ${lightHex}`);
+    assert.equal(th.canvasTitle, '#0f172a');
+    assert.ok(th.canvasBorder, `Light canvas banner must include subtle divider border for ${lightHex}`);
+  }
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

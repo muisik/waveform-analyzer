@@ -37,6 +37,7 @@ import { exportAnnotationsCSV } from '../export/annotations.js';
 import {
   buildEvidenceModel,
   buildInspectionReportModel,
+  computeHeaderTheme,
   generateEvidencePngBlob,
   generateEvidencePdfBlob,
   generateInspectionReportPdfBlob,
@@ -424,6 +425,7 @@ function applyStaticUiTranslations(lang) {
   if (!$('hoverReadout').dataset.hasData) {
     $('hoverReadout').textContent = tr.hoverDefault;
   }
+  applyBrandToUi();
 }
 
 function normalizeLocalBrandConfig(raw) {
@@ -444,7 +446,25 @@ function normalizeLocalBrandConfig(raw) {
 
 function applyBrandToUi() {
   const cfg = brandConfig;
-  document.documentElement.style.setProperty('--header-bg', cfg.headerColor);
+  const theme = computeHeaderTheme(cfg.headerColor);
+  const rootStyle = document.documentElement.style;
+  document.documentElement.dataset.headerTheme = theme.mode;
+  rootStyle.setProperty('--header-bg', theme.bg);
+  rootStyle.setProperty('--header-text', theme.text);
+  rootStyle.setProperty('--header-muted', theme.muted);
+  rootStyle.setProperty('--header-border', theme.border);
+  rootStyle.setProperty('--header-surface', theme.surface);
+  rootStyle.setProperty('--header-surface-hover', theme.surfaceHover);
+  rootStyle.setProperty('--header-ctrl-border', theme.ctrlBorder);
+  rootStyle.setProperty('--header-ctrl-text', theme.ctrlText);
+  rootStyle.setProperty('--header-tabs-bg', theme.tabsBg);
+  rootStyle.setProperty('--header-tabs-border', theme.tabsBorder);
+  rootStyle.setProperty('--header-tab-text', theme.tabText);
+  rootStyle.setProperty('--header-tab-hover-bg', theme.tabHoverBg);
+  rootStyle.setProperty('--header-tab-hover-text', theme.tabHoverText);
+  rootStyle.setProperty('--header-logo-outline', theme.logoOutlineFilter);
+  rootStyle.setProperty('--header-logo-backing', theme.logoBackingBg);
+  rootStyle.setProperty('--header-logo-backing-border', theme.logoBackingBorder);
 
   const hasLogo = Boolean(cfg.logoDataUrl);
   const titleText = hasLogo
@@ -474,19 +494,26 @@ function applyBrandToUi() {
   applyLogoPair($('brandPreviewLogoWrap'), $('brandPreviewLogo'), $('brandPreviewTitle'));
 
   if ($('brandHeaderPreview')) {
-    $('brandHeaderPreview').style.background = cfg.headerColor;
+    $('brandHeaderPreview').style.background = theme.bg;
+    $('brandHeaderPreview').style.color = theme.text;
+    $('brandHeaderPreview').style.borderColor = theme.border;
+  }
+  if ($('brandThemeModeBadge')) {
+    const tr = t();
+    $('brandThemeModeBadge').textContent = theme.isLight ? tr.brandThemeLightBadge : tr.brandThemeDarkBadge;
+    $('brandThemeModeBadge').className = theme.isLight ? 'badge badge-status' : 'badge badge-muted';
   }
   if ($('brandCompanyNameInput') && document.activeElement !== $('brandCompanyNameInput')) {
     $('brandCompanyNameInput').value = cfg.companyName;
   }
-  if ($('brandHeaderColorInput')) $('brandHeaderColorInput').value = cfg.headerColor;
+  if ($('brandHeaderColorInput')) $('brandHeaderColorInput').value = theme.bg;
   if ($('brandLogoHeightInput')) $('brandLogoHeightInput').value = String(cfg.logoHeightPx);
   if ($('brandLogoHeightVal')) $('brandLogoHeightVal').textContent = `${cfg.logoHeightPx} px`;
   if ($('brandShowNameWithLogo')) $('brandShowNameWithLogo').checked = Boolean(cfg.showNameWithLogo);
   if ($('brandLogoLightBg')) $('brandLogoLightBg').checked = Boolean(cfg.logoLightBg);
   if ($('brandLogoClearBtn')) $('brandLogoClearBtn').style.display = hasLogo ? '' : 'none';
   for (const sw of document.querySelectorAll('#brandColorSwatches .color-swatch')) {
-    sw.classList.toggle('active', String(sw.dataset.color || '').toLowerCase() === cfg.headerColor.toLowerCase());
+    sw.classList.toggle('active', String(sw.dataset.color || '').toLowerCase() === theme.bg.toLowerCase());
   }
 }
 
@@ -1271,18 +1298,25 @@ function showCandidateCard(cand) {
         : isEn
           ? 'LSB unknown (CSV)'
           : 'LSB bilinmiyor (CSV)';
+    const escCardHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const ratioText =
-      cand.baselineValueMv > 0
-        ? `${cand.baselineRatio.toFixed(2)}× ${isEn ? 'baseline' : 'taban'} (${cand.baselineValueMv.toFixed(0)} mV)`
-        : '—';
+      cand.isPulseFinding
+        ? escCardHtml(cand.suspicionReason || '—')
+        : cand.baselineValueMv > 0
+          ? `${cand.baselineRatio.toFixed(2)}× ${isEn ? 'baseline' : 'taban'} (${cand.baselineValueMv.toFixed(0)} mV)`
+          : '—';
+    const posItem = cand.isPulseFinding
+      ? ''
+      : `<span class="candidate-card-item"><strong>${isEn ? 'Stroke Position:' : 'Strok Konumu:'}</strong> ${strokeText}</span>`;
+    const sepLbl = cand.isPulseFinding ? (isEn ? 'Detail:' : 'Detay:') : (isEn ? 'Separation:' : 'Ayrışma:');
     content.innerHTML =
       `<span class="badge ${badgeCls}">${badgeTxt}</span>` +
-      `<span class="candidate-card-item"><strong>${isEn ? 'Stroke Position:' : 'Strok Konumu:'}</strong> ${strokeText}</span>` +
+      posItem +
       `<span class="candidate-card-item"><strong>${isEn ? 'Channel:' : 'Kanal:'}</strong> <span class="${chClass}">${(cand.channels || [cand.channelName]).join('+')}</span> (${getChannelRoleLabelText(cand.channelRole, appLang, 'short')})</span>` +
       `<span class="candidate-card-item"><strong>${isEn ? 'Measured Deviation:' : 'Ölçülen Sapma:'}</strong> ${devMv.toFixed(0)} mV (${lsbText})${eqText}</span>` +
-      `<span class="candidate-card-item"><strong>${isEn ? 'Separation:' : 'Ayrışma:'}</strong> ${ratioText}</span>` +
+      `<span class="candidate-card-item"><strong>${sepLbl}</strong> ${ratioText}</span>` +
       `<span class="candidate-card-item"><strong>${isEn ? 'Type:' : 'Tür:'}</strong> ${cand.categoryLabel}</span>` +
-      `<span class="candidate-card-item"><strong>${isEn ? 'Traceability:' : 'Kayıt İzlenebilirliği:'}</strong> ${isEn ? 'Frame' : 'Kare'} ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${cand.peakSampleNumber}) · ${cand.otherChannelBehavior || '—'}</span>`;
+      `<span class="candidate-card-item"><strong>${isEn ? 'Traceability:' : 'Kayıt İzlenebilirliği:'}</strong> ${isEn ? 'Frame' : 'Kare'} ${cand.frameNumber}, #${cand.startSampleNumber}–${cand.endSampleNumber} (${isEn ? 'Peak' : 'Tepe'} #${cand.peakSampleNumber})${cand.otherChannelBehavior ? ` · ${cand.otherChannelBehavior}` : ''}</span>`;
   }
 
   // Sync unified note, report toggle, and manual-only classification dropdown + delete button on card
@@ -1868,6 +1902,34 @@ function updateCompactSummaryStrip() {
       );
     }
 
+    const pulseSum =
+      role === CHANNEL_ROLES.PULSE && session.candidateScan && session.candidateScan.pulseSummaries
+        ? session.candidateScan.pulseSummaries[c]
+        : null;
+    if (pulseSum) {
+      const periodStr = pulseSum.medianPeriodMs > 0
+        ? (pulseSum.medianPeriodMs >= 1
+            ? `${pulseSum.medianPeriodMs.toFixed(2)} ms`
+            : `${(pulseSum.medianPeriodMs * 1000).toFixed(0)} µs`)
+        : '—';
+      const quadStr =
+        c === 1 && pulseSum.quadrature && pulseSum.quadrature.active
+          ? ` · ${pulseSum.quadrature.dirLabel}`
+          : '';
+      const plateauPeak = s.maxBlockPpMv !== null ? `${s.maxBlockPpMv.toFixed(0)}` : `${pulseSum.plateauMaxMv.toFixed(0)}`;
+      const tipText = isEn
+        ? `Toggle channel · Square Wave / Pulse Encoder: ${pulseSum.vLow.toFixed(2)}–${pulseSum.vHigh.toFixed(2)} V · ${pulseSum.totalPulses} pulses · Median Duty ${pulseSum.medianDutyPct.toFixed(1)}% · Nominal Period ~${periodStr} · Plateau Ripple med ${pulseSum.plateauP90MedMv.toFixed(0)} / max ${plateauPeak} mV`
+        : `Kanalı aç/kapa · Kare Dalga / Enkoder: ${pulseSum.vLow.toFixed(2)}–${pulseSum.vHigh.toFixed(2)} V · ${pulseSum.totalPulses} darbe · Medyan Duty %${pulseSum.medianDutyPct.toFixed(1)} · Nominal Periyot ~${periodStr} · Plato Dalgalanması med ${pulseSum.plateauP90MedMv.toFixed(0)} / maks ${plateauPeak} mV`;
+      return (
+        `<span class="${pillClass}" data-toggle-ch="${c}" title="${tipText}">` +
+        `<span class="ch-pill-dot" style="background:${COLORS[c]}"></span>` +
+        `<strong>${roleLabel}:</strong> ${pulseSum.vLow.toFixed(2)}–${pulseSum.vHigh.toFixed(2)} V · ` +
+        `${pulseSum.totalPulses} ${isEn ? 'pulses' : 'darbe'} · Duty ${isEn ? `${pulseSum.medianDutyPct.toFixed(1)}%` : `%${pulseSum.medianDutyPct.toFixed(1)}`} · ` +
+        `${isEn ? 'Plateau' : 'Plato'} ${plateauPeak} mV${quadStr}` +
+        `</span>`
+      );
+    }
+
     const typMv = s.medianBlockP90Mv !== null ? `${s.medianBlockP90Mv.toFixed(0)}` : '—';
     const p95Mv = s.p95BlockP90Mv !== null ? `${s.p95BlockP90Mv.toFixed(0)}` : '—';
     const maxMv = s.maxBlockPpMv !== null ? `${s.maxBlockPpMv.toFixed(0)}` : `${s.deltaMv.toFixed(0)}`;
@@ -1926,10 +1988,11 @@ function updateProductSummary() {
   const parts = [0, 1].map(c => {
     const r = normalizeChannelRole(roles[c]);
     const b = session.candidateScan.channelBaselines[c];
-    if (r === CHANNEL_ROLES.NOISE) {
+    if (r === CHANNEL_ROLES.NOISE || r === CHANNEL_ROLES.PULSE) {
+      const rLbl = r === CHANNEL_ROLES.PULSE ? (isEn ? 'Pulse' : 'Enkoder') : 'Noise';
       return isEn
-        ? `CH${c + 1} (Noise): med ${b.medianPpMv.toFixed(0)} mV (not converted to mm)`
-        : `CH${c + 1} (Noise): med ${b.medianPpMv.toFixed(0)} mV (konuma çevrilmez)`;
+        ? `CH${c + 1} (${rLbl}): med ${b.medianPpMv.toFixed(0)} mV (not converted to mm)`
+        : `CH${c + 1} (${rLbl}): med ${b.medianPpMv.toFixed(0)} mV (konuma çevrilmez)`;
     }
     const eq = session.formatEquivalentPosition(b.medianPpMv, c, appLang);
     return `CH${c + 1} (${getChannelRoleLabelText(r, appLang, 'short')}): med ${b.medianPpMv.toFixed(0)} mV (${eq.formattedText || '—'})`;
@@ -3105,6 +3168,8 @@ function renderFindingsTab() {
     const tdSep = tr.insertCell();
     if (isManual) {
       tdSep.textContent = item.isPoint ? (isEn ? 'Cursor/point note' : 'Tek nokta işareti') : (isEn ? 'Range bookmark' : 'Bölge işareti');
+    } else if (item.isPulseFinding) {
+      tdSep.textContent = item.suspicionReason || '—';
     } else {
       const baseTxt =
         item.baselineValueMv > 0

@@ -7,6 +7,8 @@
           <span id="brandLogoWrap" class="brand-logo-wrap" style="display:none">
             <img id="brandLogo" class="brand-logo" src="" alt="">
           </span>
+          <span id="brandCompanyText" class="brand-company" style="display:none"></span>
+          <span id="brandSep" class="brand-sep" style="display:none">|</span>
           <span id="brandTitleText" class="brand-title">Waveform Analyzer</span>
           <span id="sourceBadge" class="badge badge-demo">Örnek Kayıt</span>
         </div>
@@ -444,9 +446,97 @@
       </div>
 
       <div class="modal-body">
-        <!-- Grup 1: Kanal Rolleri -->
+        <!-- Grup 1: Marka ve Rapor Teması -->
         <fieldset class="settings-group">
-          <legend data-i18n="grpRoleLegend">1. Kanal Rolleri (Sabit-Gürültü / Konum / Kare Dalga-Enkoder / Genel)</legend>
+          <legend data-i18n="grpBrandLegend">1. Marka ve Rapor Teması</legend>
+          <div class="brand-settings-grid">
+            <label>
+              <span data-i18n="brandCompanyNameLabel">Firma / Marka Adı (Opsiyonel)</span>
+              <input id="brandCompanyNameInput" type="text" maxlength="80" data-i18n-placeholder="brandCompanyNamePlaceholder" placeholder="Örn: Firma veya Laboratuvar Adı">
+            </label>
+            <div class="brand-color-field">
+              <div class="row-between" style="gap:6px">
+                <span class="field-lbl" data-i18n="brandHeaderColorLabel">Üst Çubuk ve Rapor Teması (Koyu / Açık Kontrast)</span>
+                <span id="brandThemeModeBadge" class="badge badge-muted">Koyu Tema</span>
+              </div>
+              <div class="row brand-color-row" style="gap:6px">
+                <div class="color-picker-wrap">
+                  <button id="brandHeaderColorBtn" type="button" class="brand-color-trigger" data-i18n-title="brandCustomColorBtnTitle" title="Özel renk seç (palet / HEX / ekrandan damlalık)" aria-haspopup="true" aria-expanded="false">
+                    <span id="brandHeaderColorPreviewDot" class="color-trigger-dot" style="background:#0f172a"></span>
+                    <span class="color-trigger-caret">▾</span>
+                  </button>
+                  <div id="brandColorPopover" class="brand-color-popover" role="dialog" aria-label="Custom color picker">
+                    <div class="cp-sv-wrap">
+                      <canvas id="brandSvCanvas" width="210" height="126"></canvas>
+                      <div id="brandSvMarker" class="cp-sv-marker"></div>
+                    </div>
+                    <input id="brandHueSlider" type="range" min="0" max="360" step="1" value="222" class="cp-hue-slider" aria-label="Hue">
+                    <div class="cp-bottom-row">
+                      <input id="brandHeaderColorInput" type="text" maxlength="12" value="#0f172a" class="cp-hex-input" spellcheck="false" autocomplete="off" aria-label="Hex color">
+                      <button id="brandEyedropperBtn" type="button" class="sm" data-i18n="brandEyedropperBtn" style="display:none">💧 Ekrandan Seç</button>
+                      <button id="brandWinColorBtn" type="button" class="sm" data-i18n="brandWinColorBtn" style="display:none">🎨 Sistem Paleti</button>
+                      <button id="brandColorDoneBtn" type="button" class="sm primary" data-i18n="brandColorDoneBtn">Tamam</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="brand-color-swatches" id="brandColorSwatches">
+                  <button type="button" class="color-swatch" data-color="#0f172a" style="background:#0f172a" title="Slate Dark (#0f172a)"></button>
+                  <button type="button" class="color-swatch" data-color="#1e3a8a" style="background:#1e3a8a" title="Navy Dark (#1e3a8a)"></button>
+                  <button type="button" class="color-swatch" data-color="#0f4c5c" style="background:#0f4c5c" title="Teal Dark (#0f4c5c)"></button>
+                  <button type="button" class="color-swatch" data-color="#1f2937" style="background:#1f2937" title="Charcoal Dark (#1f2937)"></button>
+                  <button type="button" class="color-swatch" data-color="#7f1d1d" style="background:#7f1d1d" title="Crimson Dark (#7f1d1d)"></button>
+                  <button type="button" class="color-swatch" data-color="#14532d" style="background:#14532d" title="Forest Dark (#14532d)"></button>
+                  <button type="button" class="color-swatch swatch-light" data-color="#e2e8f0" style="background:#e2e8f0" title="Ice Slate Light (#e2e8f0)"></button>
+                  <button type="button" class="color-swatch swatch-light" data-color="#ffffff" style="background:#ffffff" title="Pure White Light (#ffffff)"></button>
+                </div>
+                <button id="brandResetColorBtn" class="sm" type="button" data-i18n="brandResetColorBtn">Varsayılan</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="brand-logo-section">
+            <div class="row-between" style="gap:8px">
+              <span class="field-lbl" data-i18n="brandLogoLabel">Üst Çubuk ve PDF Rapor Logosu</span>
+              <div class="row" style="gap:6px">
+                <button id="brandLogoUploadBtn" class="sm" type="button" data-i18n="brandLogoUploadBtn">🖼 Logo Yükle (PNG/SVG)</button>
+                <input id="brandLogoFileInput" type="file" accept="image/png,image/svg+xml,image/jpeg,image/webp" style="display:none">
+                <button id="brandLogoClearBtn" class="sm" type="button" data-i18n="brandLogoClearBtn" style="display:none">✕ Logoyu Kaldır</button>
+              </div>
+            </div>
+            <div class="hint" style="margin:2px 0 6px;font-size:11.5px" data-i18n="brandLogoHint">
+              Yatay (~2.5:1 – 4:1) şeffaf PNG/SVG önerilir. Aynı renk zeminle karışmaması için logoya otomatik ince dış çizgi uygulanır.
+            </div>
+            <div class="brand-preview-row">
+              <div id="brandHeaderPreview" class="brand-header-preview">
+                <span id="brandPreviewLogoWrap" class="brand-logo-wrap" style="display:none">
+                  <img id="brandPreviewLogo" class="brand-logo" src="" alt="">
+                </span>
+                <span id="brandPreviewCompany" class="brand-company" style="display:none"></span>
+                <span id="brandPreviewSep" class="brand-sep" style="display:none">|</span>
+                <span id="brandPreviewTitle" class="brand-title">Waveform Analyzer</span>
+              </div>
+              <label class="inline-field brand-height-ctrl">
+                <span data-i18n="brandLogoHeightLabel">Logo Yüksekliği</span>
+                <input id="brandLogoHeightInput" type="range" min="20" max="36" step="1" value="26" style="width:96px;padding:0;border:none;background:transparent">
+                <span id="brandLogoHeightVal" class="badge badge-muted">26 px</span>
+              </label>
+            </div>
+            <div class="brand-checks-row">
+              <label class="inline-check">
+                <input id="brandShowNameWithLogo" type="checkbox">
+                <span data-i18n="brandShowNameWithLogoLabel">Logo yanında firma adını göster</span>
+              </label>
+              <label class="inline-check">
+                <input id="brandLogoLightBg" type="checkbox">
+                <span data-i18n="brandLogoLightBgLabel">Logo arkasına kontrast zemin ekle</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <!-- Grup 2: Kanal Rolleri -->
+        <fieldset class="settings-group">
+          <legend data-i18n="grpRoleLegend">2. Kanal Rolleri (Sabit-Gürültü / Konum / Kare Dalga-Enkoder / Genel)</legend>
           <div class="settings-grid">
             <label><span data-i18n="roleCh1Label">CH1 Rolü</span>
               <select id="roleCh1">
@@ -470,9 +560,9 @@
           <div id="roleHint" class="hint" style="margin-top:6px"></div>
         </fieldset>
 
-        <!-- Grup 2: Sağlam Referans Profilleri (Katman B) -->
+        <!-- Grup 3: Sağlam Referans Profilleri (Katman B) -->
         <fieldset class="settings-group">
-          <legend data-i18n="grpRefLegend">2. Sağlam Referans Profilleri (Katman B)</legend>
+          <legend data-i18n="grpRefLegend">3. Sağlam Referans Profilleri (Katman B)</legend>
           <div id="refActiveSessionBar" class="ref-session-status"></div>
           <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:6px"></div>
 
@@ -517,71 +607,6 @@
           <div id="refActiveBar" class="ref-active-bar"></div>
           <div id="refAccordionsContainer" class="ref-accordions"></div>
           <div id="refStorageFooter" class="hint" style="margin-top:6px;font-size:11px"></div>
-        </fieldset>
-
-        <fieldset class="settings-group">
-          <legend data-i18n="grpBrandLegend">3. Marka ve Rapor Başlığı</legend>
-          <div class="brand-settings-grid">
-            <label>
-              <span data-i18n="brandCompanyNameLabel">Firma / Marka Adı (Opsiyonel)</span>
-              <input id="brandCompanyNameInput" type="text" maxlength="80" data-i18n-placeholder="brandCompanyNamePlaceholder" placeholder="Boşsa: Waveform Analyzer">
-            </label>
-            <div class="brand-color-field">
-              <div class="row-between" style="gap:6px">
-                <span class="field-lbl" data-i18n="brandHeaderColorLabel">Üst Çubuk ve Rapor Teması (Koyu / Açık Otomatik Kontrast)</span>
-                <span id="brandThemeModeBadge" class="badge badge-muted">Koyu Tema</span>
-              </div>
-              <div class="row" style="gap:6px">
-                <input id="brandHeaderColorInput" type="color" value="#0f172a" class="brand-color-input" aria-label="Header theme color">
-                <div class="brand-color-swatches" id="brandColorSwatches">
-                  <button type="button" class="color-swatch" data-color="#0f172a" style="background:#0f172a" title="Slate Dark (#0f172a)"></button>
-                  <button type="button" class="color-swatch" data-color="#1e3a8a" style="background:#1e3a8a" title="Navy Dark (#1e3a8a)"></button>
-                  <button type="button" class="color-swatch" data-color="#0f4c5c" style="background:#0f4c5c" title="Teal Dark (#0f4c5c)"></button>
-                  <button type="button" class="color-swatch" data-color="#1f2937" style="background:#1f2937" title="Charcoal Dark (#1f2937)"></button>
-                  <button type="button" class="color-swatch" data-color="#7f1d1d" style="background:#7f1d1d" title="Crimson Dark (#7f1d1d)"></button>
-                  <button type="button" class="color-swatch" data-color="#14532d" style="background:#14532d" title="Forest Dark (#14532d)"></button>
-                  <button type="button" class="color-swatch swatch-light" data-color="#e2e8f0" style="background:#e2e8f0" title="Ice Slate Light (#e2e8f0)"></button>
-                  <button type="button" class="color-swatch swatch-light" data-color="#ffffff" style="background:#ffffff" title="Pure White Light (#ffffff)"></button>
-                </div>
-                <button id="brandResetColorBtn" class="sm" type="button" data-i18n="brandResetColorBtn">Varsayılan</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="brand-logo-section">
-            <div class="row-between" style="gap:8px">
-              <span class="field-lbl" data-i18n="brandLogoLabel">Üst Çubuk ve PDF Rapor Logosu</span>
-              <div class="row" style="gap:6px">
-                <button id="brandLogoUploadBtn" class="sm" type="button" data-i18n="brandLogoUploadBtn">🖼 Logo Yükle (PNG/SVG)</button>
-                <input id="brandLogoFileInput" type="file" accept="image/png,image/svg+xml,image/jpeg,image/webp" style="display:none">
-                <button id="brandLogoClearBtn" class="sm" type="button" data-i18n="brandLogoClearBtn" style="display:none">✕ Logoyu Kaldır</button>
-              </div>
-            </div>
-            <div class="hint" style="margin:2px 0 6px;font-size:11.5px" data-i18n="brandLogoHint">
-              Yatay (~2.5:1 – 4:1) şeffaf PNG/SVG önerilir. Kare/yuvarlak logolarda yüksekliği ayarlayıp "Logo yanında firma adını göster" seçeneğini açabilirsiniz.
-            </div>
-            <div id="brandHeaderPreview" class="brand-header-preview">
-              <span id="brandPreviewLogoWrap" class="brand-logo-wrap" style="display:none">
-                <img id="brandPreviewLogo" class="brand-logo" src="" alt="">
-              </span>
-              <span id="brandPreviewTitle" class="brand-title">Waveform Analyzer</span>
-            </div>
-            <div class="brand-logo-controls">
-              <label class="inline-field" style="gap:8px">
-                <span data-i18n="brandLogoHeightLabel">Logo Yüksekliği</span>
-                <input id="brandLogoHeightInput" type="range" min="20" max="36" step="1" value="26" style="width:120px;padding:0;border:none;background:transparent">
-                <span id="brandLogoHeightVal" class="badge badge-muted">26 px</span>
-              </label>
-              <label class="inline-check">
-                <input id="brandShowNameWithLogo" type="checkbox">
-                <span data-i18n="brandShowNameWithLogoLabel">Logo yanında firma adını göster (kare/yuvarlak logolar için önerilir)</span>
-              </label>
-              <label class="inline-check">
-                <input id="brandLogoLightBg" type="checkbox">
-                <span data-i18n="brandLogoLightBgLabel">Logo arkasına açık zemin ekle (koyu renkli logolar için)</span>
-              </label>
-            </div>
-          </div>
         </fieldset>
       </div>
 
@@ -628,6 +653,7 @@
       </div>
 
       <div class="modal-body">
+        <div id="reportModalAlert" class="report-modal-alert" role="alert" style="display:none"></div>
         <div id="reportProductSummaryBar" class="report-summary-banner"></div>
 
         <div class="settings-grid" style="margin-top:8px">

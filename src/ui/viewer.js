@@ -467,11 +467,9 @@ function applyBrandToUi() {
   rootStyle.setProperty('--header-logo-backing-border', theme.logoBackingBorder);
 
   const hasLogo = Boolean(cfg.logoDataUrl);
-  const titleText = hasLogo
-    ? (cfg.showNameWithLogo && cfg.companyName ? cfg.companyName : 'Waveform Analyzer')
-    : (cfg.companyName || 'Waveform Analyzer');
+  const showCompany = Boolean(cfg.companyName && (!hasLogo || cfg.showNameWithLogo));
 
-  const applyLogoPair = (wrapEl, imgEl, titleEl) => {
+  const applyLogoPair = (wrapEl, imgEl, compEl, sepEl, titleEl) => {
     if (wrapEl && imgEl) {
       if (hasLogo) {
         wrapEl.style.display = 'inline-flex';
@@ -485,13 +483,20 @@ function applyBrandToUi() {
         imgEl.removeAttribute('src');
       }
     }
+    if (compEl) {
+      compEl.textContent = showCompany ? cfg.companyName : '';
+      compEl.style.display = showCompany ? 'inline' : 'none';
+    }
+    if (sepEl) {
+      sepEl.style.display = showCompany ? 'inline' : 'none';
+    }
     if (titleEl) {
-      titleEl.textContent = titleText;
+      titleEl.textContent = 'Waveform Analyzer';
     }
   };
 
-  applyLogoPair($('brandLogoWrap'), $('brandLogo'), $('brandTitleText'));
-  applyLogoPair($('brandPreviewLogoWrap'), $('brandPreviewLogo'), $('brandPreviewTitle'));
+  applyLogoPair($('brandLogoWrap'), $('brandLogo'), $('brandCompanyText'), $('brandSep'), $('brandTitleText'));
+  applyLogoPair($('brandPreviewLogoWrap'), $('brandPreviewLogo'), $('brandPreviewCompany'), $('brandPreviewSep'), $('brandPreviewTitle'));
 
   if ($('brandHeaderPreview')) {
     $('brandHeaderPreview').style.background = theme.bg;
@@ -506,7 +511,15 @@ function applyBrandToUi() {
   if ($('brandCompanyNameInput') && document.activeElement !== $('brandCompanyNameInput')) {
     $('brandCompanyNameInput').value = cfg.companyName;
   }
-  if ($('brandHeaderColorInput')) $('brandHeaderColorInput').value = theme.bg;
+  if ($('brandHeaderColorPreviewDot')) {
+    $('brandHeaderColorPreviewDot').style.background = theme.bg;
+  }
+  if ($('brandHeaderColorInput') && document.activeElement !== $('brandHeaderColorInput')) {
+    $('brandHeaderColorInput').value = theme.bg.toUpperCase();
+  }
+  if (typeof syncBrandColorPickerVisuals === 'function') {
+    syncBrandColorPickerVisuals(theme.bg);
+  }
   if ($('brandLogoHeightInput')) $('brandLogoHeightInput').value = String(cfg.logoHeightPx);
   if ($('brandLogoHeightVal')) $('brandLogoHeightVal').textContent = `${cfg.logoHeightPx} px`;
   if ($('brandShowNameWithLogo')) $('brandShowNameWithLogo').checked = Boolean(cfg.showNameWithLogo);
@@ -516,6 +529,8 @@ function applyBrandToUi() {
     sw.classList.toggle('active', String(sw.dataset.color || '').toLowerCase() === theme.bg.toLowerCase());
   }
 }
+
+let syncBrandColorPickerVisuals = null;
 
 function loadStoredSettings() {
   try {
@@ -4213,7 +4228,161 @@ export async function initApp() {
     await setAppLanguage(FACTORY_DEFAULTS.lang, { persist: false, force: true });
   };
 
-  // Section 3: Brand & Report Header live controls
+  // Section 1: Brand & Report Theme live controls + offline HSV/HEX/EyeDropper/WinForms Color Picker
+  const hexToHsv = hex => {
+    const clean = /^#[0-9a-fA-F]{6}$/.test(String(hex || '').trim()) ? hex.trim() : '#0f172a';
+    const r = parseInt(clean.slice(1, 3), 16) / 255;
+    const g = parseInt(clean.slice(3, 5), 16) / 255;
+    const b = parseInt(clean.slice(5, 7), 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    let h = 0;
+    if (d !== 0) {
+      if (max === r) h = 60 * (((g - b) / d) % 6);
+      else if (max === g) h = 60 * ((b - r) / d + 2);
+      else h = 60 * ((r - g) / d + 4);
+    }
+    if (h < 0) h += 360;
+    const s = max === 0 ? 0 : d / max;
+    return { h, s, v: max };
+  };
+  const hsvToHex = (h, s, v) => {
+    const c = v * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = v - c;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) [r, g, b] = [c, x, 0];
+    else if (h < 120) [r, g, b] = [x, c, 0];
+    else if (h < 180) [r, g, b] = [0, c, x];
+    else if (h < 240) [r, g, b] = [0, x, c];
+    else if (h < 300) [r, g, b] = [x, 0, c];
+    else [r, g, b] = [c, 0, x];
+    const to2 = n => Math.max(0, Math.min(255, Math.round((n + m) * 255))).toString(16).padStart(2, '0');
+    return `#${to2(r)}${to2(g)}${to2(b)}`;
+  };
+
+  let pickerHsv = hexToHsv(brandConfig.headerColor);
+  const drawSvCanvas = () => {
+    const cv = $('brandSvCanvas');
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    const w = cv.width;
+    const h = cv.height;
+    ctx.fillStyle = `hsl(${Math.round(pickerHsv.h)}, 100%, 50%)`;
+    ctx.fillRect(0, 0, w, h);
+    const whiteGrad = ctx.createLinearGradient(0, 0, w, 0);
+    whiteGrad.addColorStop(0, 'rgba(255,255,255,1)');
+    whiteGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = whiteGrad;
+    ctx.fillRect(0, 0, w, h);
+    const blackGrad = ctx.createLinearGradient(0, 0, 0, h);
+    blackGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    blackGrad.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = blackGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const mk = $('brandSvMarker');
+    if (mk) {
+      mk.style.left = `${Math.max(0, Math.min(100, pickerHsv.s * 100))}%`;
+      mk.style.top = `${Math.max(0, Math.min(100, (1 - pickerHsv.v) * 100))}%`;
+    }
+    if ($('brandHueSlider')) {
+      $('brandHueSlider').value = String(Math.round(pickerHsv.h));
+    }
+  };
+  syncBrandColorPickerVisuals = hex => {
+    pickerHsv = hexToHsv(hex);
+    drawSvCanvas();
+  };
+  const closeColorPopover = () => {
+    const pop = $('brandColorPopover');
+    if (pop) pop.classList.remove('open');
+    if ($('brandHeaderColorBtn')) $('brandHeaderColorBtn').setAttribute('aria-expanded', 'false');
+  };
+
+  if ($('brandHeaderColorBtn') && $('brandColorPopover')) {
+    $('brandHeaderColorBtn').onclick = e => {
+      e.stopPropagation();
+      const pop = $('brandColorPopover');
+      const openNext = !pop.classList.contains('open');
+      pop.classList.toggle('open', openNext);
+      $('brandHeaderColorBtn').setAttribute('aria-expanded', openNext ? 'true' : 'false');
+      if (openNext) {
+        pickerHsv = hexToHsv(brandConfig.headerColor);
+        drawSvCanvas();
+      }
+    };
+    document.addEventListener('click', e => {
+      const pop = $('brandColorPopover');
+      if (pop && pop.classList.contains('open') && !e.target.closest('.color-picker-wrap')) {
+        closeColorPopover();
+      }
+    });
+  }
+  if ($('brandColorDoneBtn')) {
+    $('brandColorDoneBtn').onclick = () => closeColorPopover();
+  }
+  if ($('brandSvCanvas')) {
+    const svCv = $('brandSvCanvas');
+    let svDragging = false;
+    const pickFromEvent = ev => {
+      const rect = svCv.getBoundingClientRect();
+      const s = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      const v = Math.max(0, Math.min(1, 1 - (ev.clientY - rect.top) / Math.max(1, rect.height)));
+      pickerHsv = { h: pickerHsv.h, s, v };
+      const nextHex = hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v);
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: nextHex });
+      applyBrandToUi();
+    };
+    svCv.addEventListener('pointerdown', ev => {
+      svDragging = true;
+      svCv.setPointerCapture?.(ev.pointerId);
+      pickFromEvent(ev);
+    });
+    svCv.addEventListener('pointermove', ev => {
+      if (svDragging) pickFromEvent(ev);
+    });
+    const endSvDrag = () => { svDragging = false; };
+    svCv.addEventListener('pointerup', endSvDrag);
+    svCv.addEventListener('pointercancel', endSvDrag);
+  }
+  if ($('brandHueSlider')) {
+    $('brandHueSlider').oninput = () => {
+      pickerHsv = { h: Number($('brandHueSlider').value) || 0, s: pickerHsv.s, v: pickerHsv.v };
+      const nextHex = hsvToHex(pickerHsv.h, pickerHsv.s, pickerHsv.v);
+      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: nextHex });
+      applyBrandToUi();
+    };
+  }
+  if ($('brandEyedropperBtn')) {
+    if (typeof window !== 'undefined' && typeof window.EyeDropper === 'function') {
+      $('brandEyedropperBtn').style.display = '';
+      $('brandEyedropperBtn').onclick = async () => {
+        try {
+          const ed = new window.EyeDropper();
+          const res = await ed.open();
+          if (res && typeof res.sRGBHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(res.sRGBHex)) {
+            brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: res.sRGBHex });
+            applyBrandToUi();
+          }
+        } catch (_) {
+          // User pressed ESC / cancelled eyedropper
+        }
+      };
+    }
+  }
+  if ($('brandWinColorBtn')) {
+    if (window.chrome && window.chrome.webview) {
+      $('brandWinColorBtn').style.display = '';
+      $('brandWinColorBtn').onclick = () => {
+        try {
+          window.chrome.webview.postMessage({ type: 'pick-color', currentColor: brandConfig.headerColor });
+        } catch (_) {}
+      };
+    }
+  }
+
   if ($('brandCompanyNameInput')) {
     $('brandCompanyNameInput').oninput = () => {
       brandConfig = normalizeLocalBrandConfig({ ...brandConfig, companyName: $('brandCompanyNameInput').value });
@@ -4222,20 +4391,29 @@ export async function initApp() {
   }
   if ($('brandHeaderColorInput')) {
     $('brandHeaderColorInput').oninput = () => {
-      brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: $('brandHeaderColorInput').value });
-      applyBrandToUi();
+      let raw = $('brandHeaderColorInput').value.trim();
+      if (raw && !raw.startsWith('#')) raw = '#' + raw;
+      if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+        brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: raw });
+        applyBrandToUi();
+      }
+    };
+    $('brandHeaderColorInput').onblur = () => {
+      $('brandHeaderColorInput').value = brandConfig.headerColor.toUpperCase();
     };
   }
   for (const sw of document.querySelectorAll('#brandColorSwatches .color-swatch')) {
     sw.onclick = () => {
       brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: sw.dataset.color });
       applyBrandToUi();
+      closeColorPopover();
     };
   }
   if ($('brandResetColorBtn')) {
     $('brandResetColorBtn').onclick = () => {
       brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: DEFAULT_BRAND_CONFIG.headerColor });
       applyBrandToUi();
+      closeColorPopover();
     };
   }
   if ($('brandLogoUploadBtn') && $('brandLogoFileInput')) {
@@ -5213,9 +5391,44 @@ export async function initApp() {
     return appLang === 'en' ? `${slug}_Technical_Report_EN.pdf` : `${slug}_Teknik_Rapor_TR.pdf`;
   };
 
+  const setReportModalAlert = msg => {
+    const al = $('reportModalAlert');
+    if (!al) return;
+    if (msg) {
+      al.textContent = `⚠ ${msg}`;
+      al.style.display = 'block';
+    } else {
+      al.textContent = '';
+      al.style.display = 'none';
+    }
+  };
+
   const renderReportModalContent = () => {
-    if (!session) return;
     const isEn = appLang === 'en';
+    $('reportModalTitle').textContent = isEn
+      ? '📑 Technical Waveform Inspection Report Builder'
+      : '📑 Teknik İnceleme Raporu Hazırlama';
+
+    if (!session) {
+      const noRecMsg = t().reportNoSessionMsg;
+      setReportModalAlert(noRecMsg);
+      $('reportProductSummaryBar').textContent = isEn
+        ? 'No recording loaded — open a .REC or .CSV file to build a technical report.'
+        : 'Aktif kayıt yüklü değil — teknik rapor hazırlamak için önce bir .REC veya .CSV dosyası açın.';
+      const listEl = $('reportItemsList');
+      if (listEl) {
+        listEl.replaceChildren();
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.style.padding = '12px';
+        empty.textContent = noRecMsg;
+        listEl.append(empty);
+      }
+      updateReportQueueButtons();
+      return;
+    }
+
+    setReportModalAlert('');
     const model = buildInspectionReportModel(session, reportItems, {
       lang: appLang,
       assessment: $('reportAssessmentSelect').value,
@@ -5224,9 +5437,6 @@ export async function initApp() {
       brand: brandConfig
     });
 
-    $('reportModalTitle').textContent = isEn
-      ? '📑 Technical Waveform Inspection Report Builder'
-      : '📑 Teknik İnceleme Raporu Hazırlama';
     $('reportProductSummaryBar').textContent = isEn
       ? `${model.fileName} · Model / Serial: ${model.product.modelSerialPart} · Stroke: ${model.product.strokePart} · Output: ${model.product.rangeText}`
       : `${model.fileName} · Model / Seri: ${model.product.modelSerialPart} · Strok: ${model.product.strokePart} · Çıkış: ${model.product.rangeText}`;
@@ -5315,11 +5525,19 @@ export async function initApp() {
   $('addVisibleToReportBtn').onclick = () => addVisibleRangeToReport();
   if ($('reportAutoFillBtn')) {
     $('reportAutoFillBtn').onclick = () => {
+      if (!session) {
+        setReportModalAlert(t().reportNoSessionMsg);
+        return;
+      }
       autoFillReportItems({ replace: false });
       renderReportModalContent();
     };
   }
   $('reportAddCurrentViewBtn').onclick = () => {
+    if (!session) {
+      setReportModalAlert(t().reportNoSessionMsg);
+      return;
+    }
     addVisibleRangeToReport();
     renderReportModalContent();
   };
@@ -5329,7 +5547,13 @@ export async function initApp() {
     renderReportModalContent();
   };
   $('reportGeneratePdfBtn').onclick = async () => {
-    if (!session) return;
+    if (!session) {
+      setReportModalAlert(t().reportNoSessionMsg);
+      const bodyEl = $('reportModal') ? $('reportModal').querySelector('.modal-body') : null;
+      if (bodyEl) bodyEl.scrollTop = 0;
+      return;
+    }
+    setReportModalAlert('');
     const genBtn = $('reportGeneratePdfBtn');
     const prevText = genBtn ? genBtn.textContent : '';
     try {
@@ -5648,6 +5872,13 @@ export async function initApp() {
             } else if (brandConfig.companyName || brandConfig.logoDataUrl || brandConfig.headerColor !== DEFAULT_BRAND_CONFIG.headerColor) {
               syncBrandStoreToDesktopHost();
             }
+          }
+        } else if (msg.type === 'color-picked') {
+          if (typeof msg.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(msg.color)) {
+            brandConfig = normalizeLocalBrandConfig({ ...brandConfig, headerColor: msg.color });
+            applyBrandToUi();
+            const pop = $('brandColorPopover');
+            if (pop) pop.classList.remove('open');
           }
         } else if (msg.type === 'report-pdf-done') {
           const printRoot = $('printReportRoot');

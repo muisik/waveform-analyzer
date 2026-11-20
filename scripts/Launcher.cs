@@ -888,6 +888,38 @@ namespace WaveformAnalyzer
             File.Move(tmpPath, storePath);
         }
 
+        private void HandlePickColor(Dictionary<string, object> msg)
+        {
+            if (_webView == null || _webView.CoreWebView2 == null)
+                return;
+            string currentHex = msg != null && msg.ContainsKey("currentColor")
+                ? Convert.ToString(msg["currentColor"])
+                : "#0f172a";
+            Color initial = Color.FromArgb(15, 23, 42);
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(currentHex))
+                    initial = ColorTranslator.FromHtml(currentHex);
+            }
+            catch { }
+
+            using (ColorDialog cd = new ColorDialog())
+            {
+                cd.AllowFullOpen = true;
+                cd.FullOpen = true;
+                cd.AnyColor = true;
+                cd.Color = initial;
+                if (cd.ShowDialog(this) == DialogResult.OK)
+                {
+                    string picked = string.Format("#{0:x2}{1:x2}{2:x2}", cd.Color.R, cd.Color.G, cd.Color.B);
+                    Dictionary<string, object> resp = new Dictionary<string, object>();
+                    resp["type"] = "color-picked";
+                    resp["color"] = picked;
+                    _webView.CoreWebView2.PostWebMessageAsJson(_json.Serialize(resp));
+                }
+            }
+        }
+
         // ContextRail: TASK-0011
         // Invariant: Desktop host exports selectable vector A4 PDFs directly via CoreWebView2.PrintToPdfAsync without print dialogs or external PDF printers.
         private async Task<bool> PrintCurrentPageToPdfFileAsync(string targetPath)
@@ -898,8 +930,8 @@ namespace WaveformAnalyzer
             ps.Orientation = CoreWebView2PrintOrientation.Portrait;
             ps.PageWidth = 8.27;
             ps.PageHeight = 11.69;
-            ps.MarginTop = 0.32;
-            ps.MarginBottom = 0.32;
+            ps.MarginTop = 0.35;
+            ps.MarginBottom = 0.52;
             ps.MarginLeft = 0.35;
             ps.MarginRight = 0.35;
             ps.ShouldPrintBackgrounds = true;
@@ -999,6 +1031,10 @@ namespace WaveformAnalyzer
                 else if (msgType == "brand-store-save")
                 {
                     HandleBrandStoreSave(msg);
+                }
+                else if (msgType == "pick-color")
+                {
+                    HandlePickColor(msg);
                 }
                 else if (msgType == "print-report-pdf")
                 {

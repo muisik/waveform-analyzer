@@ -175,6 +175,12 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
 - Last updated: 2026-11-20
 - History: project-memory/HISTORY.md#task-0015--upgrade-header-color-picker-to-wcag-adaptive-darklight-header-theme-with-subtle-alpha-following-logo-contour
 
+## TASK-0016 — Polish Brand-first Settings UX, offline HSV/EyeDropper/WinForms color picker, empty-recording report alert, and paginated A4 PDF layout
+- Status: completed
+- Related: DEC-0007, DEC-0010, REQ-0006
+- Last updated: 2026-11-20
+- History: project-memory/HISTORY.md#task-0016--polish-brand-first-settings-ux-offline-hsveyedropperwinforms-color-picker-empty-recording-report-alert-and-paginated-a4-pdf-layout
+
 ## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
 - Status: completed
 - Related: DEC-0007, REQ-0004, REQ-0006

@@ -640,7 +640,23 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
             : `${pulseSum.totalPulses} darbe · Duty %${pulseSum.medianDutyPct.toFixed(1)}${pulseSum.quadrature && pulseSum.quadrature.active ? ` · ${pulseSum.quadrature.dirLabel}` : ''} (mm çevrilmez)`
         }
       : isWiper
-        ? computeEquivalentPosition(p90MedMv, session.productConfig, 'wiper')
+        ? (() => {
+            const res = computeEquivalentPosition(p90MedMv, session.productConfig, 'wiper', lang, scan.provisionalRange);
+            const hasStroke = Number.isFinite(Number(session.productConfig?.strokeMm)) && Number(session.productConfig.strokeMm) > 0;
+            if (res.formattedText) {
+              return {
+                ...res,
+                formattedText: hasStroke
+                  ? res.formattedText
+                  : `${res.formattedText} (${lang === 'en' ? 'stroke not set' : 'strok girilmedi'})`
+              };
+            }
+            return {
+              formattedText: hasStroke
+                ? (lang === 'en' ? 'Span undetermined' : 'Çıkış aralığı belirsiz')
+                : (lang === 'en' ? 'Stroke not set' : 'Strok girilmedi')
+            };
+          })()
         : { formattedText: lang === 'en' ? 'Not converted to mm' : 'mm konumuna çevrilmez' };
 
     return {
@@ -1245,6 +1261,8 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
   const CW = W_PX - M * 2;
   const lang = reportModel.lang;
 
+  const totalPagesEst = reportModel.items.length <= 1 ? 1 : 1 + Math.ceil(reportModel.items.length / 2);
+
   const createPageCanvas = pageNum => {
     const c = document.createElement('canvas');
     c.width = W_PX;
@@ -1268,7 +1286,7 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
     ctx.fillStyle = hTheme.canvasSubtitle;
     ctx.fillText(`${reportModel.fileName} · ${reportModel.generatedAt}`, M, 82);
     ctx.textAlign = 'right';
-    ctx.fillText(`${lang === 'en' ? 'Page' : 'Sayfa'} ${pageNum}`, W_PX - M, 82);
+    ctx.fillText(`${lang === 'en' ? 'Page' : 'Sayfa'} ${pageNum} / ${totalPagesEst}`, W_PX - M, 82);
     ctx.textAlign = 'left';
     return { canvas: c, ctx };
   };
@@ -1570,7 +1588,7 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
     Plotly,
     session,
     reportModel.overviewRangeX || getExtentBounds(session),
-    { lang, lowerMode, widthPx: 1440, heightPx: 460, scale: 2 }
+    { lang, lowerMode, widthPx: 1440, heightPx: 620, scale: 2 }
   );
 
   const findingPlotUrls = [];
@@ -1599,7 +1617,17 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   targetEl.style.setProperty('--pr-logo-outline', hTheme.logoOutlineFilter);
   targetEl.style.setProperty('--pr-logo-backing', hTheme.logoBackingBg);
 
-  // 1. Report Header Banner (Brand color + frameless/light-bg logo + company name)
+  // Dynamic @page margin boxes for localized "Sayfa X / Y" / "Page X / Y" footer on every PDF page
+  const escCssStr = s => String(s || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ');
+  const footerBrandPrefix = brand.companyName ? `${brand.companyName} · Waveform Analyzer` : 'Waveform Analyzer';
+  const footerLeftTxt = escCssStr(`${footerBrandPrefix} · ${reportModel.fileName}`);
+  const pageWord = isEn ? 'Page ' : 'Sayfa ';
+  const dynStyle = document.createElement('style');
+  dynStyle.id = 'prDynamicPageStyle';
+  dynStyle.textContent = `@page { size: A4 portrait; margin: 9mm 9mm 13mm 9mm; @bottom-left { content: "${footerLeftTxt}"; font: 7.5pt "Segoe UI", system-ui, Arial, sans-serif; color: #64748b; vertical-align: top; padding-top: 3mm; } @bottom-right { content: "${pageWord}" counter(page) " / " counter(pages); font: 600 8pt "Segoe UI", system-ui, Arial, sans-serif; color: #334155; vertical-align: top; padding-top: 3mm; } }`;
+  targetEl.append(dynStyle);
+
+  // Report Header Banner (Brand color + frameless/light-bg logo + company name)
   const header = createEl('header', 'pr-header');
   const hLeft = createEl('div', 'pr-header-left');
   if (brand.logoDataUrl) {
@@ -1612,9 +1640,10 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
     hLeft.append(lWrap);
   }
   const titleBlock = createEl('div', 'pr-title-block');
-  if (brand.companyName && (!brand.logoDataUrl || brand.showNameWithLogo)) {
-    titleBlock.append(createEl('div', 'pr-brand-name', brand.companyName));
-  }
+  const brandLine = brand.companyName && (!brand.logoDataUrl || brand.showNameWithLogo)
+    ? `${brand.companyName} · Waveform Analyzer`
+    : 'Waveform Analyzer';
+  titleBlock.append(createEl('div', 'pr-brand-name', brandLine));
   titleBlock.append(createEl('div', 'pr-report-title', reportModel.reportSubtitle || reportModel.title));
   hLeft.append(titleBlock);
 
@@ -1626,9 +1655,9 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   header.append(hLeft, hRight);
   targetEl.append(header);
 
-  // 2. Section 1: Product & Recording Summary
+  // Product & Recording Summary
   const sec1 = createEl('section', 'pr-section pr-section-keep');
-  sec1.append(createEl('h2', 'pr-sec-title', isEn ? '1. Product & Recording Summary' : '1. Ürün ve Kayıt Bilgileri'));
+  sec1.append(createEl('h2', 'pr-sec-title', isEn ? 'Product & Recording Summary' : 'Ürün ve Kayıt Bilgileri'));
   const metaBox = createEl('div', 'pr-meta-box');
   const addMeta = (lbl, val, span2 = false) => {
     const row = createEl('div', 'pr-meta-item' + (span2 ? ' span-2' : ''));
@@ -1654,9 +1683,9 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   sec1.append(metaBox);
   targetEl.append(sec1);
 
-  // 3. Section 2: Overall Waveform
+  // Overall Waveform
   const sec2 = createEl('section', 'pr-section pr-section-keep');
-  sec2.append(createEl('h2', 'pr-sec-title', isEn ? '2. Overall Recording Waveform' : '2. Genel Waveform Görünümü'));
+  sec2.append(createEl('h2', 'pr-sec-title', isEn ? 'Overall Recording Waveform' : 'Genel Waveform Görünümü'));
   const ovFrame = createEl('div', 'pr-plot-frame');
   const ovImgEl = createEl('img', 'pr-plot-img pr-overview-img');
   ovImgEl.src = overviewDataUrl;
@@ -1665,9 +1694,9 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   sec2.append(ovFrame);
   targetEl.append(sec2);
 
-  // 4. Section 3: Channel Stability Summary
+  // Channel Stability Summary
   const sec3 = createEl('section', 'pr-section pr-section-keep');
-  sec3.append(createEl('h2', 'pr-sec-title', isEn ? '3. Channel Stability Summary' : '3. Kanal Bazlı Stabilite Özeti'));
+  sec3.append(createEl('h2', 'pr-sec-title', isEn ? 'Channel Stability Summary' : 'Kanal Bazlı Stabilite Özeti'));
   const tbl = createEl('table', 'pr-stability-table');
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
@@ -1697,7 +1726,7 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   sec3.append(tbl);
   targetEl.append(sec3);
 
-  // 5. Section 4: Pure HTML Stroke Map (Zero clipping, selectable text)
+  // Pure HTML Stroke Map (Zero clipping, selectable text)
   const cov = reportModel.strokeCoverage;
   const isProv = Boolean(cov && cov.rangeSource === 'provisional_inferred');
   const isUndet = !cov || !cov.usable || cov.rangeSource === 'undetermined';
@@ -1705,15 +1734,15 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   const sCard = createEl('div', 'pr-stroke-card' + (isProv ? ' is-provisional' : ''));
   const mapTitle = isUndet
     ? isEn
-      ? '4. Stroke Inspection Map (Output Span Undetermined)'
-      : '4. Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
+      ? 'Stroke Inspection Map (Output Span Undetermined)'
+      : 'Strok İnceleme Haritası (Çıkış Aralığı Belirlenemedi)'
     : isProv
       ? isEn
-        ? '4. Provisional Observed-Span Map (~0–100% Relative · Full Stroke Unverified)'
-        : '4. Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
+        ? 'Provisional Observed-Span Map (~0–100% Relative · Full Stroke Unverified)'
+        : 'Geçici Gözlenen Aralık Haritası (~%0–100 Göreli · Tam Strok Doğrulanmadı)'
       : isEn
-        ? '4. Estimated Stroke Inspection Map (0–100% · Verified Output Span)'
-        : '4. Tahmini Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
+        ? 'Estimated Stroke Inspection Map (0–100% · Verified Output Span)'
+        : 'Tahmini Strok İnceleme Haritası (%0–100 · Doğrulanmış Çıkış Aralığı)';
   sCard.append(createEl('div', 'pr-stroke-head', mapTitle));
 
   const bar = createEl('div', 'pr-stroke-bar');
@@ -1779,15 +1808,15 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   sec4.append(sCard);
   targetEl.append(sec4);
 
-  // 6. Section 5: Continuous-Flow Selected Inspection Regions (~3 cards per A4 page, no artificial page break)
+  // Continuous-Flow Selected Inspection Regions (~3 cards per A4 page, numbered #1, #2, #3...)
   const sec5 = createEl('section', 'pr-section');
   sec5.append(
     createEl(
       'h2',
       'pr-sec-title',
       isEn
-        ? `5. Inspection Findings & Zoomed Evidence (${(reportModel.items || []).length})`
-        : `5. İnceleme Bulguları ve Yakınlaştırılmış Grafikler (${(reportModel.items || []).length})`
+        ? `Inspection Findings & Zoomed Evidence (${(reportModel.items || []).length})`
+        : `İnceleme Bulguları ve Yakınlaştırılmış Grafikler (${(reportModel.items || []).length})`
     )
   );
 
@@ -1862,8 +1891,9 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   }
   targetEl.append(sec5);
 
-  // 7. Section 6: Technician Evaluation & Measurement Limitations (Continuous flow, kept together)
+  // Conclusion, Technician Evaluation & Measurement Limitations (Continuous flow, kept together)
   const sec6 = createEl('section', 'pr-section pr-section-keep');
+  sec6.append(createEl('h2', 'pr-sec-title', isEn ? 'Conclusion & Evaluation' : 'Sonuç ve Değerlendirme'));
   const evalBox = createEl('div', 'pr-eval-box');
   evalBox.append(
     createEl(
@@ -1893,7 +1923,15 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
   }
   limBox.append(ul);
 
-  sec6.append(evalBox, limBox);
+  const endRule = createEl(
+    'div',
+    'pr-end-rule',
+    isEn
+      ? `End of Report · ${reportModel.fileName} · ${reportModel.generatedAt}`
+      : `Rapor Sonu · ${reportModel.fileName} · ${reportModel.generatedAt}`
+  );
+
+  sec6.append(evalBox, limBox, endRule);
   targetEl.append(sec6);
 
   // Wait until every embedded data-URI <img> has finished decoding before printing!

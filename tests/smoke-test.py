@@ -625,12 +625,26 @@ def run_browser_smoke_tests():
         finally:
             pathlib.Path(batch_path).unlink(missing_ok=True)
 
-        # Test Section 3: Brand & Report Header settings (Company name, custom header color, frameless logo upload)
+        # Test Group 1 (now FIRST in Settings!): Brand & Report Theme (Company name preserves Waveform Analyzer, custom offline color picker, frameless logo upload)
+        first_legend = driver.find_element(By.CSS_SELECTOR, "#settingsModal .settings-group legend").text
+        assert first_legend.startswith("1.") and "Marka" in first_legend, f"Brand & Report Theme must be Group 1 in Settings, got: {first_legend}"
         brand_name_inp = driver.find_element(By.ID, "brandCompanyNameInput")
         brand_name_inp.clear()
         brand_name_inp.send_keys("TestLab Instrumentation")
         time.sleep(0.1)
-        assert driver.find_element(By.ID, "brandTitleText").text == "TestLab Instrumentation", "Company name must appear in topbar when no logo is uploaded"
+        assert driver.find_element(By.ID, "brandCompanyText").text == "TestLab Instrumentation", "Company name must appear in topbar when entered"
+        assert driver.find_element(By.ID, "brandTitleText").text == "Waveform Analyzer", "Program name 'Waveform Analyzer' must NEVER disappear when company name is set"
+        # Open offline HSV/HEX custom color picker popover and apply custom HEX
+        driver.find_element(By.ID, "brandHeaderColorBtn").click()
+        time.sleep(0.1)
+        assert driver.execute_script("return document.getElementById('brandColorPopover').classList.contains('open');"), "Custom color picker popover must open"
+        hex_inp = driver.find_element(By.ID, "brandHeaderColorInput")
+        hex_inp.send_keys(Keys.CONTROL, "a")
+        hex_inp.send_keys("#336699")
+        time.sleep(0.1)
+        assert driver.execute_script("return getComputedStyle(document.documentElement).getPropertyValue('--header-bg').trim().toLowerCase();") == "#336699"
+        driver.find_element(By.ID, "brandColorDoneBtn").click()
+        time.sleep(0.1)
         driver.find_element(By.CSS_SELECTOR, "#brandColorSwatches .color-swatch[data-color='#1e3a8a']").click()
         time.sleep(0.1)
         hdr_bg = driver.execute_script("return getComputedStyle(document.documentElement).getPropertyValue('--header-bg').trim();")
@@ -841,13 +855,26 @@ def run_browser_smoke_tests():
             })();
         """)
         assert prep_info["suggestedName"] == "SAMPLE_NOISY_Teknik_Rapor_TR.pdf" and prep_info["itemCount"] >= 2 and prep_info["textLength"] > 300, f"Printable vector report prep failed: {prep_info}"
+        pr_checks = driver.execute_script("""
+            const root = document.getElementById('printReportRoot');
+            const headings = Array.from(root.querySelectorAll('.pr-sec-title')).map(h => h.textContent);
+            const dynCss = document.getElementById('prDynamicPageStyle')?.textContent || '';
+            const endRule = root.querySelector('.pr-end-rule')?.textContent || '';
+            const stabText = root.querySelector('.pr-stability-table')?.textContent || '';
+            return { headings, dynCss, endRule, stabText };
+        """)
+        assert not any(h[0].isdigit() for h in pr_checks["headings"]), f"PDF section headings must not have 1/2/3 prefixes: {pr_checks['headings']}"
+        assert "Sonuç ve Değerlendirme" in pr_checks["headings"], f"Missing Conclusion & Evaluation heading: {pr_checks['headings']}"
+        assert "Rapor Sonu" in pr_checks["endRule"], f"Missing End of Report divider: {pr_checks['endRule']}"
+        assert "counter(page)" in pr_checks["dynCss"] and "counter(pages)" in pr_checks["dynCss"], f"Missing dynamic @page X / Y counter CSS: {pr_checks['dynCss']}"
+        assert "mm" in pr_checks["stabText"], f"Wiper Equiv. Position must compute mm when stroke is entered: {pr_checks['stabText']}"
         cdp_pdf = driver.execute_cdp_cmd("Page.printToPDF", {
             "printBackground": True,
             "preferCSSPageSize": True,
             "paperWidth": 8.27,
             "paperHeight": 11.69,
-            "marginTop": 0.32,
-            "marginBottom": 0.32,
+            "marginTop": 0.35,
+            "marginBottom": 0.52,
             "marginLeft": 0.35,
             "marginRight": 0.35
         })
@@ -1018,6 +1045,17 @@ def run_prod_html_smoke_test():
             raise AssertionError("Prod HTML did not initialize within timeout.")
 
         assert "Dosya Bekleniyor" in driver.find_element(By.ID, "sourceBadge").text
+        # Opening Report Builder with NO loaded recording and clicking Generate PDF MUST surface an explicit alert (never silent no-op)
+        driver.find_element(By.ID, "exportMenuBtn").click()
+        time.sleep(0.1)
+        driver.find_element(By.ID, "openReportFromMenuBtn").click()
+        time.sleep(0.15)
+        driver.find_element(By.ID, "reportGeneratePdfBtn").click()
+        time.sleep(0.15)
+        empty_rpt_alert = driver.find_element(By.ID, "reportModalAlert")
+        assert empty_rpt_alert.is_displayed() and "kaydı yüklenmedi" in empty_rpt_alert.text, f"Expected explicit empty-recording alert in Report Builder: {empty_rpt_alert.text}"
+        driver.find_element(By.ID, "reportCloseBtn").click()
+        time.sleep(0.1)
         # Clicking 'Aktif Kaydi Kaydet' with no active recording must surface clear error feedback (never silent no-op)
         driver.find_element(By.ID, "openSettingsBtn").click()
         time.sleep(0.15)

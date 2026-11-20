@@ -1104,4 +1104,24 @@ test('Adaptive header theme derives contrasting dark/light palettes and subtle l
   }
 });
 
+// ContextRail: TASK-0016
+// Invariant: Report Channel Stability computes provisional Wiper equiv mm when stroke is entered without manual Vmin/Vmax, and surfaces explicit Stroke-not-set hint otherwise.
+test('Report Channel Stability computes provisional Wiper equiv mm with stroke & explicit Stroke-not-set when omitted', () => {
+  const sNoStroke = createRecordingSession(recNoisy, { productConfig: {} });
+  const rptNoStroke = buildInspectionReportModel(sNoStroke, [], { lang: 'tr' });
+  assert.equal(rptNoStroke.channelStability[0].equivText, 'mm konumuna çevrilmez');
+  assert.ok(
+    rptNoStroke.channelStability[1].equivText.includes('FS') && rptNoStroke.channelStability[1].equivText.includes('strok girilmedi'),
+    `Expected %FS + explicit strok girilmedi note when stroke omitted: ${rptNoStroke.channelStability[1].equivText}`
+  );
+
+  const sWithStroke = createRecordingSession(recNoisy, { productConfig: { strokeMm: 400 } });
+  const rptWithStroke = buildInspectionReportModel(sWithStroke, [], { lang: 'en' });
+  assert.equal(rptWithStroke.channelStability[0].equivText, 'Not converted to mm');
+  assert.ok(
+    rptWithStroke.channelStability[1].equivText.startsWith('~') && rptWithStroke.channelStability[1].equivText.includes('mm'),
+    `Expected provisional ~mm conversion on Wiper when stroke is entered: ${rptWithStroke.channelStability[1].equivText}`
+  );
+});
+
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

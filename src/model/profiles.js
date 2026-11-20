@@ -91,7 +91,7 @@ export function resolveVoltageSpanConfig(productConfig, provisionalRange = null,
 /**
  * Compute %FS and equivalent position fluctuation (mm) ONLY when applicable (Wiper role).
  */
-export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 'wiper', lang = 'tr') {
+export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 'wiper', lang = 'tr', provisionalRange = null) {
   const l = normalizeLang(lang);
   if (channelRole === 'noise' || channelRole === 'reference' || channelRole === 'pulse') {
     return {
@@ -106,7 +106,7 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
   if (!productConfig || !Number.isFinite(deltaMv)) {
     return { pctFs: null, equivMm: null, exceedsTolerance: false, suppressedForRole: false, formattedText: '' };
   }
-  const resolved = resolveVoltageSpanConfig(productConfig, null, l);
+  const resolved = resolveVoltageSpanConfig(productConfig, provisionalRange, l);
   const fsV = resolved.usable ? resolved.vSpanV : Number(productConfig.fullScaleV);
   const strokeMm = Number(productConfig.strokeMm);
   const tolMv = Number(productConfig.toleranceMv);
@@ -118,13 +118,17 @@ export function computeEquivalentPosition(deltaMv, productConfig, channelRole = 
   const pctFs = hasFs ? (deltaMv / (fsV * 1000)) * 100 : null;
   const equivMm = hasFs && hasStroke ? (deltaMv / (fsV * 1000)) * strokeMm : null;
   const exceedsTolerance = hasTol ? deltaMv > tolMv : false;
+  const rawFormatted = formatEquivPositionText({ pctFs, equivMm, exceedsTolerance, tolMv: hasTol ? tolMv : null }, l);
+  const formattedText =
+    rawFormatted && resolved.rangeSource === 'provisional_inferred' ? `~${rawFormatted}` : rawFormatted;
 
   return {
     pctFs,
     equivMm,
     exceedsTolerance,
     suppressedForRole: false,
-    formattedText: formatEquivPositionText({ pctFs, equivMm, exceedsTolerance, tolMv: hasTol ? tolMv : null }, l)
+    isProvisional: resolved.rangeSource === 'provisional_inferred',
+    formattedText
   };
 }
 

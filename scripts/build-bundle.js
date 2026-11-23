@@ -98,6 +98,7 @@ const moduleFiles = [
   'src/export/measurements.js',
   'src/export/annotations.js',
   'src/export/pdf-writer.js',
+  'src/export/photo-crop.js',
   'src/export/evidence-export.js',
   'src/ui/manual-viewer.js',
   'src/ui/viewer.js'

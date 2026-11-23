@@ -18,6 +18,7 @@ import { CHANNEL_ROLES, normalizeChannelRole } from '../analysis/events.js';
 import { computeEquivalentPosition, resolveVoltageSpanConfig } from '../model/profiles.js';
 import { POSITION_RELIABILITY_LABELS } from '../analysis/position.js';
 import { dataUrlToUint8Array, encodeImagesToPdfBytes } from './pdf-writer.js';
+import { normalizeFindingPhoto } from './photo-crop.js';
 import {
   getChannelRoleLabelText,
   getCategoryLabelText,
@@ -609,7 +610,13 @@ export function buildInspectionReportModel(session, reportItems = [], reportOpts
   const roles = session.effectiveRoles.map(normalizeChannelRole);
   const prodSummary = buildProductSummaryStrings(session, lang);
 
-  const items = reportItems.map(it => rehydrateReportItem(session, it, lang));
+  const items = reportItems.map(it => {
+    const rehydrated = rehydrateReportItem(session, it, lang);
+    delete rehydrated._origPhotoObjUrl;
+    delete rehydrated._origPhotoMeta;
+    rehydrated.photo = normalizeFindingPhoto(it && it.photo);
+    return rehydrated;
+  });
 
   const extentBounds = getExtentBounds(session);
   const channelStability = [0, 1].map(c => {
@@ -1527,15 +1534,48 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
         const hl = it.representativeFinding
           ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
           : null;
+        const hasPhoto = Boolean(it.photo && it.photo.dataUrl);
+        const photoColW = hasPhoto ? (it.photo.presetId === '16:9' ? 540 : it.photo.presetId === '1:1' ? 420 : 490) : 0;
+        const plotW = hasPhoto ? CW - photoColW - 18 : CW;
         const zoomImg = await renderDualPlotImage(Plotly, session, it.rangeX, {
           lang,
           lowerMode: opts.lowerMode || 'variation',
           highlight: hl,
+          widthPx: hasPhoto ? 1020 : 1440,
           heightPx: 430
         });
-        pg.ctx.drawImage(zoomImg, M, py, CW, 465);
+        pg.ctx.drawImage(zoomImg, M, py, plotW, 465);
         pg.ctx.strokeStyle = '#ef4444';
-        pg.ctx.strokeRect(M, py, CW, 465);
+        pg.ctx.strokeRect(M, py, plotW, 465);
+        if (hasPhoto) {
+          try {
+            const pImg = await loadImageFromDataUrl(it.photo.dataUrl);
+            const px = M + plotW + 18;
+            pg.ctx.fillStyle = '#f8fafc';
+            pg.ctx.strokeStyle = '#cbd5e1';
+            pg.ctx.fillRect(px, py, photoColW, 465);
+            pg.ctx.strokeRect(px, py, photoColW, 465);
+            const pad = 12;
+            const capSpace = it.photo.caption ? 34 : 0;
+            const availW = photoColW - pad * 2;
+            const availH = 465 - pad * 2 - capSpace;
+            const ratio = pImg.naturalWidth / Math.max(1, pImg.naturalHeight);
+            let dw = availW;
+            let dh = dw / ratio;
+            if (dh > availH) {
+              dh = availH;
+              dw = dh * ratio;
+            }
+            const dx = px + (photoColW - dw) * 0.5;
+            const dy = py + pad + (availH - dh) * 0.5;
+            pg.ctx.drawImage(pImg, dx, dy, dw, dh);
+            if (it.photo.caption) {
+              pg.ctx.fillStyle = '#334155';
+              pg.ctx.font = '15px "Segoe UI", Arial, sans-serif';
+              drawWrappedText(pg.ctx, it.photo.caption, px + pad, py + 465 - 22, availW, 18, 1);
+            }
+          } catch (_) {}
+        }
         py += 475;
 
         const detailH = it.note ? 164 : 136;
@@ -1617,11 +1657,12 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
     const hl = it.representativeFinding
       ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
       : null;
+    const hasPhoto = Boolean(it.photo && it.photo.dataUrl);
     const url = await renderDualPlotDataUrl(Plotly, session, it.rangeX, {
       lang,
       lowerMode,
       highlight: hl,
-      widthPx: 1440,
+      widthPx: hasPhoto ? 1020 : 1440,
       heightPx: 410,
       scale: 2
     });
@@ -1870,6 +1911,27 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
       fImg.alt = `#${idx + 1} ${it.headline}`;
       fPlot.append(fImg);
 
+      let mediaNode = fPlot;
+      if (it.photo && it.photo.dataUrl) {
+        const splitWrap = createEl('div', 'pr-finding-media-split');
+        const presetCls =
+          it.photo.presetId === '16:9'
+            ? ' preset-169'
+            : it.photo.presetId === '1:1'
+              ? ' preset-11'
+              : '';
+        const photoBox = createEl('div', `pr-finding-photo-box${presetCls}`);
+        const photoImg = createEl('img', 'pr-finding-photo-img');
+        photoImg.src = it.photo.dataUrl;
+        photoImg.alt = it.photo.caption || `#${idx + 1} ${isEn ? 'Inspection photo' : 'İnceleme fotoğrafı'}`;
+        photoBox.append(photoImg);
+        if (it.photo.caption) {
+          photoBox.append(createEl('div', 'pr-finding-photo-caption', it.photo.caption));
+        }
+        splitWrap.append(fPlot, photoBox);
+        mediaNode = splitWrap;
+      }
+
       const fDetails = createEl('div', 'pr-finding-details');
       const passTxt =
         it.passCountLabel ||
@@ -1905,7 +1967,7 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
         )
       );
 
-      card.append(fHead, fPlot, fDetails);
+      card.append(fHead, mediaNode, fDetails);
       listWrap.append(card);
     });
     sec5.append(listWrap);

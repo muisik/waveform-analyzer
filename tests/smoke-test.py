@@ -15,6 +15,7 @@ Verifies:
 import base64
 import json
 import pathlib
+import struct
 import subprocess
 import tempfile
 import time
@@ -846,7 +847,58 @@ def run_browser_smoke_tests():
         assert driver.execute_script("return !document.getElementById('reportLangTrBtn') && !document.getElementById('reportLangEnBtn');"), "Secondary report modal language buttons must be removed"
         assert "Teknik İnceleme Raporu" in driver.find_element(By.ID, "reportModalTitle").text
 
-        # Verify selectable vector HTML print report + Chromium Page.printToPDF selectable PDF generation
+        # Per-finding offline Photo Cropper & JPEG Compressor + side-by-side PDF embedding (TASK-0020)
+        def _write_test_png(path_obj, w=1200, h=900):
+            def _chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            rows = bytearray()
+            for y in range(h):
+                rows.append(0)
+                is_bot = y >= h // 2
+                left_px = bytes((37, 99, 235) if not is_bot else (217, 119, 6))
+                right_px = bytes((16, 185, 129) if not is_bot else (220, 38, 38))
+                rows.extend(left_px * (w // 2))
+                rows.extend(right_px * (w - w // 2))
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + _chunk(b"IEND", b"")
+            path_obj.write_bytes(png)
+
+        with tempfile.TemporaryDirectory() as photo_tmp:
+            sample_photo_path = pathlib.Path(photo_tmp) / "contact_macro.png"
+            _write_test_png(sample_photo_path, 1200, 900)
+            driver.find_element(By.CSS_SELECTOR, "#reportItemsList .report-photo-add-btn").click()
+            driver.find_element(By.ID, "reportPhotoFileInput").send_keys(str(sample_photo_path))
+            time.sleep(0.35)
+            assert driver.execute_script("return document.getElementById('photoCropModalBackdrop').classList.contains('open');"), "Crop modal must open after picking photo"
+            assert "960×720" in driver.find_element(By.ID, "photoCropSizeBadge").text, "Default 4:3 preset must target 960x720 px"
+            driver.find_element(By.CSS_SELECTOR, "#photoCropPresetGroup button[data-preset='16:9']").click()
+            time.sleep(0.15)
+            assert "1024×576" in driver.find_element(By.ID, "photoCropSizeBadge").text, "16:9 preset must target 1024x576 px"
+            driver.find_element(By.CSS_SELECTOR, "#photoCropPresetGroup button[data-preset='1:1']").click()
+            time.sleep(0.15)
+            assert "760×760" in driver.find_element(By.ID, "photoCropSizeBadge").text, "1:1 preset must target 760x760 px"
+            driver.find_element(By.CSS_SELECTOR, "#photoCropPresetGroup button[data-preset='4:3']").click()
+            driver.find_element(By.ID, "photoCropZoomInBtn").click()
+            driver.find_element(By.ID, "photoCropRotateBtn").click()
+            Select(driver.find_element(By.ID, "photoCropQualitySelect")).select_by_value("compact")
+            driver.find_element(By.ID, "photoCropCaptionInput").send_keys("Kontak aşınma yüzeyi — 120 mm")
+            time.sleep(0.15)
+            driver.find_element(By.ID, "photoCropApplyBtn").click()
+            time.sleep(0.25)
+            assert driver.execute_script("return !document.getElementById('photoCropModalBackdrop').classList.contains('open');"), "Crop modal must close on Apply"
+            attached_meta = driver.execute_script("""
+                const row = document.querySelector('#reportItemsList .report-item-row');
+                const img = row.querySelector('.report-item-photo-thumb');
+                return {
+                    hasThumb: Boolean(img && img.src.startsWith('data:image/jpeg;base64,')),
+                    metaText: row.querySelector('.report-item-photo-meta')?.textContent || '',
+                    hasEditBtn: Boolean(row.querySelector('.report-photo-edit-btn'))
+                };
+            """)
+            assert attached_meta["hasThumb"] and attached_meta["hasEditBtn"], f"Attached compressed JPEG thumbnail missing: {attached_meta}"
+            assert "4:3" in attached_meta["metaText"] and "960×720" in attached_meta["metaText"] and "Kontak aşınma yüzeyi" in attached_meta["metaText"], f"Attached photo metadata mismatch: {attached_meta}"
+
+        # Verify selectable vector HTML print report + Chromium Page.printToPDF selectable PDF generation (with side-by-side attached photo!)
         prep_info = driver.execute_async_script("""
             const done = arguments[arguments.length - 1];
             (async () => {
@@ -861,8 +913,18 @@ def run_browser_smoke_tests():
             const dynCss = document.getElementById('prDynamicPageStyle')?.textContent || '';
             const endRule = root.querySelector('.pr-end-rule')?.textContent || '';
             const stabText = root.querySelector('.pr-stability-table')?.textContent || '';
-            return { headings, dynCss, endRule, stabText };
+            const photoImg = root.querySelector('.pr-finding-photo-img');
+            const photoCap = root.querySelector('.pr-finding-photo-caption')?.textContent || '';
+            return {
+                headings, dynCss, endRule, stabText,
+                hasSplit: Boolean(root.querySelector('.pr-finding-media-split')),
+                photoW: photoImg ? photoImg.naturalWidth : 0,
+                photoH: photoImg ? photoImg.naturalHeight : 0,
+                photoCap
+            };
         """)
+        assert pr_checks["hasSplit"] and pr_checks["photoW"] == 960 and pr_checks["photoH"] == 720, f"Cropped 4:3 photo must render side-by-side in printable PDF: {pr_checks}"
+        assert "Kontak aşınma yüzeyi" in pr_checks["photoCap"], f"Missing attached photo caption in printable PDF: {pr_checks}"
         assert not any(h[0].isdigit() for h in pr_checks["headings"]), f"PDF section headings must not have 1/2/3 prefixes: {pr_checks['headings']}"
         assert "Sonuç ve Değerlendirme" in pr_checks["headings"], f"Missing Conclusion & Evaluation heading: {pr_checks['headings']}"
         assert "Rapor Sonu" in pr_checks["endRule"], f"Missing End of Report divider: {pr_checks['endRule']}"

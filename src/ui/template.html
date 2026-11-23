@@ -705,6 +705,7 @@
           </div>
         </div>
         <div id="reportItemsList" class="report-items-list"></div>
+        <input id="reportPhotoFileInput" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" style="display:none">
       </div>
 
       <div class="modal-footer">
@@ -712,6 +713,72 @@
         <div class="row">
           <button id="reportGeneratePdfBtn" class="primary" type="button" data-i18n="reportGeneratePdfBtn">📄 PDF Rapor Oluştur</button>
           <button id="reportCloseBtn" type="button" data-i18n="reportCloseBtn">Kapat</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================ -->
+  <!-- BULGU FOTOĞRAF KIRPMA VE SIKIŞTIRMA EDİTÖRÜ (Çevrimdışı)          -->
+  <!-- ================================================================ -->
+  <div id="photoCropModalBackdrop" class="modal-backdrop photo-crop-backdrop" role="presentation" aria-hidden="true">
+    <div id="photoCropModal" class="modal-dialog photo-crop-dialog" role="dialog" aria-modal="true" aria-labelledby="photoCropModalTitle">
+      <div class="modal-header">
+        <strong id="photoCropModalTitle" style="font-size:15px" data-i18n="photoCropModalTitle">✂ Bulgu Fotoğrafı Kırp ve Sıkıştır</strong>
+        <button id="closePhotoCropTopBtn" class="sm" type="button" title="Kapat (ESC)">✕</button>
+      </div>
+
+      <div class="modal-body photo-crop-body">
+        <div class="photo-crop-top-bar">
+          <div id="photoCropPresetGroup" class="photo-crop-presets" role="group" aria-label="En-Boy Oranı">
+            <button type="button" class="photo-crop-preset-btn active" data-preset="4:3" data-i18n="photoPreset43">4:3 Standart</button>
+            <button type="button" class="photo-crop-preset-btn" data-preset="16:9" data-i18n="photoPreset169">16:9 Geniş</button>
+            <button type="button" class="photo-crop-preset-btn" data-preset="1:1" data-i18n="photoPreset11">1:1 Kare</button>
+          </div>
+          <span id="photoCropSizeBadge" class="badge badge-status photo-crop-size-badge">—</span>
+        </div>
+
+        <div class="photo-crop-stage-shell">
+          <div id="photoCropStageWrap" class="photo-crop-stage-wrap">
+            <canvas id="photoCropCanvas" class="photo-crop-canvas" width="480" height="360"></canvas>
+            <div class="photo-crop-grid" aria-hidden="true"></div>
+          </div>
+          <div class="hint photo-crop-stage-hint" data-i18n="photoCropStageHint">Sürükleyerek konumlandırın · Fare tekerleği veya kaydırıcı ile yakınlaştırın</div>
+        </div>
+
+        <div class="photo-crop-controls">
+          <div class="photo-crop-zoom-group">
+            <span class="photo-crop-lbl" data-i18n="photoCropZoomLabel">Yakınlaştırma</span>
+            <button id="photoCropZoomOutBtn" class="sm" type="button" title="Uzaklaştır">−</button>
+            <input id="photoCropZoomSlider" type="range" min="1" max="5" step="0.05" value="1">
+            <button id="photoCropZoomInBtn" class="sm" type="button" title="Yakınlaştır">+</button>
+            <span id="photoCropZoomVal" class="badge badge-muted">1.00×</span>
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button id="photoCropRotateBtn" class="sm" type="button" data-i18n="photoCropRotateBtn">↻ 90° Döndür</button>
+            <button id="photoCropResetBtn" class="sm" type="button" data-i18n="photoCropResetBtn">↺ Sıfırla</button>
+            <label class="photo-crop-quality-wrap">
+              <span data-i18n="photoCropQualityLabel">Sıkıştırma:</span>
+              <select id="photoCropQualitySelect" class="sm">
+                <option value="high">Yüksek (≤260 KB)</option>
+                <option value="balanced" selected>Dengeli (≤150 KB)</option>
+                <option value="compact">Küçük (≤85 KB)</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <label class="photo-crop-caption-field">
+          <span data-i18n="photoCropCaptionLabel">Fotoğraf Alt Yazısı (Opsiyonel)</span>
+          <input id="photoCropCaptionInput" type="text" maxlength="140" data-i18n-placeholder="photoCropCaptionPlaceholder" placeholder="Örn: 120 mm bölgesinde temas yüzeyi aşınması">
+        </label>
+      </div>
+
+      <div class="modal-footer">
+        <button id="photoCropPickOtherBtn" class="sm" type="button" data-i18n="photoCropPickOtherBtn">📂 Başka Fotoğraf Seç</button>
+        <div class="row">
+          <button id="photoCropApplyBtn" class="primary" type="button" data-i18n="photoCropApplyBtn">✓ Kırp ve Bulguya Ekle</button>
+          <button id="photoCropCancelBtn" type="button" data-i18n="photoCropCancelBtn">İptal</button>
         </div>
       </div>
     </div>

@@ -48,6 +48,12 @@ import {
   renderPrintableReportInto,
   triggerBlobDownload
 } from '../export/evidence-export.js';
+import {
+  getPhotoCropPreset,
+  formatPhotoByteSize,
+  renderCroppedPhotoToCanvas,
+  exportCompressedCroppedPhoto
+} from '../export/photo-crop.js';
 import { initHelpManualController } from './manual-viewer.js';
 import {
   UI_I18N,
@@ -427,6 +433,7 @@ function applyStaticUiTranslations(lang) {
   if ($('refProfileStrokeInput')) $('refProfileStrokeInput').placeholder = l === 'en' ? 'mm (Required)' : 'mm (Zorunlu)';
   if ($('closeSettingsTopBtn')) $('closeSettingsTopBtn').title = l === 'en' ? 'Close settings (ESC)' : 'Ayarları kapat (ESC)';
   if ($('closeReportTopBtn')) $('closeReportTopBtn').title = l === 'en' ? 'Close (ESC)' : 'Kapat (ESC)';
+  if ($('closePhotoCropTopBtn')) $('closePhotoCropTopBtn').title = l === 'en' ? 'Close (ESC)' : 'Kapat (ESC)';
 
   if ($('markNoteInput')) {
     const noteVal = $('markNoteInput').value;
@@ -447,6 +454,7 @@ function applyStaticUiTranslations(lang) {
     syncSelectOptions('markVerdict', tr.options.markVerdict);
     syncSelectOptions('candCardVerdictSelect', tr.options.markVerdict);
     syncSelectOptions('reportAssessmentSelect', tr.options.reportAssessmentSelect);
+    syncSelectOptions('photoCropQualitySelect', tr.options.photoCropQuality);
   }
 
   const demoSel = $('demo');
@@ -4228,6 +4236,13 @@ async function loadRecording(recording) {
   y2range = null;
   strokeClusterFilterIds = null;
   activeSpatialGroupId = null;
+  if (Array.isArray(reportItems)) {
+    for (const ri of reportItems) {
+      if (ri && ri._origPhotoObjUrl) {
+        try { URL.revokeObjectURL(ri._origPhotoObjUrl); } catch (_) {}
+      }
+    }
+  }
   reportItems = [];
   findingAnnotations.clear();
   expandedDetailIds.clear();
@@ -5751,6 +5766,345 @@ export async function initApp() {
     }
   };
 
+  // Interactive Offline Finding Photo Crop & Compress Editor (TASK-0020)
+  const photoCropBackdrop = $('photoCropModalBackdrop');
+  const photoCropCanvas = $('photoCropCanvas');
+  const photoFileInput = $('reportPhotoFileInput');
+  let photoPickTargetIdx = -1;
+  let cropSession = null; // { itemIdx, img, objUrl, ownsObjUrl, fileName, originalByteLength, presetId, zoom, panX, panY, rotationDeg, compressionMode, lastRect, sizeTimer }
+
+  const revokeItemOrigPhotoUrl = item => {
+    if (item && item._origPhotoObjUrl) {
+      try { URL.revokeObjectURL(item._origPhotoObjUrl); } catch (_) {}
+      delete item._origPhotoObjUrl;
+      delete item._origPhotoMeta;
+    }
+  };
+
+  const getCropStageDims = presetId => {
+    if (presetId === '16:9') return { w: 496, h: 279 };
+    if (presetId === '1:1') return { w: 336, h: 336 };
+    return { w: 448, h: 336 }; // 4:3 default
+  };
+
+  const updatePhotoCropSizeBadge = () => {
+    if (!cropSession || !$('photoCropSizeBadge')) return;
+    try {
+      const res = exportCompressedCroppedPhoto(cropSession.img, cropSession.presetId, {
+        zoom: cropSession.zoom,
+        panX: cropSession.panX,
+        panY: cropSession.panY,
+        rotationDeg: cropSession.rotationDeg,
+        compressionMode: cropSession.compressionMode,
+        originalByteLength: cropSession.originalByteLength
+      });
+      const outSz = formatPhotoByteSize(res.byteLength);
+      if (cropSession.originalByteLength && cropSession.originalByteLength > res.byteLength) {
+        const origSz = formatPhotoByteSize(cropSession.originalByteLength);
+        const savedPct = Math.max(0, Math.round((1 - res.byteLength / cropSession.originalByteLength) * 100));
+        $('photoCropSizeBadge').textContent =
+          `${res.width}×${res.height} px · ${origSz} → ~${outSz}` +
+          (savedPct >= 5 ? (appLang === 'en' ? ` (-${savedPct}%)` : ` (-%${savedPct})`) : '');
+      } else {
+        $('photoCropSizeBadge').textContent = `${res.width}×${res.height} px · ~${outSz}`;
+      }
+    } catch (_) {
+      const p = getPhotoCropPreset(cropSession.presetId);
+      $('photoCropSizeBadge').textContent = `${p.outWidth}×${p.outHeight} px`;
+    }
+  };
+
+  const schedulePhotoCropSizeBadge = () => {
+    if (!cropSession) return;
+    if (cropSession.sizeTimer) clearTimeout(cropSession.sizeTimer);
+    cropSession.sizeTimer = setTimeout(() => {
+      if (cropSession) {
+        cropSession.sizeTimer = null;
+        updatePhotoCropSizeBadge();
+      }
+    }, 120);
+  };
+
+  const renderPhotoCropStage = ({ immediateSize = false } = {}) => {
+    if (!cropSession || !photoCropCanvas) return;
+    const dims = getCropStageDims(cropSession.presetId);
+    photoCropCanvas.style.width = `${dims.w}px`;
+    photoCropCanvas.style.height = `${dims.h}px`;
+    cropSession.lastRect = renderCroppedPhotoToCanvas(cropSession.img, photoCropCanvas, cropSession.presetId, {
+      zoom: cropSession.zoom,
+      panX: cropSession.panX,
+      panY: cropSession.panY,
+      rotationDeg: cropSession.rotationDeg,
+      previewWidth: dims.w,
+      previewHeight: dims.h
+    });
+    if ($('photoCropZoomSlider')) $('photoCropZoomSlider').value = String(cropSession.zoom.toFixed(2));
+    if ($('photoCropZoomVal')) $('photoCropZoomVal').textContent = `${cropSession.zoom.toFixed(2)}×`;
+    if ($('photoCropQualitySelect')) $('photoCropQualitySelect').value = cropSession.compressionMode;
+    document.querySelectorAll('#photoCropPresetGroup .photo-crop-preset-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.preset === cropSession.presetId);
+    });
+    if (immediateSize) updatePhotoCropSizeBadge();
+    else schedulePhotoCropSizeBadge();
+  };
+
+  const closePhotoCropModal = ({ keepOrigUrl = false } = {}) => {
+    if (cropSession) {
+      if (cropSession.sizeTimer) clearTimeout(cropSession.sizeTimer);
+      if (!keepOrigUrl && cropSession.ownsObjUrl && cropSession.objUrl) {
+        try { URL.revokeObjectURL(cropSession.objUrl); } catch (_) {}
+      }
+      cropSession = null;
+    }
+    if (photoCropBackdrop) {
+      photoCropBackdrop.classList.remove('open');
+      photoCropBackdrop.setAttribute('aria-hidden', 'true');
+    }
+  };
+
+  const openPhotoCropperWithSource = (itemIdx, srcOpts) => {
+    const rawRef = reportItems[itemIdx];
+    if (!rawRef || !photoCropBackdrop) return;
+    const img = new Image();
+    img.onload = () => {
+      closePhotoCropModal({ keepOrigUrl: true });
+      const prevMeta = srcOpts.reuseMeta || {};
+      cropSession = {
+        itemIdx,
+        img,
+        objUrl: srcOpts.objUrl || null,
+        ownsObjUrl: Boolean(srcOpts.ownsObjUrl),
+        fileName: srcOpts.fileName || prevMeta.fileName || '',
+        originalByteLength: srcOpts.originalByteLength || prevMeta.originalByteLength || 0,
+        presetId: prevMeta.presetId || '4:3',
+        zoom: Number.isFinite(Number(prevMeta.zoom)) ? Number(prevMeta.zoom) : 1,
+        panX: Number.isFinite(Number(prevMeta.panX)) ? Number(prevMeta.panX) : 0,
+        panY: Number.isFinite(Number(prevMeta.panY)) ? Number(prevMeta.panY) : 0,
+        rotationDeg: Number.isFinite(Number(prevMeta.rotationDeg)) ? Number(prevMeta.rotationDeg) : 0,
+        compressionMode: prevMeta.compressionMode || 'balanced',
+        lastRect: null,
+        sizeTimer: null
+      };
+      if ($('photoCropCaptionInput')) {
+        $('photoCropCaptionInput').value = prevMeta.caption !== undefined ? prevMeta.caption : (rawRef.photo?.caption || '');
+      }
+      renderPhotoCropStage({ immediateSize: true });
+      photoCropBackdrop.classList.add('open');
+      photoCropBackdrop.setAttribute('aria-hidden', 'false');
+    };
+    img.onerror = () => {
+      if (srcOpts.ownsObjUrl && srcOpts.objUrl) {
+        try { URL.revokeObjectURL(srcOpts.objUrl); } catch (_) {}
+      }
+      setReportModalAlert(
+        appLang === 'en'
+          ? 'Could not decode selected image. Please choose a valid JPG, PNG, WebP, or BMP photo.'
+          : 'Seçilen görsel okunamadı. Lütfen geçerli bir JPG, PNG, WebP veya BMP fotoğraf seçin.'
+      );
+    };
+    img.src = srcOpts.imageSrc;
+  };
+
+  const triggerPhotoPickerForItem = itemIdx => {
+    photoPickTargetIdx = itemIdx;
+    if (photoFileInput) {
+      photoFileInput.value = '';
+      photoFileInput.click();
+    }
+  };
+
+  if (photoFileInput) {
+    photoFileInput.onchange = () => {
+      const f = photoFileInput.files && photoFileInput.files[0];
+      photoFileInput.value = '';
+      if (!f || photoPickTargetIdx < 0 || !reportItems[photoPickTargetIdx]) return;
+      if (f.size > 25 * 1024 * 1024) {
+        setReportModalAlert(
+          appLang === 'en'
+            ? 'Selected image exceeds 25 MB limit.'
+            : 'Seçilen fotoğraf 25 MB sınırını aşıyor.'
+        );
+        return;
+      }
+      setReportModalAlert('');
+      const objUrl = URL.createObjectURL(f);
+      const prevPhoto = reportItems[photoPickTargetIdx].photo;
+      openPhotoCropperWithSource(photoPickTargetIdx, {
+        imageSrc: objUrl,
+        objUrl,
+        ownsObjUrl: true,
+        fileName: f.name,
+        originalByteLength: f.size,
+        reuseMeta: {
+          presetId: prevPhoto?.presetId || '4:3',
+          compressionMode: prevPhoto?.compressionMode || 'balanced',
+          caption: prevPhoto?.caption || ''
+        }
+      });
+    };
+  }
+
+  // Interactive drag-to-pan + wheel zoom inside the Crop Stage
+  if (photoCropCanvas) {
+    let cropDrag = null;
+    photoCropCanvas.addEventListener('mousedown', e => {
+      if (!cropSession || e.button !== 0) return;
+      e.preventDefault();
+      cropDrag = {
+        startX: e.clientX,
+        startY: e.clientY,
+        startPanX: cropSession.panX,
+        startPanY: cropSession.panY
+      };
+      photoCropCanvas.classList.add('is-dragging');
+    });
+    window.addEventListener('mousemove', e => {
+      if (!cropDrag || !cropSession || !cropSession.lastRect) return;
+      const r = cropSession.lastRect;
+      const cRect = photoCropCanvas.getBoundingClientRect();
+      const dxPx = e.clientX - cropDrag.startX;
+      const dyPx = e.clientY - cropDrag.startY;
+      // Moving mouse right pulls image right -> source crop window moves left (negative sx)
+      const dxSrc = -(dxPx / Math.max(1, cRect.width)) * r.sw;
+      const dySrc = -(dyPx / Math.max(1, cRect.height)) * r.sh;
+      if (r.maxTravelX > 1e-3) {
+        cropSession.panX = Math.max(-1, Math.min(1, cropDrag.startPanX + dxSrc / (r.maxTravelX * 0.5)));
+      }
+      if (r.maxTravelY > 1e-3) {
+        cropSession.panY = Math.max(-1, Math.min(1, cropDrag.startPanY + dySrc / (r.maxTravelY * 0.5)));
+      }
+      renderPhotoCropStage({ immediateSize: false });
+    });
+    window.addEventListener('mouseup', () => {
+      if (cropDrag) {
+        cropDrag = null;
+        photoCropCanvas.classList.remove('is-dragging');
+      }
+    });
+    photoCropCanvas.addEventListener(
+      'wheel',
+      e => {
+        if (!cropSession) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+        cropSession.zoom = Math.max(1, Math.min(5, Number((cropSession.zoom + delta).toFixed(2))));
+        renderPhotoCropStage({ immediateSize: false });
+      },
+      { passive: false }
+    );
+  }
+
+  document.querySelectorAll('#photoCropPresetGroup .photo-crop-preset-btn').forEach(btn => {
+    btn.onclick = () => {
+      if (!cropSession) return;
+      cropSession.presetId = btn.dataset.preset || '4:3';
+      renderPhotoCropStage({ immediateSize: true });
+    };
+  });
+  if ($('photoCropZoomSlider')) {
+    $('photoCropZoomSlider').oninput = () => {
+      if (!cropSession) return;
+      cropSession.zoom = Math.max(1, Math.min(5, Number($('photoCropZoomSlider').value) || 1));
+      renderPhotoCropStage({ immediateSize: false });
+    };
+  }
+  if ($('photoCropZoomInBtn')) {
+    $('photoCropZoomInBtn').onclick = () => {
+      if (!cropSession) return;
+      cropSession.zoom = Math.max(1, Math.min(5, Number((cropSession.zoom + 0.25).toFixed(2))));
+      renderPhotoCropStage({ immediateSize: true });
+    };
+  }
+  if ($('photoCropZoomOutBtn')) {
+    $('photoCropZoomOutBtn').onclick = () => {
+      if (!cropSession) return;
+      cropSession.zoom = Math.max(1, Math.min(5, Number((cropSession.zoom - 0.25).toFixed(2))));
+      renderPhotoCropStage({ immediateSize: true });
+    };
+  }
+  if ($('photoCropRotateBtn')) {
+    $('photoCropRotateBtn').onclick = () => {
+      if (!cropSession) return;
+      cropSession.rotationDeg = (cropSession.rotationDeg + 90) % 360;
+      cropSession.panX = 0;
+      cropSession.panY = 0;
+      renderPhotoCropStage({ immediateSize: true });
+    };
+  }
+  if ($('photoCropResetBtn')) {
+    $('photoCropResetBtn').onclick = () => {
+      if (!cropSession) return;
+      cropSession.zoom = 1;
+      cropSession.panX = 0;
+      cropSession.panY = 0;
+      cropSession.rotationDeg = 0;
+      renderPhotoCropStage({ immediateSize: true });
+    };
+  }
+  if ($('photoCropQualitySelect')) {
+    $('photoCropQualitySelect').onchange = () => {
+      if (!cropSession) return;
+      cropSession.compressionMode = $('photoCropQualitySelect').value || 'balanced';
+      renderPhotoCropStage({ immediateSize: true });
+    };
+  }
+  if ($('photoCropPickOtherBtn')) {
+    $('photoCropPickOtherBtn').onclick = () => {
+      if (!cropSession) return;
+      triggerPhotoPickerForItem(cropSession.itemIdx);
+    };
+  }
+  if ($('photoCropApplyBtn')) {
+    $('photoCropApplyBtn').onclick = () => {
+      if (!cropSession) return;
+      const targetItem = reportItems[cropSession.itemIdx];
+      if (!targetItem) {
+        closePhotoCropModal();
+        return;
+      }
+      const caption = $('photoCropCaptionInput') ? $('photoCropCaptionInput').value.trim() : '';
+      const compressed = exportCompressedCroppedPhoto(cropSession.img, cropSession.presetId, {
+        zoom: cropSession.zoom,
+        panX: cropSession.panX,
+        panY: cropSession.panY,
+        rotationDeg: cropSession.rotationDeg,
+        compressionMode: cropSession.compressionMode,
+        originalByteLength: cropSession.originalByteLength,
+        caption,
+        fileName: cropSession.fileName
+      });
+      if (compressed) {
+        if (cropSession.ownsObjUrl && cropSession.objUrl) {
+          if (targetItem._origPhotoObjUrl && targetItem._origPhotoObjUrl !== cropSession.objUrl) {
+            try { URL.revokeObjectURL(targetItem._origPhotoObjUrl); } catch (_) {}
+          }
+          targetItem._origPhotoObjUrl = cropSession.objUrl;
+        }
+        targetItem._origPhotoMeta = {
+          fileName: cropSession.fileName,
+          originalByteLength: cropSession.originalByteLength,
+          presetId: cropSession.presetId,
+          zoom: cropSession.zoom,
+          panX: cropSession.panX,
+          panY: cropSession.panY,
+          rotationDeg: cropSession.rotationDeg,
+          compressionMode: cropSession.compressionMode,
+          caption
+        };
+        targetItem.photo = compressed;
+      }
+      closePhotoCropModal({ keepOrigUrl: true });
+      renderReportModalContent();
+    };
+  }
+  if ($('photoCropCancelBtn')) $('photoCropCancelBtn').onclick = () => closePhotoCropModal();
+  if ($('closePhotoCropTopBtn')) $('closePhotoCropTopBtn').onclick = () => closePhotoCropModal();
+  if (photoCropBackdrop) {
+    photoCropBackdrop.onclick = e => {
+      if (e.target === photoCropBackdrop) closePhotoCropModal();
+    };
+  }
+
   const renderReportModalContent = () => {
     const isEn = appLang === 'en';
     $('reportModalTitle').textContent = isEn
@@ -5813,6 +6167,7 @@ export async function initApp() {
         rm.className = 'sm';
         rm.textContent = isEn ? 'Remove' : 'Kaldır';
         rm.onclick = () => {
+          revokeItemOrigPhotoUrl(reportItems[idx]);
           reportItems.splice(idx, 1);
           updateReportQueueButtons();
           if (selectedCandidate) showCandidateCard(selectedCandidate);
@@ -5838,7 +6193,89 @@ export async function initApp() {
           rawRef.note = noteInp.value;
         };
 
-        card.append(top, sub, noteInp);
+        // Per-finding optional photo attachment & preset cropper strip
+        const photoBar = document.createElement('div');
+        photoBar.className = 'report-item-photo-bar';
+        if (rawRef.photo && rawRef.photo.dataUrl) {
+          const prevWrap = document.createElement('div');
+          prevWrap.className = 'report-item-photo-preview';
+          const thumb = document.createElement('img');
+          thumb.className = 'report-item-photo-thumb';
+          thumb.src = rawRef.photo.dataUrl;
+          thumb.alt = rawRef.photo.caption || rawRef.photo.fileName || 'Finding photo';
+          const pMeta = document.createElement('div');
+          pMeta.className = 'report-item-photo-meta';
+          const szLine = document.createElement('span');
+          szLine.textContent = `${rawRef.photo.presetId} · ${rawRef.photo.width}×${rawRef.photo.height} · ${formatPhotoByteSize(rawRef.photo.byteLength)}`;
+          pMeta.append(szLine);
+          if (rawRef.photo.caption) {
+            const capEl = document.createElement('span');
+            capEl.className = 'photo-cap';
+            capEl.textContent = rawRef.photo.caption;
+            capEl.title = rawRef.photo.caption;
+            pMeta.append(capEl);
+          }
+          prevWrap.append(thumb, pMeta);
+
+          const pBtns = document.createElement('div');
+          pBtns.className = 'row';
+          pBtns.style.gap = '4px';
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'sm report-photo-edit-btn';
+          editBtn.textContent = isEn ? '✂ Crop' : '✂ Düzenle';
+          editBtn.onclick = () => {
+            const srcUrl = rawRef._origPhotoObjUrl || rawRef.photo.dataUrl;
+            openPhotoCropperWithSource(idx, {
+              imageSrc: srcUrl,
+              objUrl: rawRef._origPhotoObjUrl || null,
+              ownsObjUrl: false,
+              fileName: rawRef._origPhotoMeta?.fileName || rawRef.photo.fileName || '',
+              originalByteLength: rawRef._origPhotoMeta?.originalByteLength || rawRef.photo.originalByteLength || rawRef.photo.byteLength,
+              reuseMeta: rawRef._origPhotoMeta || {
+                presetId: rawRef.photo.presetId,
+                compressionMode: rawRef.photo.compressionMode,
+                caption: rawRef.photo.caption
+              }
+            });
+          };
+
+          const repBtn = document.createElement('button');
+          repBtn.type = 'button';
+          repBtn.className = 'sm report-photo-replace-btn';
+          repBtn.textContent = isEn ? '🔄 Replace' : '🔄 Değiştir';
+          repBtn.onclick = () => triggerPhotoPickerForItem(idx);
+
+          const delPhotoBtn = document.createElement('button');
+          delPhotoBtn.type = 'button';
+          delPhotoBtn.className = 'sm report-photo-remove-btn';
+          delPhotoBtn.textContent = '✕';
+          delPhotoBtn.title = isEn ? 'Remove attached photo' : 'Ekli fotoğrafı kaldır';
+          delPhotoBtn.onclick = () => {
+            revokeItemOrigPhotoUrl(rawRef);
+            delete rawRef.photo;
+            renderReportModalContent();
+          };
+
+          pBtns.append(editBtn, repBtn, delPhotoBtn);
+          photoBar.append(prevWrap, pBtns);
+        } else {
+          const addPhotoBtn = document.createElement('button');
+          addPhotoBtn.type = 'button';
+          addPhotoBtn.className = 'sm report-photo-add-btn';
+          addPhotoBtn.textContent = isEn ? '📷 Attach Photo' : '📷 Fotoğraf Ekle';
+          addPhotoBtn.onclick = () => triggerPhotoPickerForItem(idx);
+          const pHint = document.createElement('span');
+          pHint.className = 'hint';
+          pHint.style.margin = '0';
+          pHint.textContent = isEn
+            ? 'Optional (auto preset crop & JPEG compression)'
+            : 'İsteğe bağlı (öntanımlı oran kırpma & sıkıştırma)';
+          photoBar.append(addPhotoBtn, pHint);
+        }
+
+        card.append(top, sub, noteInp, photoBar);
         listEl.append(card);
       });
     }
@@ -5890,7 +6327,14 @@ export async function initApp() {
     renderReportModalContent();
   };
   $('reportClearItemsBtn').onclick = () => {
-    reportItems = [];
+    if (Array.isArray(reportItems)) {
+    for (const ri of reportItems) {
+      if (ri && ri._origPhotoObjUrl) {
+        try { URL.revokeObjectURL(ri._origPhotoObjUrl); } catch (_) {}
+      }
+    }
+  }
+  reportItems = [];
     if (selectedCandidate) showCandidateCard(selectedCandidate);
     renderReportModalContent();
   };
@@ -6064,6 +6508,10 @@ export async function initApp() {
   document.addEventListener('keydown', async e => {
     if (e.key === 'Escape' && exportPopover.classList.contains('open')) {
       closeExportPopover();
+      return;
+    }
+    if (e.key === 'Escape' && photoCropBackdrop && photoCropBackdrop.classList.contains('open')) {
+      closePhotoCropModal();
       return;
     }
     if (e.key === 'Escape' && reportBackdrop.classList.contains('open')) {

@@ -34,7 +34,7 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
   - Non-verdict engineering policy: software never issues automated pass/fail decisions, never converts DC / Noise Monitor or Pulse Encoder voltage to `mm`, and leaves unmeasured stroke spans gray.
 - **Adaptive Dark/Light Brand Theme & Selectable Vector A4 PDF Reports:**
   - **Settings → 1. Brand & Report Theme:** Configure optional Company Name (always paired alongside `Waveform Analyzer`), frameless PNG/SVG logo (with height slider, companion name option for square/round logos, automatic subtle thin alpha-following outer contour so same-color logos stay visible, and optional contrast backing), and Dark/Light Header & Report Theme color via built-in offline HSV/HEX/EyeDropper + WinForms ColorDialog picker with WCAG automatic text/control contrast.
-  - **Auto-Fill Report Builder:** Automatically populates prioritized findings, reference deviations, and manual marks for review/editing, then generates paginated continuous-flow **selectable/copyable UTF-8 vector A4 PDFs** (`Page X / Y`) natively via WebView2 `PrintToPdfAsync` (desktop EXE) or `window.print()` (browser).
+  - **Auto-Fill Report Builder & Offline Finding Photo Cropper:** Automatically populates prioritized findings, reference deviations, and manual marks for review/editing; lets technicians attach optional physical inspection photos per finding with a built-in offline pan/zoom/rotate cropper locked to layout-safe aspect presets (`4:3`, `16:9`, `1:1`) and automatic JPEG size compression (`≤85–260 KB`), embedding photos side-by-side beside zoomed waveform plots in paginated continuous-flow **selectable/copyable UTF-8 vector A4 PDFs** (`Page X / Y`) via WebView2 `PrintToPdfAsync` (desktop EXE) or `window.print()` (browser).
 - **Full Bilingual TR / EN Support:** Topbar Globe+Flag switcher updates all tabs, axes, findings, reports, and the integrated offline User Manual (`docs/manual/`) live without resetting viewport zoom.
 
 ## What It Does & What It Cannot Do (Scope & Boundaries)
@@ -63,7 +63,7 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
 ### Commands
 
 ```bash
-# Canonical verification (35 unit/regression/pulse/reference/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
+# Canonical verification (36 unit/regression/pulse/reference/photo-crop/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
 node scripts/verify.mjs
 
 # Build full offline HTML & single-file desktop EXE (with synthetic sample fixtures)

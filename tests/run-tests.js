@@ -45,6 +45,13 @@ import {
   buildSpatialFindingGroups
 } from '../src/analysis/position.js';
 import { encodeImagesToPdfBytes } from '../src/export/pdf-writer.js';
+import {
+  PHOTO_CROP_PRESETS,
+  computeCropSourceRect,
+  estimateDataUrlByteLength,
+  formatPhotoByteSize,
+  normalizeFindingPhoto
+} from '../src/export/photo-crop.js';
 import { buildEvidenceModel, buildInspectionReportModel, computeHeaderTheme } from '../src/export/evidence-export.js';
 import { exportMeasurementsCSV } from '../src/export/measurements.js';
 import { getChannelRoleLabelText, getLowerModeMeta } from '../src/i18n/translations.js';
@@ -1295,6 +1302,70 @@ test('Pulse Encoder healthy reference profiles: stroke-free save, pure-math Laye
   delete legacyRaw.profileKind;
   const normLegacy = normalizeStoredReferenceProfile(legacyRaw);
   assert.ok(normLegacy && normLegacy.profileKind === REFERENCE_KINDS.ANALOG && normLegacy.strokeMm === 400);
+});
+
+// ContextRail: TASK-0020
+// Invariant: Finding photo crop math locks strictly to predefined layout-safe presets, clamps pan/zoom inside rotated bounds, and report builder sanitizes photo attachments.
+test('Finding photo preset crop geometry, rotation clamping, byte formatting & report photo sanitization', () => {
+  assert.equal(PHOTO_CROP_PRESETS.length, 3);
+  for (const preset of PHOTO_CROP_PRESETS) {
+    // Wide 4000x3000 & tall portrait 1080x1920 across all 4 rotations and extreme out-of-range pan/zoom
+    for (const [nw, nh] of [[4000, 3000], [1080, 1920], [1200, 1200]]) {
+      for (const rot of [0, 90, 180, 270]) {
+        for (const [zoom, panX, panY] of [[1, 0, 0], [2.5, -1, 1], [0.2, 5, -5], [9, -2, 2]]) {
+          const r = computeCropSourceRect(nw, nh, preset.id, { zoom, panX, panY, rotationDeg: rot });
+          assert.ok(Math.abs(r.sw / r.sh - preset.ratio) < 1e-6, `Ratio mismatch for ${preset.id}: ${r.sw / r.sh}`);
+          assert.ok(r.sx >= -1e-6 && r.sy >= -1e-6, `Negative crop origin: ${JSON.stringify(r)}`);
+          assert.ok(r.sx + r.sw <= r.effW + 1e-5 && r.sy + r.sh <= r.effH + 1e-5, `Crop exceeded bounds: ${JSON.stringify(r)}`);
+          assert.ok(r.zoom >= 1 && r.zoom <= 5);
+          if (rot === 90 || rot === 270) {
+            assert.equal(r.effW, nh);
+            assert.equal(r.effH, nw);
+          } else {
+            assert.equal(r.effW, nw);
+            assert.equal(r.effH, nh);
+          }
+        }
+      }
+    }
+  }
+
+  // Validation rejects non-raster/script data URLs and preserves valid JPEG data URLs + captions
+  assert.equal(normalizeFindingPhoto({ dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }), null);
+  assert.equal(normalizeFindingPhoto({ dataUrl: 'javascript:alert(1)' }), null);
+  const fakeJpeg = 'data:image/jpeg;base64,' + Buffer.alloc(4096, 0xaa).toString('base64');
+  assert.equal(estimateDataUrlByteLength(fakeJpeg), 4096);
+  assert.equal(formatPhotoByteSize(4096), '4 KB');
+  const norm = normalizeFindingPhoto({
+    dataUrl: fakeJpeg,
+    presetId: '16:9',
+    caption: '  Worn track photo  ',
+    compressionMode: 'compact'
+  });
+  assert.ok(norm && norm.presetId === '16:9' && norm.width === 1024 && norm.height === 576 && norm.byteLength === 4096);
+  assert.equal(norm.caption, 'Worn track photo');
+
+  // Report model preserves sanitized photo and strips temporary object-URL handles
+  const sRpt = createRecordingSession(recNoisy, { productConfig: { strokeMm: 400 } });
+  const rpt = buildInspectionReportModel(
+    sRpt,
+    [
+      {
+        kind: 'manual',
+        startX: 1.0,
+        endX: 2.0,
+        note: 'Inspect contact',
+        photo: norm,
+        _origPhotoObjUrl: 'blob:internal-temp',
+        _origPhotoMeta: { zoom: 2 }
+      }
+    ],
+    { lang: 'tr' }
+  );
+  assert.equal(rpt.items.length, 1);
+  assert.ok(rpt.items[0].photo && rpt.items[0].photo.dataUrl === fakeJpeg && rpt.items[0].photo.presetId === '16:9');
+  assert.equal(rpt.items[0]._origPhotoObjUrl, undefined);
+  assert.equal(rpt.items[0]._origPhotoMeta, undefined);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

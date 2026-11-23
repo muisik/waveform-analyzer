@@ -1082,7 +1082,7 @@ export const UI_I18N = Object.freeze({
     reportFooterDisclaimer: 'Yazılım otomatik sağlam/arızalı kararı vermez. Kanal rolü veya kalibrasyon güncellenirse rapor değerleri otomatik yenilenir.',
     reportGeneratePdfBtn: '📄 PDF Rapor Oluştur',
     reportCloseBtn: 'Kapat',
-    photoCropModalTitle: '✂ Bulgu Fotoğrafı Kırp ve Sıkıştır',
+    photoCropModalTitle: '✂ Bulgu Fotoğrafını Kırp',
     photoPreset43: '4:3 Standart',
     photoPreset169: '16:9 Geniş',
     photoPreset11: '1:1 Kare',
@@ -1090,11 +1090,10 @@ export const UI_I18N = Object.freeze({
     photoCropZoomLabel: 'Yakınlaştırma',
     photoCropRotateBtn: '↻ 90° Döndür',
     photoCropResetBtn: '↺ Sıfırla',
-    photoCropQualityLabel: 'Sıkıştırma:',
     photoCropCaptionLabel: 'Fotoğraf Alt Yazısı (Opsiyonel)',
     photoCropCaptionPlaceholder: 'Örn: 120 mm bölgesinde temas yüzeyi aşınması',
     photoCropPickOtherBtn: '📂 Başka Fotoğraf Seç',
-    photoCropApplyBtn: '✓ Kırp ve Bulguya Ekle',
+    photoCropApplyBtn: '✓ Tamam',
     photoCropCancelBtn: 'İptal',
 
     // Options
@@ -1161,11 +1160,6 @@ export const UI_I18N = Object.freeze({
         suitable: 'Uygun',
         not_suitable: 'Uygun değil',
         further_inspection: 'Ek inceleme gerekli'
-      },
-      photoCropQuality: {
-        high: 'Yüksek (≤260 KB)',
-        balanced: 'Dengeli (≤150 KB)',
-        compact: 'Küçük (≤85 KB)'
       }
     }
   },
@@ -1382,7 +1376,7 @@ export const UI_I18N = Object.freeze({
     reportFooterDisclaimer: 'Software does not auto-judge pass/fail. Values refresh automatically if channel roles or calibration change.',
     reportGeneratePdfBtn: '📄 Generate PDF Report',
     reportCloseBtn: 'Close',
-    photoCropModalTitle: '✂ Crop & Compress Finding Photo',
+    photoCropModalTitle: '✂ Crop Finding Photo',
     photoPreset43: '4:3 Standard',
     photoPreset169: '16:9 Wide',
     photoPreset11: '1:1 Square',
@@ -1390,11 +1384,10 @@ export const UI_I18N = Object.freeze({
     photoCropZoomLabel: 'Zoom',
     photoCropRotateBtn: '↻ Rotate 90°',
     photoCropResetBtn: '↺ Reset',
-    photoCropQualityLabel: 'Compression:',
     photoCropCaptionLabel: 'Photo Caption (Optional)',
     photoCropCaptionPlaceholder: 'e.g., Worn wiper contact surface near 120 mm',
     photoCropPickOtherBtn: '📂 Choose Different Photo',
-    photoCropApplyBtn: '✓ Crop & Attach to Finding',
+    photoCropApplyBtn: '✓ Done',
     photoCropCancelBtn: 'Cancel',
 
     // Options
@@ -1461,11 +1454,6 @@ export const UI_I18N = Object.freeze({
         suitable: 'Suitable (Acceptable)',
         not_suitable: 'Not suitable',
         further_inspection: 'Further inspection required'
-      },
-      photoCropQuality: {
-        high: 'High (≤260 KB)',
-        balanced: 'Balanced (≤150 KB)',
-        compact: 'Compact (≤85 KB)'
       }
     }
   }

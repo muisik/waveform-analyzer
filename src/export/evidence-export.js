@@ -1503,7 +1503,11 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
     }
   };
 
-  if (reportModel.items.length <= 1) {
+  const singleNoPhoto =
+    reportModel.items.length === 0 ||
+    (reportModel.items.length === 1 && !(reportModel.items[0].photo && reportModel.items[0].photo.dataUrl));
+
+  if (singleNoPhoto) {
     drawEvaluationAndLimitations(ctx, Math.min(y + 10, H_PX - 330));
     pages.push({
       jpegBytes: dataUrlToUint8Array(p1.canvas.toDataURL('image/jpeg', 0.94)),
@@ -1511,7 +1515,7 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
       heightPx: H_PX
     });
   } else {
-    // Multi-page: finish Page 1 with Evaluation + Limitations summary box, then put 2 findings per subsequent page
+    // Multi-page: finish Page 1 with Evaluation + Limitations summary box, then flow findings cleanly vertically
     drawEvaluationAndLimitations(ctx, Math.min(y + 20, H_PX - 330));
     pages.push({
       jpegBytes: dataUrlToUint8Array(p1.canvas.toDataURL('image/jpeg', 0.94)),
@@ -1519,102 +1523,121 @@ export async function generateInspectionReportPdfBlob(Plotly, session, reportMod
       heightPx: H_PX
     });
 
-    for (let i = 0; i < reportModel.items.length; i += 3) {
-      const pageIdx = Math.floor(i / 3) + 2;
-      const pg = createPageCanvas(pageIdx);
-      let py = 130;
+    let pageIdx = 2;
+    let pg = createPageCanvas(pageIdx);
+    let py = 130;
 
-      for (let slot = 0; slot < 3 && i + slot < reportModel.items.length; slot++) {
-        const it = reportModel.items[i + slot];
-        pg.ctx.fillStyle = '#0f172a';
-        pg.ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
-        pg.ctx.fillText(`#${i + slot + 1} · ${it.headline}`, M, py + 22);
-        py += 32;
+    for (let idx = 0; idx < reportModel.items.length; idx++) {
+      const it = reportModel.items[idx];
+      const hasPhoto = Boolean(it.photo && it.photo.dataUrl);
+      const plotH = hasPhoto ? 410 : 465;
+      const photoBandH = hasPhoto ? (it.photo.caption ? 470 : 436) : 0;
+      const detailH = it.note ? 164 : 136;
+      const neededH = 32 + plotH + photoBandH + 10 + detailH + 26;
 
-        const hl = it.representativeFinding
-          ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
-          : null;
-        const hasPhoto = Boolean(it.photo && it.photo.dataUrl);
-        const photoColW = hasPhoto ? (it.photo.presetId === '16:9' ? 540 : it.photo.presetId === '1:1' ? 420 : 490) : 0;
-        const plotW = hasPhoto ? CW - photoColW - 18 : CW;
-        const zoomImg = await renderDualPlotImage(Plotly, session, it.rangeX, {
-          lang,
-          lowerMode: opts.lowerMode || 'variation',
-          highlight: hl,
-          widthPx: hasPhoto ? 1020 : 1440,
-          heightPx: 430
+      if (py > 130 && py + neededH > H_PX - 95) {
+        pages.push({
+          jpegBytes: dataUrlToUint8Array(pg.canvas.toDataURL('image/jpeg', 0.94)),
+          widthPx: W_PX,
+          heightPx: H_PX
         });
-        pg.ctx.drawImage(zoomImg, M, py, plotW, 465);
-        pg.ctx.strokeStyle = '#ef4444';
-        pg.ctx.strokeRect(M, py, plotW, 465);
-        if (hasPhoto) {
-          try {
-            const pImg = await loadImageFromDataUrl(it.photo.dataUrl);
-            const px = M + plotW + 18;
-            pg.ctx.fillStyle = '#f8fafc';
-            pg.ctx.strokeStyle = '#cbd5e1';
-            pg.ctx.fillRect(px, py, photoColW, 465);
-            pg.ctx.strokeRect(px, py, photoColW, 465);
-            const pad = 12;
-            const capSpace = it.photo.caption ? 34 : 0;
-            const availW = photoColW - pad * 2;
-            const availH = 465 - pad * 2 - capSpace;
-            const ratio = pImg.naturalWidth / Math.max(1, pImg.naturalHeight);
-            let dw = availW;
-            let dh = dw / ratio;
-            if (dh > availH) {
-              dh = availH;
-              dw = dh * ratio;
-            }
-            const dx = px + (photoColW - dw) * 0.5;
-            const dy = py + pad + (availH - dh) * 0.5;
-            pg.ctx.drawImage(pImg, dx, dy, dw, dh);
-            if (it.photo.caption) {
-              pg.ctx.fillStyle = '#334155';
-              pg.ctx.font = '15px "Segoe UI", Arial, sans-serif';
-              drawWrappedText(pg.ctx, it.photo.caption, px + pad, py + 465 - 22, availW, 18, 1);
-            }
-          } catch (_) {}
-        }
-        py += 475;
-
-        const detailH = it.note ? 164 : 136;
-        pg.ctx.fillStyle = '#f8fafc';
-        pg.ctx.strokeStyle = '#cbd5e1';
-        pg.ctx.fillRect(M, py, CW, detailH);
-        pg.ctx.strokeRect(M, py, CW, detailH);
-        pg.ctx.fillStyle = '#1e293b';
-        pg.ctx.font = '17.5px "Segoe UI", Arial, sans-serif';
-        pg.ctx.fillText(`${lang === 'en' ? 'Position:' : 'Konum:'} ${it.positionLabel}   |   ${lang === 'en' ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`, M + 16, py + 30);
-        const fPref = lang === 'en' ? 'F' : 'K';
-        const evWord = lang === 'en' ? 'event(s)' : 'olay';
-        const passTxt = it.passCountLabel || (it.passCount ? (lang === 'en' ? `${it.passCount} pass(es)` : `${it.passCount} geçiş`) : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
-        pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} ${evWord} / ${passTxt} (${it.directionsText})`, M + 16, py + 58);
-        let rowY = py + 86;
-        if (it.note) {
-          pg.ctx.fillStyle = '#92400e';
-          pg.ctx.fillText(`${lang === 'en' ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`, M + 16, rowY);
-          rowY += 28;
-        }
-        pg.ctx.fillStyle = '#475569';
-        pg.ctx.font = '15.5px "Segoe UI", Arial, sans-serif';
-        const traceSummary = it.traceabilityRows
-          .slice(0, 4)
-          .map(r => `${fPref}${r.frameNumber}#${r.startSampleNumber}-${r.endSampleNumber}(${Math.round(r.measuredDeviationMv || 0)}mV)`)
-          .join(' · ');
-        pg.ctx.fillText(`${lang === 'en' ? 'Original Ranges:' : 'Orijinal Kayıt Aralıkları:'} ${traceSummary}${it.totalTracesCount > 4 ? ` (+${it.totalTracesCount - 4})` : ''}`, M + 16, rowY);
-        if (it.disclaimer) {
-          drawWrappedText(pg.ctx, it.disclaimer, M + 16, rowY + 24, CW - 32, 20, 1);
-        }
-        py += detailH + 28;
+        pageIdx++;
+        pg = createPageCanvas(pageIdx);
+        py = 130;
       }
 
-      pages.push({
-        jpegBytes: dataUrlToUint8Array(pg.canvas.toDataURL('image/jpeg', 0.94)),
-        widthPx: W_PX,
-        heightPx: H_PX
+      pg.ctx.fillStyle = '#0f172a';
+      pg.ctx.font = 'bold 21px "Segoe UI", Arial, sans-serif';
+      pg.ctx.fillText(`#${idx + 1} · ${it.headline}`, M, py + 22);
+      py += 32;
+
+      const hl = it.representativeFinding
+        ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
+        : null;
+      const zoomImg = await renderDualPlotImage(Plotly, session, it.rangeX, {
+        lang,
+        lowerMode: opts.lowerMode || 'variation',
+        highlight: hl,
+        widthPx: 1440,
+        heightPx: 430
       });
+      pg.ctx.drawImage(zoomImg, M, py, CW, plotH);
+      pg.ctx.strokeStyle = '#ef4444';
+      pg.ctx.strokeRect(M, py, CW, plotH);
+      py += plotH;
+
+      if (hasPhoto) {
+        try {
+          const pImg = await loadImageFromDataUrl(it.photo.dataUrl);
+          pg.ctx.fillStyle = '#f8fafc';
+          pg.ctx.strokeStyle = '#cbd5e1';
+          pg.ctx.fillRect(M, py, CW, photoBandH);
+          pg.ctx.strokeRect(M, py, CW, photoBandH);
+          const pad = 16;
+          const capSpace = it.photo.caption ? 34 : 0;
+          const availH = photoBandH - pad * 2 - capSpace;
+          const ratio = pImg.naturalWidth / Math.max(1, pImg.naturalHeight);
+          let dh = availH;
+          let dw = dh * ratio;
+          if (dw > CW - pad * 4) {
+            dw = CW - pad * 4;
+            dh = dw / ratio;
+          }
+          const dx = M + (CW - dw) * 0.5;
+          const dy = py + pad + (availH - dh) * 0.5;
+          pg.ctx.fillStyle = '#ffffff';
+          pg.ctx.fillRect(dx - 6, dy - 6, dw + 12, dh + 12);
+          pg.ctx.strokeStyle = '#cbd5e1';
+          pg.ctx.strokeRect(dx - 6, dy - 6, dw + 12, dh + 12);
+          pg.ctx.drawImage(pImg, dx, dy, dw, dh);
+          if (it.photo.caption) {
+            pg.ctx.fillStyle = '#334155';
+            pg.ctx.font = '16px "Segoe UI", Arial, sans-serif';
+            const prevAlign = pg.ctx.textAlign;
+            pg.ctx.textAlign = 'center';
+            pg.ctx.fillText(it.photo.caption.slice(0, 120), M + CW * 0.5, py + photoBandH - 14);
+            pg.ctx.textAlign = prevAlign;
+          }
+        } catch (_) {}
+        py += photoBandH;
+      }
+      py += 10;
+
+      pg.ctx.fillStyle = '#f8fafc';
+      pg.ctx.strokeStyle = '#cbd5e1';
+      pg.ctx.fillRect(M, py, CW, detailH);
+      pg.ctx.strokeRect(M, py, CW, detailH);
+      pg.ctx.fillStyle = '#1e293b';
+      pg.ctx.font = '17.5px "Segoe UI", Arial, sans-serif';
+      pg.ctx.fillText(`${lang === 'en' ? 'Position:' : 'Konum:'} ${it.positionLabel}   |   ${lang === 'en' ? 'Reliability:' : 'Güvenilirlik:'} ${it.reliabilityLabel}`, M + 16, py + 30);
+      const fPref = lang === 'en' ? 'F' : 'K';
+      const evWord = lang === 'en' ? 'event(s)' : 'olay';
+      const passTxt = it.passCountLabel || (it.passCount ? (lang === 'en' ? `${it.passCount} pass(es)` : `${it.passCount} geçiş`) : lang === 'en' ? 'Pass count undetermined' : 'Geçiş sayısı belirlenemedi');
+      pg.ctx.fillText(`${lang === 'en' ? 'Max Deviation:' : 'En Büyük Sapma:'} ${it.maxDeviationMv.toFixed(0)} mV   |   ${lang === 'en' ? 'Repeatability:' : 'Tekrar:'} ${it.occurrenceCount} ${evWord} / ${passTxt} (${it.directionsText})`, M + 16, py + 58);
+      let rowY = py + 86;
+      if (it.note) {
+        pg.ctx.fillStyle = '#92400e';
+        pg.ctx.fillText(`${lang === 'en' ? 'Inspector Note:' : 'İnceleme Notu:'} ${it.note}`, M + 16, rowY);
+        rowY += 28;
+      }
+      pg.ctx.fillStyle = '#475569';
+      pg.ctx.font = '15.5px "Segoe UI", Arial, sans-serif';
+      const traceSummary = it.traceabilityRows
+        .slice(0, 4)
+        .map(r => `${fPref}${r.frameNumber}#${r.startSampleNumber}-${r.endSampleNumber}(${Math.round(r.measuredDeviationMv || 0)}mV)`)
+        .join(' · ');
+      pg.ctx.fillText(`${lang === 'en' ? 'Original Ranges:' : 'Orijinal Kayıt Aralıkları:'} ${traceSummary}${it.totalTracesCount > 4 ? ` (+${it.totalTracesCount - 4})` : ''}`, M + 16, rowY);
+      if (it.disclaimer) {
+        drawWrappedText(pg.ctx, it.disclaimer, M + 16, rowY + 24, CW - 32, 20, 1);
+      }
+      py += detailH + 26;
     }
+
+    pages.push({
+      jpegBytes: dataUrlToUint8Array(pg.canvas.toDataURL('image/jpeg', 0.94)),
+      widthPx: W_PX,
+      heightPx: H_PX
+    });
   }
 
   const pdfBytes = encodeImagesToPdfBytes(pages, {
@@ -1657,12 +1680,11 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
     const hl = it.representativeFinding
       ? { startX: it.representativeFinding.startX, endX: it.representativeFinding.endX }
       : null;
-    const hasPhoto = Boolean(it.photo && it.photo.dataUrl);
     const url = await renderDualPlotDataUrl(Plotly, session, it.rangeX, {
       lang,
       lowerMode,
       highlight: hl,
-      widthPx: hasPhoto ? 1020 : 1440,
+      widthPx: 1440,
       heightPx: 410,
       scale: 2
     });
@@ -1897,7 +1919,8 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
     const fPref = isEn ? 'F' : 'K';
     const evWord = isEn ? 'event(s)' : 'olay';
     reportModel.items.forEach((it, idx) => {
-      const card = createEl('article', 'pr-finding-card');
+      const hasPhoto = Boolean(it.photo && it.photo.dataUrl);
+      const card = createEl('article', 'pr-finding-card' + (hasPhoto ? ' has-photo' : ''));
 
       const fHead = createEl('div', 'pr-finding-head');
       fHead.append(
@@ -1911,9 +1934,9 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
       fImg.alt = `#${idx + 1} ${it.headline}`;
       fPlot.append(fImg);
 
-      let mediaNode = fPlot;
-      if (it.photo && it.photo.dataUrl) {
-        const splitWrap = createEl('div', 'pr-finding-media-split');
+      let photoBand = null;
+      if (hasPhoto) {
+        photoBand = createEl('div', 'pr-finding-photo-band');
         const presetCls =
           it.photo.presetId === '16:9'
             ? ' preset-169'
@@ -1925,11 +1948,10 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
         photoImg.src = it.photo.dataUrl;
         photoImg.alt = it.photo.caption || `#${idx + 1} ${isEn ? 'Inspection photo' : 'İnceleme fotoğrafı'}`;
         photoBox.append(photoImg);
+        photoBand.append(photoBox);
         if (it.photo.caption) {
-          photoBox.append(createEl('div', 'pr-finding-photo-caption', it.photo.caption));
+          photoBand.append(createEl('div', 'pr-finding-photo-caption', it.photo.caption));
         }
-        splitWrap.append(fPlot, photoBox);
-        mediaNode = splitWrap;
       }
 
       const fDetails = createEl('div', 'pr-finding-details');
@@ -1967,7 +1989,8 @@ export async function renderPrintableReportInto(targetEl, Plotly, session, repor
         )
       );
 
-      card.append(fHead, mediaNode, fDetails);
+      if (photoBand) card.append(fHead, fPlot, photoBand, fDetails);
+      else card.append(fHead, fPlot, fDetails);
       listWrap.append(card);
     });
     sec5.append(listWrap);

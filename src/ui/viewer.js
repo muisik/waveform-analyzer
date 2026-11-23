@@ -454,7 +454,6 @@ function applyStaticUiTranslations(lang) {
     syncSelectOptions('markVerdict', tr.options.markVerdict);
     syncSelectOptions('candCardVerdictSelect', tr.options.markVerdict);
     syncSelectOptions('reportAssessmentSelect', tr.options.reportAssessmentSelect);
-    syncSelectOptions('photoCropQualitySelect', tr.options.photoCropQuality);
   }
 
   const demoSel = $('demo');
@@ -5766,12 +5765,12 @@ export async function initApp() {
     }
   };
 
-  // Interactive Offline Finding Photo Crop & Compress Editor (TASK-0020)
+  // Interactive Offline Finding Photo Preset Cropper (TASK-0020)
   const photoCropBackdrop = $('photoCropModalBackdrop');
   const photoCropCanvas = $('photoCropCanvas');
   const photoFileInput = $('reportPhotoFileInput');
   let photoPickTargetIdx = -1;
-  let cropSession = null; // { itemIdx, img, objUrl, ownsObjUrl, fileName, originalByteLength, presetId, zoom, panX, panY, rotationDeg, compressionMode, lastRect, sizeTimer }
+  let cropSession = null; // { itemIdx, img, objUrl, ownsObjUrl, fileName, originalByteLength, presetId, zoom, panX, panY, rotationDeg, lastRect, sizeTimer }
 
   const revokeItemOrigPhotoUrl = item => {
     if (item && item._origPhotoObjUrl) {
@@ -5795,7 +5794,6 @@ export async function initApp() {
         panX: cropSession.panX,
         panY: cropSession.panY,
         rotationDeg: cropSession.rotationDeg,
-        compressionMode: cropSession.compressionMode,
         originalByteLength: cropSession.originalByteLength
       });
       const outSz = formatPhotoByteSize(res.byteLength);
@@ -5840,7 +5838,6 @@ export async function initApp() {
     });
     if ($('photoCropZoomSlider')) $('photoCropZoomSlider').value = String(cropSession.zoom.toFixed(2));
     if ($('photoCropZoomVal')) $('photoCropZoomVal').textContent = `${cropSession.zoom.toFixed(2)}×`;
-    if ($('photoCropQualitySelect')) $('photoCropQualitySelect').value = cropSession.compressionMode;
     document.querySelectorAll('#photoCropPresetGroup .photo-crop-preset-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.preset === cropSession.presetId);
     });
@@ -5881,7 +5878,6 @@ export async function initApp() {
         panX: Number.isFinite(Number(prevMeta.panX)) ? Number(prevMeta.panX) : 0,
         panY: Number.isFinite(Number(prevMeta.panY)) ? Number(prevMeta.panY) : 0,
         rotationDeg: Number.isFinite(Number(prevMeta.rotationDeg)) ? Number(prevMeta.rotationDeg) : 0,
-        compressionMode: prevMeta.compressionMode || 'balanced',
         lastRect: null,
         sizeTimer: null
       };
@@ -5937,7 +5933,6 @@ export async function initApp() {
         originalByteLength: f.size,
         reuseMeta: {
           presetId: prevPhoto?.presetId || '4:3',
-          compressionMode: prevPhoto?.compressionMode || 'balanced',
           caption: prevPhoto?.caption || ''
         }
       });
@@ -6041,13 +6036,6 @@ export async function initApp() {
       renderPhotoCropStage({ immediateSize: true });
     };
   }
-  if ($('photoCropQualitySelect')) {
-    $('photoCropQualitySelect').onchange = () => {
-      if (!cropSession) return;
-      cropSession.compressionMode = $('photoCropQualitySelect').value || 'balanced';
-      renderPhotoCropStage({ immediateSize: true });
-    };
-  }
   if ($('photoCropPickOtherBtn')) {
     $('photoCropPickOtherBtn').onclick = () => {
       if (!cropSession) return;
@@ -6068,7 +6056,6 @@ export async function initApp() {
         panX: cropSession.panX,
         panY: cropSession.panY,
         rotationDeg: cropSession.rotationDeg,
-        compressionMode: cropSession.compressionMode,
         originalByteLength: cropSession.originalByteLength,
         caption,
         fileName: cropSession.fileName
@@ -6088,7 +6075,6 @@ export async function initApp() {
           panX: cropSession.panX,
           panY: cropSession.panY,
           rotationDeg: cropSession.rotationDeg,
-          compressionMode: cropSession.compressionMode,
           caption
         };
         targetItem.photo = compressed;
@@ -6235,7 +6221,6 @@ export async function initApp() {
               originalByteLength: rawRef._origPhotoMeta?.originalByteLength || rawRef.photo.originalByteLength || rawRef.photo.byteLength,
               reuseMeta: rawRef._origPhotoMeta || {
                 presetId: rawRef.photo.presetId,
-                compressionMode: rawRef.photo.compressionMode,
                 caption: rawRef.photo.caption
               }
             });

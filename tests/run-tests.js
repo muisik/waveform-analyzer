@@ -1339,10 +1339,9 @@ test('Finding photo preset crop geometry, rotation clamping, byte formatting & r
   const norm = normalizeFindingPhoto({
     dataUrl: fakeJpeg,
     presetId: '16:9',
-    caption: '  Worn track photo  ',
-    compressionMode: 'compact'
+    caption: '  Worn track photo  '
   });
-  assert.ok(norm && norm.presetId === '16:9' && norm.width === 1024 && norm.height === 576 && norm.byteLength === 4096);
+  assert.ok(norm && norm.presetId === '16:9' && norm.width === 1120 && norm.height === 630 && norm.byteLength === 4096 && norm.compressionMode === 'balanced');
   assert.equal(norm.caption, 'Worn track photo');
 
   // Report model preserves sanitized photo and strips temporary object-URL handles

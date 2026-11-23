@@ -719,21 +719,30 @@
   </div>
 
   <!-- ================================================================ -->
-  <!-- BULGU FOTOĞRAF KIRPMA VE SIKIŞTIRMA EDİTÖRÜ (Çevrimdışı)          -->
+  <!-- BULGU FOTOĞRAF KIRPMA EDİTÖRÜ (Çevrimdışı)                        -->
   <!-- ================================================================ -->
   <div id="photoCropModalBackdrop" class="modal-backdrop photo-crop-backdrop" role="presentation" aria-hidden="true">
     <div id="photoCropModal" class="modal-dialog photo-crop-dialog" role="dialog" aria-modal="true" aria-labelledby="photoCropModalTitle">
       <div class="modal-header">
-        <strong id="photoCropModalTitle" style="font-size:15px" data-i18n="photoCropModalTitle">✂ Bulgu Fotoğrafı Kırp ve Sıkıştır</strong>
+        <strong id="photoCropModalTitle" style="font-size:15px" data-i18n="photoCropModalTitle">✂ Bulgu Fotoğrafını Kırp</strong>
         <button id="closePhotoCropTopBtn" class="sm" type="button" title="Kapat (ESC)">✕</button>
       </div>
 
       <div class="modal-body photo-crop-body">
         <div class="photo-crop-top-bar">
           <div id="photoCropPresetGroup" class="photo-crop-presets" role="group" aria-label="En-Boy Oranı">
-            <button type="button" class="photo-crop-preset-btn active" data-preset="4:3" data-i18n="photoPreset43">4:3 Standart</button>
-            <button type="button" class="photo-crop-preset-btn" data-preset="16:9" data-i18n="photoPreset169">16:9 Geniş</button>
-            <button type="button" class="photo-crop-preset-btn" data-preset="1:1" data-i18n="photoPreset11">1:1 Kare</button>
+            <button type="button" class="photo-crop-preset-btn active" data-preset="4:3">
+              <span class="preset-ratio-icon ratio-43" aria-hidden="true"></span>
+              <span data-i18n="photoPreset43">4:3 Standart</span>
+            </button>
+            <button type="button" class="photo-crop-preset-btn" data-preset="16:9">
+              <span class="preset-ratio-icon ratio-169" aria-hidden="true"></span>
+              <span data-i18n="photoPreset169">16:9 Geniş</span>
+            </button>
+            <button type="button" class="photo-crop-preset-btn" data-preset="1:1">
+              <span class="preset-ratio-icon ratio-11" aria-hidden="true"></span>
+              <span data-i18n="photoPreset11">1:1 Kare</span>
+            </button>
           </div>
           <span id="photoCropSizeBadge" class="badge badge-status photo-crop-size-badge">—</span>
         </div>
@@ -757,14 +766,6 @@
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <button id="photoCropRotateBtn" class="sm" type="button" data-i18n="photoCropRotateBtn">↻ 90° Döndür</button>
             <button id="photoCropResetBtn" class="sm" type="button" data-i18n="photoCropResetBtn">↺ Sıfırla</button>
-            <label class="photo-crop-quality-wrap">
-              <span data-i18n="photoCropQualityLabel">Sıkıştırma:</span>
-              <select id="photoCropQualitySelect" class="sm">
-                <option value="high">Yüksek (≤260 KB)</option>
-                <option value="balanced" selected>Dengeli (≤150 KB)</option>
-                <option value="compact">Küçük (≤85 KB)</option>
-              </select>
-            </label>
           </div>
         </div>
 
@@ -777,7 +778,7 @@
       <div class="modal-footer">
         <button id="photoCropPickOtherBtn" class="sm" type="button" data-i18n="photoCropPickOtherBtn">📂 Başka Fotoğraf Seç</button>
         <div class="row">
-          <button id="photoCropApplyBtn" class="primary" type="button" data-i18n="photoCropApplyBtn">✓ Kırp ve Bulguya Ekle</button>
+          <button id="photoCropApplyBtn" class="primary" type="button" data-i18n="photoCropApplyBtn">✓ Tamam</button>
           <button id="photoCropCancelBtn" type="button" data-i18n="photoCropCancelBtn">İptal</button>
         </div>
       </div>

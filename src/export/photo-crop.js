@@ -7,38 +7,36 @@
  */
 
 // ContextRail: TASK-0020
-// Invariant: Finding photo crops are strictly locked to predefined layout-safe aspect presets, clamped inside image bounds, and JPEG-compressed offline to keep single-file A4 PDF reports compact.
+// Invariant: Finding photo crops are strictly locked to predefined layout-safe aspect presets, clamped inside image bounds, and automatically JPEG-compressed with a balanced low-loss profile so single-file A4 PDF reports stay crisp and compact.
 export const PHOTO_CROP_PRESETS = Object.freeze([
   Object.freeze({
     id: '4:3',
     ratio: 4 / 3,
-    outWidth: 960,
-    outHeight: 720,
+    outWidth: 1040,
+    outHeight: 780,
     labelTr: '4:3 Standart',
     labelEn: '4:3 Standard'
   }),
   Object.freeze({
     id: '16:9',
     ratio: 16 / 9,
-    outWidth: 1024,
-    outHeight: 576,
+    outWidth: 1120,
+    outHeight: 630,
     labelTr: '16:9 Geniş',
     labelEn: '16:9 Wide'
   }),
   Object.freeze({
     id: '1:1',
     ratio: 1,
-    outWidth: 760,
-    outHeight: 760,
+    outWidth: 840,
+    outHeight: 840,
     labelTr: '1:1 Kare',
     labelEn: '1:1 Square'
   })
 ]);
 
 export const PHOTO_COMPRESSION_MODES = Object.freeze({
-  high: Object.freeze({ id: 'high', quality: 0.88, maxBytes: 260 * 1024 }),
-  balanced: Object.freeze({ id: 'balanced', quality: 0.78, maxBytes: 150 * 1024 }),
-  compact: Object.freeze({ id: 'compact', quality: 0.64, maxBytes: 85 * 1024 })
+  balanced: Object.freeze({ id: 'balanced', quality: 0.86, minQuality: 0.68, maxBytes: 240 * 1024 })
 });
 
 export function getPhotoCropPreset(presetId) {
@@ -144,8 +142,8 @@ export function normalizeFindingPhoto(raw) {
     height: h,
     byteLength,
     originalByteLength: Number.isFinite(Number(raw.originalByteLength)) ? Math.round(Number(raw.originalByteLength)) : byteLength,
-    compressionMode: PHOTO_COMPRESSION_MODES[raw.compressionMode] ? raw.compressionMode : 'balanced',
-    quality: Number.isFinite(Number(raw.quality)) ? Number(raw.quality) : 0.78,
+    compressionMode: 'balanced',
+    quality: Number.isFinite(Number(raw.quality)) ? Number(raw.quality) : PHOTO_COMPRESSION_MODES.balanced.quality,
     caption: typeof raw.caption === 'string' ? raw.caption.trim().slice(0, 140) : '',
     fileName: typeof raw.fileName === 'string' ? raw.fileName.trim().slice(0, 120) : ''
   };
@@ -199,7 +197,8 @@ export function renderCroppedPhotoToCanvas(imgEl, targetCanvas, presetId = '4:3'
  * automatically if the encoded payload exceeds the chosen compression mode's byte ceiling.
  */
 export function exportCompressedCroppedPhoto(imgEl, presetId = '4:3', opts = {}) {
-  const mode = PHOTO_COMPRESSION_MODES[opts.compressionMode] || PHOTO_COMPRESSION_MODES.balanced;
+  const mode = PHOTO_COMPRESSION_MODES.balanced;
+  const minQ = mode.minQuality || 0.68;
   const canvas = document.createElement('canvas');
   const rect = renderCroppedPhotoToCanvas(imgEl, canvas, presetId, opts);
 
@@ -207,8 +206,8 @@ export function exportCompressedCroppedPhoto(imgEl, presetId = '4:3', opts = {})
   let dataUrl = canvas.toDataURL('image/jpeg', q);
   let byteLength = estimateDataUrlByteLength(dataUrl);
 
-  while (byteLength > mode.maxBytes && q > 0.46) {
-    q = Math.max(0.45, Number((q - 0.08).toFixed(2)));
+  while (byteLength > mode.maxBytes && q > minQ + 0.005) {
+    q = Math.max(minQ, Number((q - 0.04).toFixed(2)));
     dataUrl = canvas.toDataURL('image/jpeg', q);
     byteLength = estimateDataUrlByteLength(dataUrl);
   }

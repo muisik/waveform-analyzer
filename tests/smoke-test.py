@@ -847,7 +847,7 @@ def run_browser_smoke_tests():
         assert driver.execute_script("return !document.getElementById('reportLangTrBtn') && !document.getElementById('reportLangEnBtn');"), "Secondary report modal language buttons must be removed"
         assert "Teknik İnceleme Raporu" in driver.find_element(By.ID, "reportModalTitle").text
 
-        # Per-finding offline Photo Cropper & JPEG Compressor + side-by-side PDF embedding (TASK-0020)
+        # Per-finding offline Photo Preset Cropper (3 buttons, no compression dropdown) + stacked full-width PDF embedding (TASK-0020)
         def _write_test_png(path_obj, w=1200, h=900):
             def _chunk(tag, data):
                 return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
@@ -870,17 +870,24 @@ def run_browser_smoke_tests():
             driver.find_element(By.ID, "reportPhotoFileInput").send_keys(str(sample_photo_path))
             time.sleep(0.35)
             assert driver.execute_script("return document.getElementById('photoCropModalBackdrop').classList.contains('open');"), "Crop modal must open after picking photo"
-            assert "960×720" in driver.find_element(By.ID, "photoCropSizeBadge").text, "Default 4:3 preset must target 960x720 px"
+            assert driver.execute_script("return !document.getElementById('photoCropQualitySelect');"), "Compression dropdown must NOT exist in simplified crop modal"
+            preset_btns_ok = driver.execute_script("""
+                const btns = Array.from(document.querySelectorAll('#photoCropPresetGroup .photo-crop-preset-btn'));
+                if (btns.length !== 3) return false;
+                const rects = btns.map(b => b.getBoundingClientRect());
+                return Math.abs(rects[0].top - rects[1].top) <= 2 && Math.abs(rects[1].top - rects[2].top) <= 2 && rects[0].right < rects[1].left && rects[1].right < rects[2].left;
+            """)
+            assert preset_btns_ok, "3 aspect-ratio preset buttons must sit cleanly side-by-side"
+            assert "1040×780" in driver.find_element(By.ID, "photoCropSizeBadge").text, "Default 4:3 preset must target 1040x780 px"
             driver.find_element(By.CSS_SELECTOR, "#photoCropPresetGroup button[data-preset='16:9']").click()
             time.sleep(0.15)
-            assert "1024×576" in driver.find_element(By.ID, "photoCropSizeBadge").text, "16:9 preset must target 1024x576 px"
+            assert "1120×630" in driver.find_element(By.ID, "photoCropSizeBadge").text, "16:9 preset must target 1120x630 px"
             driver.find_element(By.CSS_SELECTOR, "#photoCropPresetGroup button[data-preset='1:1']").click()
             time.sleep(0.15)
-            assert "760×760" in driver.find_element(By.ID, "photoCropSizeBadge").text, "1:1 preset must target 760x760 px"
+            assert "840×840" in driver.find_element(By.ID, "photoCropSizeBadge").text, "1:1 preset must target 840x840 px"
             driver.find_element(By.CSS_SELECTOR, "#photoCropPresetGroup button[data-preset='4:3']").click()
             driver.find_element(By.ID, "photoCropZoomInBtn").click()
             driver.find_element(By.ID, "photoCropRotateBtn").click()
-            Select(driver.find_element(By.ID, "photoCropQualitySelect")).select_by_value("compact")
             driver.find_element(By.ID, "photoCropCaptionInput").send_keys("Kontak aşınma yüzeyi — 120 mm")
             time.sleep(0.15)
             driver.find_element(By.ID, "photoCropApplyBtn").click()
@@ -896,9 +903,9 @@ def run_browser_smoke_tests():
                 };
             """)
             assert attached_meta["hasThumb"] and attached_meta["hasEditBtn"], f"Attached compressed JPEG thumbnail missing: {attached_meta}"
-            assert "4:3" in attached_meta["metaText"] and "960×720" in attached_meta["metaText"] and "Kontak aşınma yüzeyi" in attached_meta["metaText"], f"Attached photo metadata mismatch: {attached_meta}"
+            assert "4:3" in attached_meta["metaText"] and "1040×780" in attached_meta["metaText"] and "Kontak aşınma yüzeyi" in attached_meta["metaText"], f"Attached photo metadata mismatch: {attached_meta}"
 
-        # Verify selectable vector HTML print report + Chromium Page.printToPDF selectable PDF generation (with side-by-side attached photo!)
+        # Verify selectable vector HTML print report + Chromium Page.printToPDF selectable PDF generation (with full-width stacked attached photo!)
         prep_info = driver.execute_async_script("""
             const done = arguments[arguments.length - 1];
             (async () => {
@@ -917,13 +924,13 @@ def run_browser_smoke_tests():
             const photoCap = root.querySelector('.pr-finding-photo-caption')?.textContent || '';
             return {
                 headings, dynCss, endRule, stabText,
-                hasSplit: Boolean(root.querySelector('.pr-finding-media-split')),
+                hasStackedBand: Boolean(root.querySelector('.pr-finding-card.has-photo .pr-finding-photo-band')),
                 photoW: photoImg ? photoImg.naturalWidth : 0,
                 photoH: photoImg ? photoImg.naturalHeight : 0,
                 photoCap
             };
         """)
-        assert pr_checks["hasSplit"] and pr_checks["photoW"] == 960 and pr_checks["photoH"] == 720, f"Cropped 4:3 photo must render side-by-side in printable PDF: {pr_checks}"
+        assert pr_checks["hasStackedBand"] and pr_checks["photoW"] == 1040 and pr_checks["photoH"] == 780, f"Cropped 4:3 photo must render stacked below full-width waveform in printable PDF: {pr_checks}"
         assert "Kontak aşınma yüzeyi" in pr_checks["photoCap"], f"Missing attached photo caption in printable PDF: {pr_checks}"
         assert not any(h[0].isdigit() for h in pr_checks["headings"]), f"PDF section headings must not have 1/2/3 prefixes: {pr_checks['headings']}"
         assert "Sonuç ve Değerlendirme" in pr_checks["headings"], f"Missing Conclusion & Evaluation heading: {pr_checks['headings']}"

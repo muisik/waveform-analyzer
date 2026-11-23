@@ -52,7 +52,7 @@ export const MANUAL_SECTIONS = [
     title: { tr: '2. Program Kullanım Talimatları', en: '2. Program Usage Guide' },
     blocks: {
       tr: [
-        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v1.0.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir. Üst çubuk sağındaki dil menüsü arayüzü, analiz metinlerini, raporları, dışa aktarmaları ve kılavuzu birlikte günceller (oturum tercihinde saklanır).' },
+        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v1.1.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir. Üst çubuk sağındaki dil menüsü arayüzü, analiz metinlerini, raporları, dışa aktarmaları ve kılavuzu birlikte günceller (oturum tercihinde saklanır).' },
         {
           type: 'list',
           items: [
@@ -94,7 +94,7 @@ export const MANUAL_SECTIONS = [
         }
       ],
       en: [
-        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v1.0.0. Switching the global topbar language menu updates the full UI, plots, findings, reports, and manual together while keeping your active viewport.' },
+        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v1.1.0. Switching the global topbar language menu updates the full UI, plots, findings, reports, and manual together while keeping your active viewport.' },
         {
           type: 'list',
           items: [
@@ -313,7 +313,7 @@ export const MANUAL_SECTIONS = [
         {
           type: 'list',
           items: [
-            { label: 'Otomatik Gözlenen Aralık ve Strok Konumu', desc: 'Strok (mm) ikincil çubukta girildiğinde doğrudan mm, girilmediğinde gözlenen alt–üst gerilim aralığı üzerinden % konum hesaplanır; özel Vmin/Vmax girmek gerekmez (kısmi strok kayıtlarında geçici aralık olduğu belirtilir). "Ayarlar → 3. Sağlam Referans Profilleri" bölümünde zorunlu Strok (mm) ile kaydedilen veya toplu JSON/JSONL olarak içe aktarılan referanslar 4 strok akordiyonuna (0–300, 301–500, 501–1250, 1251 mm ve Üstü) ayrılarak masaüstünde yerel JSON deposunda kalıcı saklanır; her satırdan yeniden adlandırma, dışa aktarma, silme veya grup ortalaması seçimi yapılabilir.' },
+            { label: 'Otomatik Gözlenen Aralık ve İki Kategorili Referans Kütüphanesi', desc: 'Strok (mm) ikincil çubukta girildiğinde doğrudan mm, girilmediğinde gözlenen alt–üst gerilim aralığı üzerinden % konum hesaplanır; özel Vmin/Vmax girmek gerekmez (kısmi strok kayıtlarında geçici aralık olduğu belirtilir). "Ayarlar → 3. Sağlam Referans Profilleri" iki ayrı kategori sekmesine ayrılır: "Analog / Cetvel" sekmesi zorunlu Strok (mm) ile 4 strok akordiyonuna (0–300, 301–500, 501–1250, 1251 mm ve Üstü) ayrılırken, "Kare Dalga / Enkoder" sekmesi strok gerektirmeden ray gerilim sınıfı (5 V TTL / 24 V HTL), duty ve plato çınlama tabanını saklar. Her iki kategori yerel JSON deposunda kalıcı saklanır, toplu JSON/JSONL içe-dışa aktarım ve grup ortalaması destekler.' },
             { label: 'Yalnızca Cetvel Çıkışı', desc: 'Konum ve eşdeğer mm hesaplaması yalnızca Position Output (Cetvel Çıkışı) kanalına uygulanır; Noise Monitor kanalına kesinlikle uygulanmaz.' },
             { label: 'Kabul Sınırı Politikası', desc: 'Strok uzunluğuna göre doğrulanmış saha karakteristikleri toplanana kadar sabit formüllerle otomatik noise kabul limitleri üretilmez. Ürün profilleri doğrulanmış sağlam ve arızalı referans kayıtlarından kademeli olarak geliştirilecektir.' }
           ]
@@ -332,7 +332,7 @@ export const MANUAL_SECTIONS = [
         {
           type: 'list',
           items: [
-            { label: 'Auto Observed Span & Stroke Position', desc: 'When Stroke (mm) is entered on the subbar, positions display directly in mm; otherwise observed min–max voltage computes % automatically without manual Vmin/Vmax fields. Inside "Settings → 3. Healthy Reference Profiles", saving requires mandatory Stroke (mm) and groups profiles into 4 collapsible stroke accordions (0–300, 301–500, 501–1250, 1251 mm & Above) persisted to local JSON storage with batch JSON/JSONL import/export, group median averages, and per-row Rename / Export / Delete actions.' },
+            { label: 'Auto Observed Span & Dual-Category Reference Library', desc: 'When Stroke (mm) is entered on the subbar, positions display directly in mm; otherwise observed min–max voltage computes % automatically without manual Vmin/Vmax fields. Inside "Settings → 3. Healthy Reference Profiles", references are separated into two clean tabs: "Analog / Position" uses mandatory Stroke (mm) across 4 collapsible stroke accordions (0–300, 301–500, 501–1250, 1251 mm & Above), while "Square Wave / Encoder" requires no stroke and tracks rail voltage class (5 V TTL / 24 V HTL), duty cycle, and plateau ripple baselines. Both persist to local JSON storage with batch JSON/JSONL import/export, group median averages, and per-row Rename / Export / Delete actions.' },
             { label: 'Position Output Only', desc: 'Apply stroke position and equivalent mm strictly to the Position Output channel — NEVER convert Noise Monitor voltage into position error.' },
             { label: 'No Unverified Fixed Limits', desc: 'Fixed pass/fail noise thresholds are not fabricated from stroke length without field evidence; product profiles are built extensibly from verified healthy and faulty reference captures.' }
           ]

@@ -163,6 +163,18 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
   2. Never assume time alignment across separate A/B capture runs (`docs/manual/oscilloscopes.js` invariant).
   3. Implement dedicated parser module under `src/io/` with strict negative tests and update `docs/manual/oscilloscopes.js` + `README.md`.
 
+## TASK-0020 — Add per-finding photo attachment with preset aspect-ratio crop/zoom editor for A4 PDF reports
+- Status: proposed
+- Related: DEC-0007, REQ-0002, REQ-0006
+- Last updated: 2026-11-23
+
+### Context and planned scope
+- User-requested future enhancement (2026-11-20): Inside the Report Builder, technicians should be able to attach an optional inspection photo (e.g., worn potentiometer track, encoder disc defect, damaged connector) to individual findings.
+- To preserve strict A4 PDF card geometry and prevent layout breakage or awkward tall/wide photos:
+  1. Provide a small fixed set of layout-safe aspect-ratio presets (e.g., `16:9` wide, `4:3` standard, `1:1` square) chosen in an offline crop modal.
+  2. Support smooth pan + zoom + crop strictly locked to the selected preset aspect ratio via zero-dependency HTML5 `<canvas>` export (bounded resolution/JPEG quality so PDF size stays compact).
+  3. Render the cropped attachment cleanly alongside/below the finding evidence plot in `#printReportRoot` without overflowing A4 page margins, and allow replacing or removing the photo before PDF generation.
+
 ## TASK-0013 — Design and implement Square Wave / Pulse Encoder analysis profile
 - Status: completed
 - Related: DEC-0009, REQ-0001, REQ-0004
@@ -192,6 +204,12 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
 - Related: DEC-0008, DEC-0009, REQ-0001, REQ-0002, REQ-0006
 - Last updated: 2026-11-20
 - History: project-memory/HISTORY.md#task-0018--release-v100-unrestricted-channel-roles-ab-cursor-pulse-count-long-filename-card-overflow-guard-scope-docs-and-prod-exe-only-release
+
+## TASK-0019 — Separate Analog (Stroke) vs Square Wave / Pulse Encoder healthy reference libraries & release v1.1.0
+- Status: completed
+- Related: DEC-0004, DEC-0005, DEC-0009, REQ-0005, REQ-0006
+- Last updated: 2026-11-23
+- History: project-memory/HISTORY.md#task-0019--separate-analog-stroke-vs-square-wave--pulse-encoder-healthy-reference-libraries--release-v110
 
 ## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
 - Status: completed

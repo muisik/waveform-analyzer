@@ -238,6 +238,32 @@ export const STROKE_GROUPS = Object.freeze([
   { id: 'g_1251_plus', minMm: 1250, maxMm: Infinity, labelTr: '1251 mm ve Üstü', labelEn: '1251 mm & Above' }
 ]);
 
+export const REFERENCE_KINDS = Object.freeze({
+  ANALOG: 'analog',
+  PULSE: 'pulse'
+});
+
+export const PULSE_REF_GROUP_ID = 'g_pulse';
+
+// ContextRail: TASK-0019
+// Invariant: Legacy stored reference profiles without `profileKind` default cleanly to `'analog'`; pulse profiles carry `profileKind: 'pulse'` and require no stroke.
+export function getReferenceProfileKind(profile) {
+  if (!profile || typeof profile !== 'object') return REFERENCE_KINDS.ANALOG;
+  if (profile.profileKind === REFERENCE_KINDS.PULSE) return REFERENCE_KINDS.PULSE;
+  if (profile.profileKind === REFERENCE_KINDS.ANALOG) return REFERENCE_KINDS.ANALOG;
+  if (profile.pulseStats && !profile.noiseStats && !profile.wiperStats) return REFERENCE_KINDS.PULSE;
+  return REFERENCE_KINDS.ANALOG;
+}
+
+export function formatPulseVoltageClass(amplitudeV) {
+  const a = Number(amplitudeV);
+  if (!Number.isFinite(a) || a <= 0) return '—';
+  if (a >= 3.8 && a <= 6.5) return '5 V TTL';
+  if (a >= 9.5 && a <= 14.5) return '12 V';
+  if (a >= 19.0 && a <= 29.0) return '24 V HTL';
+  return `${a.toFixed(1)} V`;
+}
+
 export function getStrokeGroupId(strokeMm) {
   const s = Number(strokeMm);
   if (!Number.isFinite(s) || s <= 0) return null;
@@ -294,79 +320,229 @@ function aggregateChannelStatsList(list, fallbackRole) {
   return out;
 }
 
+function aggregatePulseStatsList(list) {
+  const valid = list.filter(s => s && typeof s === 'object');
+  if (!valid.length) return null;
+  const keys = [
+    'stepMv',
+    'vLow',
+    'vHigh',
+    'amplitudeV',
+    'medianDutyPct',
+    'plateauP90MedMv',
+    'plateauP90P95Mv',
+    'plateauMaxMv',
+    'medianPulsesPerFrame'
+  ];
+  const out = {
+    channelCount: Math.max(...valid.map(s => Number(s.channelCount) || 1))
+  };
+  for (const k of keys) {
+    out[k] = medianNumList(valid.map(s => Number(s[k])).filter(v => Number.isFinite(v)));
+  }
+  const quads = valid.map(s => s.quadrature).filter(q => q && q.isQuadrature);
+  if (quads.length) {
+    out.quadrature = {
+      isQuadrature: true,
+      medianPhaseDeg: medianNumList(quads.map(q => Number(q.medianPhaseDeg)).filter(v => Number.isFinite(v))),
+      targetDeg: medianNumList(quads.map(q => Number(q.targetDeg)).filter(v => Number.isFinite(v)))
+    };
+  } else {
+    out.quadrature = null;
+  }
+  return out;
+}
+
 /**
  * Build an extensible Healthy Reference Profile directly from a verified healthy RecordingSession.
- * Enforces mandatory positive strokeMm when meta.requireStroke is set.
+ * Analog profiles enforce mandatory positive strokeMm when meta.requireStroke is set;
+ * Square Wave / Pulse Encoder profiles (`profileKind === 'pulse'`) do not require strokeMm.
  */
 export function buildReferenceProfileFromSession(session, meta = {}) {
   const l = normalizeLang(meta.lang || 'tr');
   const rec = session.recording;
   const roles = session.effectiveRoles;
   const baselines = (session.candidateScan && session.candidateScan.channelBaselines) || [];
-
-  const rawStroke = meta.strokeMm !== undefined && meta.strokeMm !== null && meta.strokeMm !== ''
-    ? meta.strokeMm
-    : session.productConfig?.strokeMm;
-  const parsedStroke = Number(rawStroke);
-  const validStroke = Number.isFinite(parsedStroke) && parsedStroke > 0 ? parsedStroke : null;
-  if (meta.requireStroke && validStroke === null) {
-    throw new Error(
-      l === 'en'
-        ? 'Stroke length (mm) is required to save a healthy reference profile.'
-        : 'Sağlam referans profili kaydetmek için Strok (mm) değeri zorunludur.'
-    );
-  }
+  const pulseSummaries = (session.candidateScan && session.candidateScan.pulseSummaries) || [null, null];
 
   let noiseStats = null;
   let wiperStats = null;
+  const pulseChannels = [];
   for (let c = 0; c < 2; c++) {
     const r = roles[c];
+    if (r === 'pulse' && pulseSummaries[c]) {
+      const ps = pulseSummaries[c];
+      pulseChannels.push({
+        channelIndex: c,
+        stepMv: baselines[c]?.typicalStepMv ?? null,
+        vLow: ps.vLow,
+        vHigh: ps.vHigh,
+        amplitudeV: ps.amplitudeV,
+        medianDutyPct: ps.medianDutyPct,
+        plateauP90MedMv: ps.plateauP90MedMv ?? 0,
+        plateauP90P95Mv: ps.plateauP90P95Mv ?? 0,
+        plateauMaxMv: ps.plateauMaxMv ?? 0,
+        medianPulsesPerFrame: ps.medianPulsesPerFrame ?? 0,
+        quadrature: ps.quadrature
+          ? {
+              isQuadrature: Boolean(ps.quadrature.isQuadrature),
+              medianPhaseDeg: ps.quadrature.medianPhaseDeg ?? null,
+              targetDeg: ps.quadrature.targetDeg ?? null
+            }
+          : null
+      });
+      continue;
+    }
     const sum = channelSummaryFromBaselines(c, baselines[c], r);
     if (!sum) continue;
     if (r === 'noise' || r === 'reference') noiseStats = sum;
     else if (r === 'wiper') wiperStats = sum;
   }
 
-  if (!noiseStats && !wiperStats) {
+  let pulseStats = null;
+  if (pulseChannels.length > 0) {
+    const quad = pulseChannels.find(pc => pc.quadrature && pc.quadrature.isQuadrature)?.quadrature || null;
+    pulseStats = {
+      channelCount: pulseChannels.length,
+      stepMv: medianNumList(pulseChannels.map(pc => Number(pc.stepMv)).filter(v => Number.isFinite(v))),
+      vLow: medianNumList(pulseChannels.map(pc => pc.vLow)),
+      vHigh: medianNumList(pulseChannels.map(pc => pc.vHigh)),
+      amplitudeV: medianNumList(pulseChannels.map(pc => pc.amplitudeV)),
+      medianDutyPct: medianNumList(pulseChannels.map(pc => pc.medianDutyPct)),
+      plateauP90MedMv: medianNumList(pulseChannels.map(pc => pc.plateauP90MedMv)),
+      plateauP90P95Mv: medianNumList(pulseChannels.map(pc => pc.plateauP90P95Mv)),
+      plateauMaxMv: Math.max(...pulseChannels.map(pc => pc.plateauMaxMv || 0)),
+      medianPulsesPerFrame: medianNumList(pulseChannels.map(pc => pc.medianPulsesPerFrame)),
+      quadrature: quad,
+      channels: pulseChannels
+    };
+  }
+
+  const requestedKind = meta.profileKind === REFERENCE_KINDS.PULSE
+    ? REFERENCE_KINDS.PULSE
+    : meta.profileKind === REFERENCE_KINDS.ANALOG
+      ? REFERENCE_KINDS.ANALOG
+      : null;
+
+  let profileKind;
+  if (requestedKind === REFERENCE_KINDS.PULSE) {
+    if (!pulseStats) {
+      throw new Error(
+        l === 'en'
+          ? 'Could not extract Square Wave / Pulse Encoder statistics from this recording. Switch Mode to Encoder or verify Channel Roles in Section 2.'
+          : 'Bu kayıttan Kare Dalga / Enkoder istatistiği çıkarılamadı. Modu Enkoder yapın veya Bölüm 2 içindeki kanal rollerini kontrol edin.'
+      );
+    }
+    profileKind = REFERENCE_KINDS.PULSE;
+  } else if (requestedKind === REFERENCE_KINDS.ANALOG) {
+    if (!noiseStats && !wiperStats) {
+      throw new Error(
+        l === 'en'
+          ? 'Could not extract Analog Noise / Position baseline statistics from this recording. Check Channel Roles in Section 2.'
+          : 'Bu kayıttan Analog Gürültü / Konum istatistiği çıkarılamadı. Bölüm 2 içindeki kanal rollerini kontrol edin.'
+      );
+    }
+    profileKind = REFERENCE_KINDS.ANALOG;
+  } else if (pulseStats && !noiseStats && !wiperStats) {
+    profileKind = REFERENCE_KINDS.PULSE;
+  } else if (noiseStats || wiperStats) {
+    profileKind = REFERENCE_KINDS.ANALOG;
+  } else if (pulseStats) {
+    profileKind = REFERENCE_KINDS.PULSE;
+  } else {
     throw new Error(
       l === 'en'
-        ? 'Could not extract baseline noise/wiper statistics from this recording. Check Channel Roles in Section 1.'
-        : 'Bu kayıttan temel Noise/Cetvel istatistiği çıkarılamadı. Bölüm 1 içindeki kanal rollerini kontrol edin.'
+        ? 'Could not extract baseline Analog or Pulse Encoder statistics from this recording. Check Channel Roles in Section 2.'
+        : 'Bu kayıttan temel Analog veya Enkoder istatistiği çıkarılamadı. Bölüm 2 içindeki kanal rollerini kontrol edin.'
+    );
+  }
+
+  const rawStroke = meta.strokeMm !== undefined && meta.strokeMm !== null && meta.strokeMm !== ''
+    ? meta.strokeMm
+    : session.productConfig?.strokeMm;
+  const parsedStroke = Number(rawStroke);
+  const validStroke = Number.isFinite(parsedStroke) && parsedStroke > 0 ? parsedStroke : null;
+  if (profileKind === REFERENCE_KINDS.ANALOG && meta.requireStroke && validStroke === null) {
+    throw new Error(
+      l === 'en'
+        ? 'Stroke length (mm) is required to save an Analog healthy reference profile.'
+        : 'Analog sağlam referans profili kaydetmek için Strok (mm) değeri zorunludur.'
     );
   }
 
   const baseName = rec.name.replace(/\.[^.]+$/, '');
-  const cleanName = String(meta.name || '').trim() || `${baseName}${validStroke ? ' · ' + validStroke + ' mm' : ''}`.trim();
+  const cleanName =
+    String(meta.name || '').trim() ||
+    (profileKind === REFERENCE_KINDS.PULSE
+      ? `${baseName}${pulseStats ? ' · ' + formatPulseVoltageClass(pulseStats.amplitudeV) : ''}`.trim()
+      : `${baseName}${validStroke ? ' · ' + validStroke + ' mm' : ''}`.trim());
   const suffix = Math.random().toString(36).slice(2, 6);
 
   return {
     schemaVersion: 2,
+    profileKind,
     id: meta.id || `ref_${rec.fingerprint}_${Date.now()}_${suffix}`,
     name: cleanName,
-    strokeMm: validStroke,
-    strokeGroupId: validStroke ? getStrokeGroupId(validStroke) : null,
-    fullScaleV: Number.isFinite(Number(meta.fullScaleV)) ? Number(meta.fullScaleV) : session.productConfig?.fullScaleV || null,
-    testProfile: meta.testProfile || 'Standart 50 ms/div, DC/Noise kontrol',
+    strokeMm: profileKind === REFERENCE_KINDS.PULSE ? null : validStroke,
+    strokeGroupId: profileKind === REFERENCE_KINDS.PULSE ? PULSE_REF_GROUP_ID : (validStroke ? getStrokeGroupId(validStroke) : null),
+    fullScaleV:
+      profileKind === REFERENCE_KINDS.PULSE
+        ? (pulseStats ? Number(pulseStats.amplitudeV.toFixed(2)) : null)
+        : (Number.isFinite(Number(meta.fullScaleV)) ? Number(meta.fullScaleV) : session.productConfig?.fullScaleV || null),
+    testProfile:
+      meta.testProfile ||
+      (profileKind === REFERENCE_KINDS.PULSE ? 'Kare Dalga / Enkoder referansı' : 'Standart 50 ms/div, DC/Noise kontrol'),
     sourceRecordingName: rec.name,
     sourceFingerprint: rec.fingerprint,
     createdAt: meta.createdAt || new Date().toISOString(),
-    noiseStats,
-    wiperStats
+    noiseStats: profileKind === REFERENCE_KINDS.ANALOG ? noiseStats : null,
+    wiperStats: profileKind === REFERENCE_KINDS.ANALOG ? wiperStats : null,
+    pulseStats: profileKind === REFERENCE_KINDS.PULSE ? pulseStats : null
   };
 }
 
 /**
- * Compute an averaged composite reference profile across multiple saved profiles in a stroke group.
+ * Compute an averaged composite reference profile across multiple saved profiles in a stroke group or pulse category.
  */
 export function buildGroupAverageProfile(groupId, groupProfiles = [], lang = 'tr') {
   const l = normalizeLang(lang);
+  if (groupId === PULSE_REF_GROUP_ID) {
+    const valid = (Array.isArray(groupProfiles) ? groupProfiles : []).filter(
+      p => p && getReferenceProfileKind(p) === REFERENCE_KINDS.PULSE && p.pulseStats
+    );
+    if (!valid.length) return null;
+    const pulseStats = aggregatePulseStatsList(valid.map(p => p.pulseStats));
+    if (!pulseStats) return null;
+    return {
+      schemaVersion: 2,
+      profileKind: REFERENCE_KINDS.PULSE,
+      id: `avg_${PULSE_REF_GROUP_ID}`,
+      isGroupAverage: true,
+      sourceCount: valid.length,
+      name:
+        l === 'en'
+          ? `Square Wave / Encoder Group Average (${valid.length})`
+          : `Kare Dalga / Enkoder Grup Ortalaması (${valid.length} kayıt)`,
+      strokeMm: null,
+      strokeGroupId: PULSE_REF_GROUP_ID,
+      sourceRecordingName: valid.map(p => p.name).join(', '),
+      createdAt: valid[0].createdAt || new Date().toISOString(),
+      noiseStats: null,
+      wiperStats: null,
+      pulseStats
+    };
+  }
+
   const meta = STROKE_GROUPS.find(g => g.id === groupId);
-  const valid = (Array.isArray(groupProfiles) ? groupProfiles : []).filter(p => p && (p.noiseStats || p.wiperStats));
+  const valid = (Array.isArray(groupProfiles) ? groupProfiles : []).filter(
+    p => p && getReferenceProfileKind(p) === REFERENCE_KINDS.ANALOG && (p.noiseStats || p.wiperStats)
+  );
   if (!meta || !valid.length) return null;
   const repStroke = medianNumList(valid.map(p => Number(p.strokeMm)));
   const lbl = l === 'en' ? meta.labelEn : meta.labelTr;
   return {
     schemaVersion: 2,
+    profileKind: REFERENCE_KINDS.ANALOG,
     id: `avg_${groupId}`,
     isGroupAverage: true,
     sourceCount: valid.length,
@@ -376,7 +552,8 @@ export function buildGroupAverageProfile(groupId, groupProfiles = [], lang = 'tr
     sourceRecordingName: valid.map(p => p.name).join(', '),
     createdAt: valid[0].createdAt || new Date().toISOString(),
     noiseStats: aggregateChannelStatsList(valid.map(p => p.noiseStats), 'noise'),
-    wiperStats: aggregateChannelStatsList(valid.map(p => p.wiperStats), 'wiper')
+    wiperStats: aggregateChannelStatsList(valid.map(p => p.wiperStats), 'wiper'),
+    pulseStats: null
   };
 }
 
@@ -385,14 +562,38 @@ export function buildGroupAverageProfile(groupId, groupProfiles = [], lang = 'tr
  */
 export function normalizeStoredReferenceProfile(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = getReferenceProfileKind(raw);
+  const cleanName = String(raw.name || '').trim();
+  if (!cleanName) return null;
+
+  if (kind === REFERENCE_KINDS.PULSE) {
+    if (!raw.pulseStats || typeof raw.pulseStats !== 'object') return null;
+    return {
+      schemaVersion: 2,
+      profileKind: REFERENCE_KINDS.PULSE,
+      id: String(raw.id || `ref_pst_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+      name: cleanName,
+      strokeMm: null,
+      strokeGroupId: PULSE_REF_GROUP_ID,
+      fullScaleV: Number.isFinite(Number(raw.fullScaleV)) && Number(raw.fullScaleV) > 0 ? Number(raw.fullScaleV) : null,
+      testProfile: typeof raw.testProfile === 'string' ? raw.testProfile : '',
+      sourceRecordingName: typeof raw.sourceRecordingName === 'string' ? raw.sourceRecordingName : cleanName,
+      sourceFingerprint: typeof raw.sourceFingerprint === 'string' ? raw.sourceFingerprint : 'stored',
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+      noiseStats: null,
+      wiperStats: null,
+      pulseStats: raw.pulseStats
+    };
+  }
+
   const hasStats = (raw.noiseStats && typeof raw.noiseStats === 'object') || (raw.wiperStats && typeof raw.wiperStats === 'object');
   if (!hasStats) return null;
   const s = Number(raw.strokeMm);
   const validStroke = Number.isFinite(s) && s > 0 ? s : null;
-  const cleanName = String(raw.name || '').trim();
-  if (!cleanName || validStroke === null) return null;
+  if (validStroke === null) return null;
   return {
     schemaVersion: 2,
+    profileKind: REFERENCE_KINDS.ANALOG,
     id: String(raw.id || `ref_st_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
     name: cleanName,
     strokeMm: validStroke,
@@ -403,7 +604,8 @@ export function normalizeStoredReferenceProfile(raw) {
     sourceFingerprint: typeof raw.sourceFingerprint === 'string' ? raw.sourceFingerprint : 'stored',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
     noiseStats: raw.noiseStats || null,
-    wiperStats: raw.wiperStats || null
+    wiperStats: raw.wiperStats || null,
+    pulseStats: null
   };
 }
 
@@ -414,12 +616,14 @@ export function exportReferenceProfileJson(profile) {
   if (!profile || typeof profile !== 'object') {
     throw new Error('Reference profile object is required.');
   }
+  const kind = getReferenceProfileKind(profile);
   return JSON.stringify(
     {
       schemaVersion: 2,
       wfReferenceProfile: 1,
       ...profile,
-      strokeGroupId: profile.strokeGroupId || (profile.strokeMm ? getStrokeGroupId(profile.strokeMm) : null)
+      profileKind: kind,
+      strokeGroupId: kind === REFERENCE_KINDS.PULSE ? PULSE_REF_GROUP_ID : (profile.strokeGroupId || (profile.strokeMm ? getStrokeGroupId(profile.strokeMm) : null))
     },
     null,
     2
@@ -430,18 +634,23 @@ export function exportReferenceProfileJson(profile) {
  * Serialize a batch of Healthy Reference Profiles into one portable JSON library.
  */
 export function exportReferenceLibraryJson(profiles = []) {
-  const valid = (Array.isArray(profiles) ? profiles : [])
-    .filter(p => p && typeof p === 'object' && !p.isGroupAverage && (p.noiseStats || p.wiperStats));
+  const valid = (Array.isArray(profiles) ? profiles : []).filter(
+    p => p && typeof p === 'object' && !p.isGroupAverage && (p.noiseStats || p.wiperStats || p.pulseStats)
+  );
   return JSON.stringify(
     {
       schemaVersion: 2,
       wfReferenceLibrary: 1,
       exportedAt: new Date().toISOString(),
       count: valid.length,
-      profiles: valid.map(p => ({
-        ...p,
-        strokeGroupId: p.strokeGroupId || (p.strokeMm ? getStrokeGroupId(p.strokeMm) : null)
-      }))
+      profiles: valid.map(p => {
+        const kind = getReferenceProfileKind(p);
+        return {
+          ...p,
+          profileKind: kind,
+          strokeGroupId: kind === REFERENCE_KINDS.PULSE ? PULSE_REF_GROUP_ID : (p.strokeGroupId || (p.strokeMm ? getStrokeGroupId(p.strokeMm) : null))
+        };
+      })
     },
     null,
     2
@@ -501,14 +710,16 @@ export function parseImportedReferenceEntries(rawText, opts = {}) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new Error(l === 'en' ? `Invalid entry #${i + 1} in reference file.` : `Referans dosyasındaki #${i + 1} numaralı kayıt geçersiz.`);
     }
-    const hasStats =
+    const kind = getReferenceProfileKind(entry);
+    const hasPulse = entry.pulseStats && typeof entry.pulseStats === 'object';
+    const hasAnalog =
       (entry.noiseStats && typeof entry.noiseStats === 'object') ||
       (entry.wiperStats && typeof entry.wiperStats === 'object');
-    if (!hasStats) {
+    if (kind === REFERENCE_KINDS.PULSE ? !hasPulse : !hasAnalog) {
       throw new Error(
         l === 'en'
-          ? 'Reference profile JSON does not contain channel baseline statistics (noiseStats / wiperStats).'
-          : 'Referans profili JSON içinde kanal referans istatistikleri (noiseStats / wiperStats) bulunamadı.'
+          ? 'Reference profile JSON does not contain channel baseline statistics (noiseStats / wiperStats / pulseStats).'
+          : 'Referans profili JSON içinde kanal referans istatistikleri (noiseStats / wiperStats / pulseStats) bulunamadı.'
       );
     }
 
@@ -527,7 +738,7 @@ export function parseImportedReferenceEntries(rawText, opts = {}) {
       : opts.fallbackStrokeMm;
     const strokeNum = Number(rawStroke);
     const validStroke = Number.isFinite(strokeNum) && strokeNum > 0 ? strokeNum : null;
-    if (requireStroke && validStroke === null) {
+    if (kind === REFERENCE_KINDS.ANALOG && requireStroke && validStroke === null) {
       throw new Error(
         l === 'en'
           ? `Entry #${i + 1} ("${rawName || 'unnamed'}") is missing mandatory positive 'strokeMm' (Stroke mm).`
@@ -538,17 +749,19 @@ export function parseImportedReferenceEntries(rawText, opts = {}) {
     const fsNum = Number(entry.fullScaleV);
     normalized.push({
       schemaVersion: 2,
+      profileKind: kind,
       id: `ref_imp_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
       name: rawName || (l === 'en' ? 'Imported Reference' : 'İçe Aktarılan Referans'),
-      strokeMm: validStroke,
-      strokeGroupId: validStroke ? getStrokeGroupId(validStroke) : null,
+      strokeMm: kind === REFERENCE_KINDS.PULSE ? null : validStroke,
+      strokeGroupId: kind === REFERENCE_KINDS.PULSE ? PULSE_REF_GROUP_ID : (validStroke ? getStrokeGroupId(validStroke) : null),
       fullScaleV: Number.isFinite(fsNum) && fsNum > 0 ? fsNum : null,
       testProfile: typeof entry.testProfile === 'string' ? entry.testProfile : '',
       sourceRecordingName: typeof entry.sourceRecordingName === 'string' ? entry.sourceRecordingName : (rawName || 'imported.json'),
       sourceFingerprint: typeof entry.sourceFingerprint === 'string' ? entry.sourceFingerprint : 'imported',
       createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
-      noiseStats: entry.noiseStats || null,
-      wiperStats: entry.wiperStats || null
+      noiseStats: kind === REFERENCE_KINDS.ANALOG ? (entry.noiseStats || null) : null,
+      wiperStats: kind === REFERENCE_KINDS.ANALOG ? (entry.wiperStats || null) : null,
+      pulseStats: kind === REFERENCE_KINDS.PULSE ? entry.pulseStats : null
     });
   }
   return normalized;
@@ -599,17 +812,105 @@ export function evaluateAgainstReferenceProfile(
     };
   }
 
+  const refKind = getReferenceProfileKind(referenceProfile);
   const comparisons = [];
   for (let c = 0; c < 2; c++) {
     const role = effectiveRoles[c];
     const base = channelBaselines[c];
     if (!base) continue;
+
+    if (role === 'pulse' && refKind === REFERENCE_KINDS.PULSE && referenceProfile.pulseStats && base.pulseSummary) {
+      const ps = base.pulseSummary;
+      const refP = referenceProfile.pulseStats;
+      const currentMed = ps.plateauP90MedMv ?? 0;
+      const currentP95 = ps.plateauP90P95Mv ?? 0;
+      const currentMax = ps.plateauMaxMv ?? 0;
+      const refMed = refP.plateauP90MedMv ?? 0;
+      const refP95 = refP.plateauP90P95Mv ?? 0;
+      const refMax = refP.plateauMaxMv ?? 0;
+      const effRefMed = Math.max(refMed, refP.stepMv ? refP.stepMv * 0.8 : 20, 20);
+      const effRefP95 = Math.max(refP95, effRefMed * 1.25);
+      const ratioMed = currentMed / effRefMed;
+      const ratioP95 = currentP95 / effRefP95;
+      const refAmp = Number(refP.amplitudeV) || 0;
+      const ampDiffPct = refAmp > 0.5 ? (Math.abs((ps.amplitudeV || 0) - refAmp) / refAmp) * 100 : 0;
+      const dutyDiff =
+        Number.isFinite(ps.medianDutyPct) && Number.isFinite(refP.medianDutyPct)
+          ? Math.abs(ps.medianDutyPct - refP.medianDutyPct)
+          : 0;
+      const scaleMismatch =
+        refP.stepMv && base.typicalStepMv && Math.abs(refP.stepMv - base.typicalStepMv) > 1e-6;
+
+      let state = 'within_reference';
+      let elevReason = null;
+      let stateLabel = l === 'en' ? 'Matches encoder reference' : 'Enkoder referansıyla uyumlu';
+      if (ampDiffPct >= 15) {
+        state = 'elevated_vs_reference';
+        elevReason = 'amplitude';
+        stateLabel =
+          l === 'en'
+            ? `Rail amplitude ${(ps.amplitudeV || 0).toFixed(1)} V vs ref ${refAmp.toFixed(1)} V (${ampDiffPct.toFixed(0)}% diff)`
+            : `Ray genliği ${(ps.amplitudeV || 0).toFixed(1)} V vs ref ${refAmp.toFixed(1)} V (%${ampDiffPct.toFixed(0)} fark)`;
+      } else if (currentMax > Math.max(refMax * 1.05, effRefP95 + Math.max((refP.stepMv || 0) * 1.25, 80), 80)) {
+        state = 'elevated_vs_reference';
+        elevReason = 'plateau_peak';
+        stateLabel =
+          l === 'en'
+            ? `Plateau overshoot ${currentMax.toFixed(0)} mV vs ref max ${refMax.toFixed(0)} mV`
+            : `Plato taşması ${currentMax.toFixed(0)} mV vs ref maks ${refMax.toFixed(0)} mV`;
+      } else if (ratioP95 >= 1.8 && currentP95 - effRefP95 >= 60) {
+        state = 'elevated_vs_reference';
+        elevReason = 'p95';
+        stateLabel = l === 'en' ? `${ratioP95.toFixed(2)}× above ref plateau P95` : `Referans plato P95 değerinin ${ratioP95.toFixed(2)}× üzerinde`;
+      } else if (ratioMed >= 1.5 && currentMed - effRefMed >= 40) {
+        state = 'elevated_vs_reference';
+        elevReason = 'med';
+        stateLabel = l === 'en' ? `${ratioMed.toFixed(2)}× above ref plateau median` : `Referans plato medyanının ${ratioMed.toFixed(2)}× üzerinde`;
+      } else if (dutyDiff >= 10) {
+        state = 'elevated_vs_reference';
+        elevReason = 'duty';
+        stateLabel =
+          l === 'en'
+            ? `Duty ${ps.medianDutyPct.toFixed(1)}% vs ref ${refP.medianDutyPct.toFixed(1)}%`
+            : `Doluluk %${ps.medianDutyPct.toFixed(1)} vs ref %${refP.medianDutyPct.toFixed(1)}`;
+      }
+
+      comparisons.push({
+        channelIndex: c,
+        channelName: `CH${c + 1}`,
+        role,
+        profileKind: REFERENCE_KINDS.PULSE,
+        currentMedMv: currentMed,
+        refMedMv: refMed,
+        currentP95Mv: currentP95,
+        refP95Mv: refP95,
+        currentMaxMv: currentMax,
+        refMaxMv: refMax,
+        currentAmpV: ps.amplitudeV,
+        refAmpV: refAmp,
+        ampDiffPct,
+        currentDutyPct: ps.medianDutyPct,
+        refDutyPct: refP.medianDutyPct,
+        ratioMed,
+        ratioP95,
+        scaleMismatch,
+        currentStepMv: base.typicalStepMv,
+        refStepMv: refP.stepMv,
+        state,
+        elevReason,
+        stateLabel
+      });
+      continue;
+    }
+
     const refStats =
-      role === 'noise' || role === 'reference'
-        ? referenceProfile.noiseStats
-        : role === 'wiper'
-          ? referenceProfile.wiperStats
-          : null;
+      refKind === REFERENCE_KINDS.ANALOG
+        ? role === 'noise' || role === 'reference'
+          ? referenceProfile.noiseStats
+          : role === 'wiper'
+            ? referenceProfile.wiperStats
+            : null
+        : null;
 
     if (!refStats) continue;
 
@@ -642,6 +943,7 @@ export function evaluateAgainstReferenceProfile(
       channelIndex: c,
       channelName: `CH${c + 1}`,
       role,
+      profileKind: REFERENCE_KINDS.ANALOG,
       currentMedMv: currentMed,
       refMedMv: refMed,
       currentP95Mv: currentP95,
@@ -657,10 +959,33 @@ export function evaluateAgainstReferenceProfile(
     });
   }
 
+  if (comparisons.length === 0) {
+    return {
+      hasReference: true,
+      profileName: referenceProfile.name,
+      profileKind: refKind,
+      status: 'kind_mismatch',
+      label:
+        l === 'en'
+          ? `Reference category mismatch (${referenceProfile.name})`
+          : `Referans kategorisi kayıtla uyuşmuyor (${referenceProfile.name})`,
+      detail:
+        refKind === REFERENCE_KINDS.PULSE
+          ? l === 'en'
+            ? 'Selected reference is a Square Wave / Pulse Encoder profile, while active channels have analog roles.'
+            : 'Seçili referans Kare Dalga / Enkoder kategorisinde; aktif kayıtta Enkoder rolünde kanal yok.'
+          : l === 'en'
+            ? 'Selected reference is an Analog (Stroke) profile, while active channels do not have matching Analog roles.'
+            : 'Seçili referans Analog / Cetvel kategorisinde; aktif kayıtta eşleşen Analog kanal yok.',
+      comparisons: []
+    };
+  }
+
   const anyElevated = comparisons.some(x => x.state === 'elevated_vs_reference');
   return {
     hasReference: true,
     profileName: referenceProfile.name,
+    profileKind: refKind,
     status: anyElevated ? 'elevated_vs_reference' : 'within_reference',
     label: anyElevated
       ? l === 'en'
@@ -670,15 +995,20 @@ export function evaluateAgainstReferenceProfile(
         ? `Matches reference (${referenceProfile.name})`
         : `Referans profiliyle uyumlu (${referenceProfile.name})`,
     detail: comparisons
-      .map(
-        x =>
-          `${x.channelName}: med ${x.currentMedMv.toFixed(0)} vs ref ${x.refMedMv.toFixed(0)} mV (${x.stateLabel})` +
+      .map(x => {
+        const core =
+          x.profileKind === REFERENCE_KINDS.PULSE
+            ? `${x.channelName}: ${(x.currentAmpV || 0).toFixed(1)} V · ${l === 'en' ? 'plateau' : 'plato'} ${x.currentP95Mv.toFixed(0)} vs ref ${x.refP95Mv.toFixed(0)} mV (${x.stateLabel})`
+            : `${x.channelName}: med ${x.currentMedMv.toFixed(0)} vs ref ${x.refMedMv.toFixed(0)} mV (${x.stateLabel})`;
+        return (
+          core +
           (x.scaleMismatch
             ? l === 'en'
               ? ` [Note: different step ${x.currentStepMv} vs ${x.refStepMv} mV]`
               : ` [Not: farklı adım ${x.currentStepMv} vs ${x.refStepMv} mV]`
             : '')
-      )
+        );
+      })
       .join(' · '),
     comparisons
   };
@@ -686,16 +1016,92 @@ export function evaluateAgainstReferenceProfile(
 
 /**
  * Detect localized contiguous block zones exceeding a selected healthy reference profile.
- * Merges consecutive exceeding blocks strictly inside the same frame.
- * ContextRail: TASK-0010
- * Invariant: Layer B compares same-metric rawP90/quadP90 against reference maxP90 ceiling + step margin with no fingerprint bypass.
+ * Supports both Analog (rawP90/quadP90) and Square Wave / Pulse Encoder (edge-excluded plateauBlocks) pure-math ceilings.
+ * ContextRail: TASK-0019
+ * Invariant: Layer B compares identical metrics against reference max ceiling + step margin with zero fingerprint bypass across Analog and Pulse categories.
  */
-export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, referenceProfile) {
+export function detectReferenceDeviationZones(blockMetrics, effectiveRoles, referenceProfile, pulseBlocks = null) {
   if (!referenceProfile || !Array.isArray(blockMetrics)) return [];
   const zones = [];
+  const refKind = getReferenceProfileKind(referenceProfile);
 
   for (let c = 0; c < 2; c++) {
     const role = effectiveRoles[c];
+
+    if (role === 'pulse' && refKind === REFERENCE_KINDS.PULSE && referenceProfile.pulseStats) {
+      const pBlocks = Array.isArray(pulseBlocks) ? pulseBlocks[c] : null;
+      if (!Array.isArray(pBlocks) || !pBlocks.length) continue;
+      const refP = referenceProfile.pulseStats;
+      const refMed = refP.plateauP90MedMv ?? 0;
+      const refP95 = refP.plateauP90P95Mv ?? 0;
+      const refMax = refP.plateauMaxMv ?? 0;
+      const refStepMv = Number.isFinite(refP.stepMv) && refP.stepMv > 0 ? refP.stepMv : 0;
+      const refBaseFloor = Math.max(refMed, refStepMv ? refStepMv * 0.8 : 20, 20);
+      const refLimitMv = Math.max(
+        (refP95 || refBaseFloor) * 1.45,
+        (refP95 || refBaseFloor) + Math.max(refStepMv * 1.25, 80),
+        refMax ? refMax * 1.05 : 0,
+        refBaseFloor + 80,
+        80
+      );
+
+      let active = null;
+      for (let i = 0; i < pBlocks.length; i++) {
+        const b = pBlocks[i];
+        const metricMv = Math.max(b.p90Mv || 0, b.ppMv || 0);
+        if (metricMv < refLimitMv) {
+          if (active) {
+            zones.push(active);
+            active = null;
+          }
+          continue;
+        }
+        const s0 = Math.max(0, (b.startSampleNumber || 1) - 1);
+        const s1 = Math.max(s0, (b.endSampleNumber || 1) - 1);
+        const ratio = metricMv / refBaseFloor;
+        if (active && active.frameIndex === b.frameIndex && s0 <= active.endSampleIndex + 65) {
+          active.endSampleIndex = s1;
+          active.endSampleNumber = b.endSampleNumber;
+          active.endX = b.endX;
+          active.blockCount++;
+          if (metricMv > active.maxSpreadMv) {
+            active.maxSpreadMv = metricMv;
+            active.maxPpMv = Math.max(active.maxPpMv, b.ppMv || metricMv);
+            active.peakSampleIndex = Math.round((s0 + s1) * 0.5);
+            active.peakX = b.centerX;
+            active.ratio = ratio;
+          } else {
+            active.maxPpMv = Math.max(active.maxPpMv, b.ppMv || metricMv);
+          }
+        } else {
+          if (active) zones.push(active);
+          active = {
+            channelIndex: c,
+            role,
+            frameIndex: b.frameIndex,
+            frameNumber: b.frameNumber,
+            startSampleIndex: s0,
+            endSampleIndex: s1,
+            startSampleNumber: b.startSampleNumber,
+            endSampleNumber: b.endSampleNumber,
+            peakSampleIndex: Math.round((s0 + s1) * 0.5),
+            startX: b.startX,
+            endX: b.endX,
+            peakX: b.centerX,
+            maxSpreadMv: metricMv,
+            maxPpMv: b.ppMv || metricMv,
+            refBaselineMv: refBaseFloor,
+            ratio,
+            blockCount: 1,
+            refName: referenceProfile.name || ''
+          };
+        }
+      }
+      if (active) zones.push(active);
+      continue;
+    }
+
+    if (refKind !== REFERENCE_KINDS.ANALOG) continue;
     const refStats =
       role === 'noise' || role === 'reference'
         ? referenceProfile.noiseStats

@@ -29,8 +29,8 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
 - **Adaptive Multi-Scale Analog & Digital Square Wave / Pulse Encoder Analysis:**
   - Supports **Auto Suggest**, **DC / Noise Monitor** (`Sabit / Gürültü Kanalı`), **Position / Motion Output** (`Konum / Hareket Çıkışı`), **Square Wave / Pulse Encoder** (`Kare Dalga / Enkoder`), and **Generic Signal** (`Genel Sinyal`).
   - Subbar **`Mod: Analog ↔ Mod: Enkoder`** (`Mode: Analog ↔ Encoder`) toggle auto-switches on load and adapts default navigation (Analog: proportional X/Y wheel + 2D box drag + dual `Alt Grafik: Dalgalanma ↔ Sıçrama`; Encoder: horizontal X-only wheel + full-height horizontal time-strip drag + single `Alt Grafik: Plato (mV)` with unlocked `Ctrl+Wheel`, `Auto Y`, `V/div` up to `10 V/div`, and middle-drag pan).
-  - Analog profiles run independent per-channel CH1/CH2 auto baselines, strictly monotonic explicit `CH1 Tol / CH2 Tol (mV)` thresholds, intra-frame event clustering, and pure-math Layer B healthy reference comparison across 4 collapsible stroke brackets persisted locally in JSON.
-  - Digital **Square Wave / Pulse Encoder** profile detects missing pulses, narrow glitches/bounce, duty-cycle drift, edge-excluded plateau ringing/overshoot, stuck/dead frames, and dual-channel Quadrature A/B 90° phase mismatches without firing false spikes on legitimate 5 V / 24 V switching edges.
+  - Analog profiles run independent per-channel CH1/CH2 auto baselines, strictly monotonic explicit `CH1 Tol / CH2 Tol (mV)` thresholds, intra-frame event clustering, and pure-math Layer B healthy reference comparison across 4 collapsible stroke brackets persisted locally in JSON (`Settings → 3. Healthy Reference Profiles → Analog / Position`).
+  - Digital **Square Wave / Pulse Encoder** profile detects missing pulses, narrow glitches/bounce, duty-cycle drift, edge-excluded plateau ringing/overshoot, stuck/dead frames, and dual-channel Quadrature A/B 90° phase mismatches without firing false spikes on legitimate 5 V / 24 V switching edges, with its own stroke-free **Square Wave / Encoder** healthy reference category comparing rail amplitude, duty cycle, and plateau ripple ceilings.
   - Non-verdict engineering policy: software never issues automated pass/fail decisions, never converts DC / Noise Monitor or Pulse Encoder voltage to `mm`, and leaves unmeasured stroke spans gray.
 - **Adaptive Dark/Light Brand Theme & Selectable Vector A4 PDF Reports:**
   - **Settings → 1. Brand & Report Theme:** Configure optional Company Name (always paired alongside `Waveform Analyzer`), frameless PNG/SVG logo (with height slider, companion name option for square/round logos, automatic subtle thin alpha-following outer contour so same-color logos stay visible, and optional contrast backing), and Dark/Light Header & Report Theme color via built-in offline HSV/HEX/EyeDropper + WinForms ColorDialog picker with WCAG automatic text/control contrast.
@@ -63,7 +63,7 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
 ### Commands
 
 ```bash
-# Canonical verification (34 unit/regression/pulse/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
+# Canonical verification (35 unit/regression/pulse/reference/theme/3.2M benchmark suites + fixture parity + strict ContextRail)
 node scripts/verify.mjs
 
 # Build full offline HTML & single-file desktop EXE (with synthetic sample fixtures)

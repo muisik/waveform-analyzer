@@ -1732,7 +1732,8 @@ export function scanInspectionCandidates(
     }));
 
   // Reference Profile Localized Deviations (Katman B zones rendered distinctly as reference class)
-  const refZones = detectReferenceDeviationZones(blockMetrics, normalizedRoles, referenceProfile);
+  const pulseBlocksArr = pulseResults.map(r => (r ? r.plateauBlocks : null));
+  const refZones = detectReferenceDeviationZones(blockMetrics, normalizedRoles, referenceProfile, pulseBlocksArr);
   const referenceFindings = refZones.map(rz => {
     const c = rz.channelIndex;
     const otherC = 1 - c;

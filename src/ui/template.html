@@ -574,11 +574,22 @@
           <div id="refActiveSessionBar" class="ref-session-status"></div>
           <div id="prodSummaryText" class="hint" style="font-weight:600;color:#0f766e;margin-bottom:6px"></div>
 
+          <div class="ref-kind-tabs" role="tablist" aria-label="Referans Kategorisi">
+            <button id="refKindAnalogBtn" class="ref-kind-tab active" type="button" role="tab" aria-selected="true">
+              <span data-i18n="refKindAnalogTab">Analog / Cetvel (Strok Grupları)</span>
+              <span id="refKindAnalogCount" class="badge badge-muted">0</span>
+            </button>
+            <button id="refKindPulseBtn" class="ref-kind-tab" type="button" role="tab" aria-selected="false">
+              <span data-i18n="refKindPulseTab">Kare Dalga / Enkoder</span>
+              <span id="refKindPulseCount" class="badge badge-muted">0</span>
+            </button>
+          </div>
+
           <div class="ref-form-row">
             <label style="flex:1;min-width:190px"><span data-i18n="refProfNameLabel">Referans Adı</span>
               <input id="refProfileNameInput" type="text" placeholder="Örn: LIN-100 Sağlam">
             </label>
-            <label style="width:170px"><span data-i18n="refProfStrokeLabel">Strok (mm · Zorunlu) *</span>
+            <label id="refProfileStrokeWrap" style="width:170px"><span data-i18n="refProfStrokeLabel">Strok (mm · Zorunlu) *</span>
               <input id="refProfileStrokeInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="mm (Zorunlu)">
             </label>
             <span id="refStrokeGroupPreview" class="badge badge-muted ref-group-preview">—</span>
@@ -593,14 +604,14 @@
 
           <div id="refPendingImportCard" class="ref-pending-card" style="display:none;">
             <div class="ref-pending-head">
-              <strong data-i18n="refPendingTitle">Tekil Kayıt İçe Aktarma (Ad & Strok Onayı)</strong>
+              <strong id="refPendingTitleEl" data-i18n="refPendingTitle">Tekil Kayıt İçe Aktarma (Ad & Strok Onayı)</strong>
               <span id="refPendingImportFile" class="badge badge-status"></span>
             </div>
             <div class="ref-form-row">
               <label style="flex:1;min-width:190px"><span data-i18n="refPendingNameLabel">Referans Adı *</span>
                 <input id="refPendingNameInput" type="text" placeholder="Örn: LIN-400 Sağlam #1">
               </label>
-              <label style="width:170px"><span data-i18n="refPendingStrokeLabel">Strok (mm · Zorunlu) *</span>
+              <label id="refPendingStrokeWrap" style="width:170px"><span data-i18n="refPendingStrokeLabel">Strok (mm · Zorunlu) *</span>
                 <input id="refPendingStrokeInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="mm (Zorunlu)">
               </label>
               <span id="refPendingGroupPreview" class="badge badge-muted ref-group-preview">—</span>

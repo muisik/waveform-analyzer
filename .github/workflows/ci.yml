@@ -120,7 +120,7 @@ jobs:
             "## Waveform Analyzer $tag (Production Windows x64 Single-File EXE)",
             "",
             "- **100% Offline Single-File EXE:** Built with ``--no-fixtures`` (zero sample data embedded, zero local HTTP/TCP server, zero network requests).",
-            "- **Analog & Square Wave / Pulse Encoder Analysis:** Dual-channel UNI-T ``.REC`` & physical-unit ``.CSV`` inspection with ``Mod: Analog <-> Encoder``, horizontal time-strip Encoder zoom, A–B cursor pulse counting, independent CH1/CH2 roles & ``Tol (mV)``, and 4-stroke-bracket healthy reference comparisons.",
+            "- **Analog & Square Wave / Pulse Encoder Analysis:** Dual-channel UNI-T ``.REC`` & physical-unit ``.CSV`` inspection with ``Mod: Analog <-> Encoder``, horizontal time-strip Encoder zoom, A–B cursor pulse counting, independent CH1/CH2 roles & ``Tol (mV)``, and separate Analog (4 stroke brackets) vs stroke-free Square Wave / Encoder healthy reference libraries.",
             "- **Brand Theme & Selectable Vector A4 PDF Reports:** Configure Company Name, transparent PNG/SVG logo with automatic hairline contour, and WCAG-adaptive Dark/Light header color in **Settings → 1. Brand & Report Theme**; auto-populate findings and export paginated selectable A4 PDFs via WebView2 ``PrintToPdfAsync``.",
             "",
             "### Verification & Integrity",

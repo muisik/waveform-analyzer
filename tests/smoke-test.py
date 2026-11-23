@@ -1194,6 +1194,89 @@ def run_browser_smoke_tests():
             time.sleep(0.35)
             assert driver.find_element(By.ID, "signalModeCurVal").text == "Enkoder" and driver.find_element(By.ID, "lowerModeToggleBtn").get_attribute("disabled") is not None
 
+            # 7) Option B Separate Reference Categories (Analog Stroke Groups | Square Wave / Encoder) (TASK-0019)
+            driver.find_element(By.ID, "openSettingsBtn").click()
+            time.sleep(0.2)
+            ref_pulse_tab = driver.execute_script("""
+                return {
+                    pulseActive: document.getElementById('refKindPulseBtn').classList.contains('active'),
+                    analogActive: document.getElementById('refKindAnalogBtn').classList.contains('active'),
+                    strokeHidden: document.getElementById('refProfileStrokeWrap').style.display === 'none',
+                    previewText: document.getElementById('refStrokeGroupPreview').textContent
+                };
+            """)
+            assert ref_pulse_tab["pulseActive"] and not ref_pulse_tab["analogActive"], f"Settings must auto-open Encoder reference tab for pulse recording: {ref_pulse_tab}"
+            assert ref_pulse_tab["strokeHidden"] and "Strok gerekmez" in ref_pulse_tab["previewText"], f"Encoder reference tab must hide mandatory stroke input: {ref_pulse_tab}"
+
+            # Save active 24V Encoder recording WITHOUT stroke -> succeeds cleanly into Encoder category
+            driver.find_element(By.ID, "refProfileNameInput").clear()
+            driver.find_element(By.ID, "refProfileNameInput").send_keys("24V-Enkoder-Ref")
+            driver.find_element(By.ID, "createRefProfileBtn").click()
+            time.sleep(0.25)
+            pulse_ref_saved = driver.execute_script("""
+                return {
+                    fb: document.getElementById('refProfileFeedback').textContent,
+                    fbOk: document.getElementById('refProfileFeedback').classList.contains('is-ok'),
+                    pCount: document.getElementById('refKindPulseCount').textContent,
+                    aCount: document.getElementById('refKindAnalogCount').textContent,
+                    activeBar: document.getElementById('refActiveBar').textContent,
+                    panelText: document.getElementById('refAccordionsContainer').textContent
+                };
+            """)
+            assert pulse_ref_saved["fbOk"] and pulse_ref_saved["pCount"] == "1" and "24 V HTL" in pulse_ref_saved["activeBar"], f"Saving Encoder reference failed: {pulse_ref_saved}"
+            assert "24V-Enkoder-Ref" in pulse_ref_saved["panelText"] and "Plato P95" in pulse_ref_saved["panelText"], f"Encoder ref row missing summary: {pulse_ref_saved}"
+
+            # Import 5V clean pulse recording directly via #importRefFileInput -> stroke field MUST stay hidden in confirmation card, Group Average appears at 2 records!
+            pulse_5v = ROOT / "samples" / "11_PulseEncoder_5V_Clean_AB_Quadrature.rec"
+            if pulse_5v.exists():
+                driver.find_element(By.ID, "importRefFileInput").send_keys(str(pulse_5v))
+                time.sleep(0.35)
+                pending_pulse = driver.execute_script("""
+                    return {
+                        visible: document.getElementById('refPendingImportCard').style.display !== 'none',
+                        strokeHidden: document.getElementById('refPendingStrokeWrap').style.display === 'none',
+                        preview: document.getElementById('refPendingGroupPreview').textContent
+                    };
+                """)
+                assert pending_pulse["visible"] and pending_pulse["strokeHidden"] and "5 V TTL" in pending_pulse["preview"], f"Encoder pending import card check failed: {pending_pulse}"
+                driver.find_element(By.ID, "refPendingNameInput").clear()
+                driver.find_element(By.ID, "refPendingNameInput").send_keys("5V-Enkoder-Saglam")
+                driver.find_element(By.ID, "confirmPendingRefImportBtn").click()
+                time.sleep(0.3)
+                after_two = driver.execute_script("""
+                    return {
+                        pCount: document.getElementById('refKindPulseCount').textContent,
+                        panelText: document.getElementById('refAccordionsContainer').textContent
+                    };
+                """)
+                assert after_two["pCount"] == "2" and "Grup Ortalaması" in after_two["panelText"] and "5V-Enkoder-Saglam" in after_two["panelText"], f"Expected 2 pulse refs + Group Average: {after_two}"
+
+            # Switch to Analog tab -> 4 stroke accordions appear and stroke input is visible again, completely isolated from Pulse count
+            driver.find_element(By.ID, "refKindAnalogBtn").click()
+            time.sleep(0.15)
+            analog_ref_tab = driver.execute_script("""
+                return {
+                    analogActive: document.getElementById('refKindAnalogBtn').classList.contains('active'),
+                    strokeVisible: document.getElementById('refProfileStrokeWrap').style.display !== 'none',
+                    accordions: document.querySelectorAll('#refAccordionsContainer details.ref-accordion').length
+                };
+            """)
+            assert analog_ref_tab["analogActive"] and analog_ref_tab["strokeVisible"] and analog_ref_tab["accordions"] == 4, f"Analog reference tab check failed: {analog_ref_tab}"
+            driver.find_element(By.ID, "settingsCancelBtn").click()
+            time.sleep(0.2)
+
+            # Verify purple Layer B Reference Deviation appeared in Tab 2 when 24V faulted recording compares against active 5V-Enkoder-Saglam!
+            if pulse_5v.exists():
+                driver.find_element(By.ID, "tabBtnFindings").click()
+                time.sleep(0.25)
+                Select(driver.find_element(By.ID, "candFilterSource")).select_by_value("reference")
+                time.sleep(0.15)
+                pulse_ref_rows = driver.find_elements(By.CSS_SELECTOR, "#findingsTable tbody tr.finding-row")
+                assert len(pulse_ref_rows) >= 1, f"Expected >=1 purple Layer B deviation row for 24V overshoot vs 5V clean ref, got {len(pulse_ref_rows)}"
+                Select(driver.find_element(By.ID, "candFilterSource")).select_by_value("all")
+                driver.find_element(By.ID, "tabBtnReview").click()
+                time.sleep(0.15)
+
         print("  [PASS] Grouped findings, Tab 2/3, Settings, Adaptive Header Theme, Pulse Encoder Mode/Strip/Unlocked-Y, Global TR<->EN sync, W3C Middle-Pan vs Left-Box, Rapid V/div->2, Fullscreen preserved")
 
     finally:

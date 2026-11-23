@@ -23,9 +23,14 @@ import { computeBlockResidual } from '../src/analysis/local-variation.js';
 import { CHANNEL_ROLES, SENSITIVITY_PRESETS } from '../src/analysis/events.js';
 import { createRecordingSession, computeEquivalentPosition } from '../src/model/recording.js';
 import {
+  REFERENCE_KINDS,
+  PULSE_REF_GROUP_ID,
+  getReferenceProfileKind,
+  formatPulseVoltageClass,
   getStrokeGroupId,
   buildReferenceProfileFromSession,
   buildGroupAverageProfile,
+  normalizeStoredReferenceProfile,
   estimateStrokePosition,
   exportReferenceProfileJson,
   exportReferenceLibraryJson,
@@ -1197,6 +1202,99 @@ test('Signal mode toggle, unrestricted mixed pulse/analog roles & A/B cursor pul
   const enMeta = getLowerModeMeta('pulse_plateau', 'en');
   assert.ok(trMeta.caption.includes('Mantık Platosu') && trMeta.yAxisTitle.includes('Plato'));
   assert.ok(enMeta.caption.includes('Logic Plateau') && enMeta.yAxisTitle.includes('Plateau'));
+});
+
+// ContextRail: TASK-0019
+// Invariant: Square Wave / Pulse Encoder healthy reference profiles stay cleanly separated from Analog stroke brackets, require no stroke, uphold pure-math self-reference invariance, flag cross-category mismatch honestly, and roundtrip cleanly with legacy Analog references in batch JSON.
+test('Pulse Encoder healthy reference profiles: stroke-free save, pure-math Layer B comparison, cross-kind mismatch guard & mixed JSON roundtrip', () => {
+  const clean5Path = path.join(rootDir, 'samples', '11_PulseEncoder_5V_Clean_AB_Quadrature.rec');
+  const fault24Path = path.join(rootDir, 'samples', '12_PulseEncoder_24V_MissingPulse_Glitch_Phase.rec');
+  assert.ok(fs.existsSync(clean5Path) && fs.existsSync(fault24Path), 'Pulse sample recordings must exist');
+
+  const s5 = createRecordingSession(parseREC(fs.readFileSync(clean5Path), '11_Pulse5V.rec'));
+  const s24 = createRecordingSession(parseREC(fs.readFileSync(fault24Path), '12_Pulse24V.rec'));
+  const sAnalog = createRecordingSession(recNoisy, { productConfig: { strokeMm: 400 } });
+
+  // 1. Building Pulse references succeeds WITHOUT stroke even when requireStroke=true
+  const ref5 = buildReferenceProfileFromSession(s5, {
+    name: '5V-Encoder-Healthy',
+    requireStroke: true,
+    lang: 'tr'
+  });
+  assert.equal(ref5.profileKind, REFERENCE_KINDS.PULSE);
+  assert.equal(getReferenceProfileKind(ref5), REFERENCE_KINDS.PULSE);
+  assert.equal(ref5.strokeMm, null);
+  assert.equal(ref5.strokeGroupId, PULSE_REF_GROUP_ID);
+  assert.equal(formatPulseVoltageClass(ref5.pulseStats.amplitudeV), '5 V TTL');
+  assert.ok(ref5.pulseStats.plateauMaxMv <= 160, `Clean 5V pulse plateau max should stay <= 2 LSB (160 mV), got ${ref5.pulseStats.plateauMaxMv}`);
+  assert.ok(ref5.pulseStats.quadrature && ref5.pulseStats.quadrature.isQuadrature);
+
+  const ref24 = buildReferenceProfileFromSession(s24, {
+    name: '24V-Encoder-Baseline',
+    requireStroke: true,
+    lang: 'tr'
+  });
+  assert.equal(ref24.profileKind, REFERENCE_KINDS.PULSE);
+  assert.equal(formatPulseVoltageClass(ref24.pulseStats.amplitudeV), '24 V HTL');
+  assert.ok(ref24.pulseStats.plateauMaxMv >= 5000);
+
+  // 2. Self-reference pure-math invariance (zero false purple findings, no fingerprint bypass)
+  s5.setReferenceProfile(ref5);
+  assert.equal(s5.candidateScan.layerEval.layerB.status, 'within_reference');
+  assert.equal(s5.candidateScan.findings.filter(f => f.sourceKind === 'reference').length, 0);
+
+  s24.setReferenceProfile(ref24);
+  assert.equal(s24.candidateScan.layerEval.layerB.status, 'within_reference');
+  assert.equal(s24.candidateScan.findings.filter(f => f.sourceKind === 'reference').length, 0);
+
+  // 3. Faulted 24V pulse vs clean 24V healthy reference -> catches CH1 5.2V plateau overshoot as purple Layer B deviation
+  const healthy24Ref = {
+    ...ref24,
+    id: 'ref_healthy_24v_clean',
+    name: '24V-Healthy-Clean',
+    pulseStats: { ...ref24.pulseStats, plateauP90MedMv: 0, plateauP90P95Mv: 0, plateauMaxMv: 0 }
+  };
+  s24.setReferenceProfile(healthy24Ref);
+  assert.equal(s24.candidateScan.layerEval.layerB.status, 'elevated_vs_reference');
+  const purple24 = s24.candidateScan.findings.filter(f => f.sourceKind === 'reference');
+  assert.ok(purple24.length >= 1, `Expected >=1 purple Layer B plateau overshoot finding vs healthy 24V ref, got ${purple24.length}`);
+  assert.equal(purple24[0].channelIndex, 0);
+
+  // Also test reactive TR <-> EN localization of Layer B pulse comparison
+  s24.setLanguage('en');
+  assert.ok(s24.candidateScan.layerEval.layerB.label.includes('Diverges from reference'));
+  assert.ok(s24.candidateScan.layerEval.layerB.detail.includes('Plateau overshoot'));
+  s24.setLanguage('tr');
+  assert.ok(s24.candidateScan.layerEval.layerB.detail.includes('Plato taşması'));
+
+  // 4. Cross-category mismatch guard (Analog vs Pulse & Pulse vs Analog MUST report kind_mismatch, never within_reference)
+  const refAnalog = buildReferenceProfileFromSession(sAnalog, { name: 'LIN-400', strokeMm: 400, requireStroke: true });
+  s5.setReferenceProfile(refAnalog);
+  assert.equal(s5.candidateScan.layerEval.layerB.status, 'kind_mismatch');
+  assert.equal(s5.candidateScan.findings.filter(f => f.sourceKind === 'reference').length, 0);
+
+  sAnalog.setReferenceProfile(ref5);
+  assert.equal(sAnalog.candidateScan.layerEval.layerB.status, 'kind_mismatch');
+  assert.equal(sAnalog.candidateScan.findings.filter(f => f.sourceKind === 'reference').length, 0);
+
+  // 5. Pulse group average & mixed Analog+Pulse batch JSON export/import + legacy analog compatibility
+  const pulseAvg = buildGroupAverageProfile(PULSE_REF_GROUP_ID, [ref5, ref24], 'tr');
+  assert.ok(pulseAvg && pulseAvg.isGroupAverage && pulseAvg.profileKind === REFERENCE_KINDS.PULSE && pulseAvg.pulseStats);
+
+  const batchJson = exportReferenceLibraryJson([refAnalog, ref5, ref24]);
+  const reimported = parseImportedReferenceEntries(batchJson, { requireName: true, requireStroke: true, lang: 'en' });
+  assert.equal(reimported.length, 3);
+  assert.equal(getReferenceProfileKind(reimported[0]), REFERENCE_KINDS.ANALOG);
+  assert.equal(reimported[0].strokeMm, 400);
+  assert.equal(getReferenceProfileKind(reimported[1]), REFERENCE_KINDS.PULSE);
+  assert.equal(reimported[1].strokeMm, null);
+  assert.equal(reimported[1].strokeGroupId, PULSE_REF_GROUP_ID);
+
+  // Legacy analog profile JSON without profileKind still normalizes cleanly to 'analog'
+  const legacyRaw = { ...refAnalog };
+  delete legacyRaw.profileKind;
+  const normLegacy = normalizeStoredReferenceProfile(legacyRaw);
+  assert.ok(normLegacy && normLegacy.profileKind === REFERENCE_KINDS.ANALOG && normLegacy.strokeMm === 400);
 });
 
 console.log(`\nALL ${passed} TEST SUITES PASSED SUCCESSFULLY.`);

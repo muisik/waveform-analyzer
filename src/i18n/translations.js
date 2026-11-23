@@ -736,13 +736,67 @@ export function formatLayerEvalTexts(layerEvalMeta, referenceProfile, productCon
           : 'Bu ürün ailesi ve strok grubu için doğrulanmış sağlam referans ölçümü yüklü değil; analiz yalnızca kayıt içi adaptif stabilite (Katman A) temelinde çalıştı.',
       comparisons: []
     };
+  } else if (layerBMeta.status === 'kind_mismatch') {
+    const isPulseRef = layerBMeta.profileKind === 'pulse';
+    layerB = {
+      hasReference: true,
+      profileName: referenceProfile.name,
+      profileKind: layerBMeta.profileKind || 'analog',
+      status: 'kind_mismatch',
+      label:
+        l === 'en'
+          ? `Reference category mismatch (${referenceProfile.name})`
+          : `Referans kategorisi kayıtla uyuşmuyor (${referenceProfile.name})`,
+      detail: isPulseRef
+        ? l === 'en'
+          ? 'Selected reference is a Square Wave / Pulse Encoder profile, while active channels have analog roles.'
+          : 'Seçili referans Kare Dalga / Enkoder kategorisinde; aktif kayıtta Enkoder rolünde kanal yok.'
+        : l === 'en'
+          ? 'Selected reference is an Analog (Stroke) profile, while active channels do not have matching Analog roles.'
+          : 'Seçili referans Analog / Cetvel kategorisinde; aktif kayıtta eşleşen Analog kanal yok.',
+      comparisons: []
+    };
   } else {
     const comps = (layerBMeta.comparisons || []).map(x => {
-      let stateLabel = l === 'en' ? 'Matches reference band' : 'Referans bandıyla uyumlu';
-      if (x.elevReason === 'p95') {
-        stateLabel = l === 'en' ? `${x.ratioP95.toFixed(2)}× above ref P95` : `Referans P95 değerinin ${x.ratioP95.toFixed(2)}× üzerinde`;
+      const isPulseComp = x.profileKind === 'pulse';
+      let stateLabel = isPulseComp
+        ? l === 'en'
+          ? 'Matches encoder reference'
+          : 'Enkoder referansıyla uyumlu'
+        : l === 'en'
+          ? 'Matches reference band'
+          : 'Referans bandıyla uyumlu';
+      if (x.elevReason === 'amplitude') {
+        stateLabel =
+          l === 'en'
+            ? `Rail amplitude ${(x.currentAmpV || 0).toFixed(1)} V vs ref ${(x.refAmpV || 0).toFixed(1)} V (${(x.ampDiffPct || 0).toFixed(0)}% diff)`
+            : `Ray genliği ${(x.currentAmpV || 0).toFixed(1)} V vs ref ${(x.refAmpV || 0).toFixed(1)} V (%${(x.ampDiffPct || 0).toFixed(0)} fark)`;
+      } else if (x.elevReason === 'plateau_peak') {
+        stateLabel =
+          l === 'en'
+            ? `Plateau overshoot ${(x.currentMaxMv || 0).toFixed(0)} mV vs ref max ${(x.refMaxMv || 0).toFixed(0)} mV`
+            : `Plato taşması ${(x.currentMaxMv || 0).toFixed(0)} mV vs ref maks ${(x.refMaxMv || 0).toFixed(0)} mV`;
+      } else if (x.elevReason === 'duty') {
+        stateLabel =
+          l === 'en'
+            ? `Duty ${(x.currentDutyPct || 0).toFixed(1)}% vs ref ${(x.refDutyPct || 0).toFixed(1)}%`
+            : `Doluluk %${(x.currentDutyPct || 0).toFixed(1)} vs ref %${(x.refDutyPct || 0).toFixed(1)}`;
+      } else if (x.elevReason === 'p95') {
+        stateLabel = isPulseComp
+          ? l === 'en'
+            ? `${x.ratioP95.toFixed(2)}× above ref plateau P95`
+            : `Referans plato P95 değerinin ${x.ratioP95.toFixed(2)}× üzerinde`
+          : l === 'en'
+            ? `${x.ratioP95.toFixed(2)}× above ref P95`
+            : `Referans P95 değerinin ${x.ratioP95.toFixed(2)}× üzerinde`;
       } else if (x.elevReason === 'med') {
-        stateLabel = l === 'en' ? `${x.ratioMed.toFixed(2)}× above ref median` : `Referans medyanının ${x.ratioMed.toFixed(2)}× üzerinde`;
+        stateLabel = isPulseComp
+          ? l === 'en'
+            ? `${x.ratioMed.toFixed(2)}× above ref plateau median`
+            : `Referans plato medyanının ${x.ratioMed.toFixed(2)}× üzerinde`
+          : l === 'en'
+            ? `${x.ratioMed.toFixed(2)}× above ref median`
+            : `Referans medyanının ${x.ratioMed.toFixed(2)}× üzerinde`;
       }
       return { ...x, stateLabel };
     });
@@ -750,6 +804,7 @@ export function formatLayerEvalTexts(layerEvalMeta, referenceProfile, productCon
     layerB = {
       hasReference: true,
       profileName: referenceProfile.name,
+      profileKind: layerBMeta.profileKind || 'analog',
       status: anyElevated ? 'elevated_vs_reference' : 'within_reference',
       label: anyElevated
         ? l === 'en'
@@ -759,15 +814,20 @@ export function formatLayerEvalTexts(layerEvalMeta, referenceProfile, productCon
           ? `Matches reference (${referenceProfile.name})`
           : `Referans profiliyle uyumlu (${referenceProfile.name})`,
       detail: comps
-        .map(
-          x =>
-            `${x.channelName}: med ${x.currentMedMv.toFixed(0)} vs ref ${x.refMedMv.toFixed(0)} mV (${x.stateLabel})` +
+        .map(x => {
+          const core =
+            x.profileKind === 'pulse'
+              ? `${x.channelName}: ${(x.currentAmpV || 0).toFixed(1)} V · ${l === 'en' ? 'plateau' : 'plato'} ${x.currentP95Mv.toFixed(0)} vs ref ${x.refP95Mv.toFixed(0)} mV (${x.stateLabel})`
+              : `${x.channelName}: med ${x.currentMedMv.toFixed(0)} vs ref ${x.refMedMv.toFixed(0)} mV (${x.stateLabel})`;
+          return (
+            core +
             (x.scaleMismatch
               ? l === 'en'
                 ? ` [Note: different step ${x.currentStepMv} vs ${x.refStepMv} mV]`
                 : ` [Not: farklı adım ${x.currentStepMv} vs ${x.refStepMv} mV]`
               : '')
-        )
+          );
+        })
         .join(' · '),
       comparisons: comps
     };
@@ -972,6 +1032,8 @@ export const UI_I18N = Object.freeze({
     roleCh1Label: 'CH1 Rolü',
     roleCh2Label: 'CH2 Rolü',
     grpRefLegend: '3. Sağlam Referans Profilleri (Katman B)',
+    refKindAnalogTab: 'Analog / Cetvel (Strok Grupları)',
+    refKindPulseTab: 'Kare Dalga / Enkoder',
     refProfNameLabel: 'Referans Adı',
     refProfStrokeLabel: 'Strok (mm · Zorunlu) *',
     createRefBtn: '➕ Aktif Kaydı Kaydet',
@@ -1251,6 +1313,8 @@ export const UI_I18N = Object.freeze({
     roleCh1Label: 'CH1 Role',
     roleCh2Label: 'CH2 Role',
     grpRefLegend: '3. Healthy Reference Profiles (Layer B)',
+    refKindAnalogTab: 'Analog / Position (Stroke Groups)',
+    refKindPulseTab: 'Square Wave / Encoder',
     refProfNameLabel: 'Reference Name',
     refProfStrokeLabel: 'Stroke (mm · Required) *',
     createRefBtn: '➕ Save Active Recording',

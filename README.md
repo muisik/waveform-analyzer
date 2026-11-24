@@ -73,6 +73,7 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
      - **Option A — Zero-Driver LAN SCPI (Benchtop Scopes):** Modern Rigol / Siglent / Keysight / Tektronix / LAN-capable UNI-T scopes support raw TCP Socket SCPI (`port 5555/5025`) natively via built-in `.NET TcpClient` — enabling 1-click binary waveform pull (`:WAV:FORM BYTE/WORD`, `:WAV:DATA?`) over lab Ethernet without USB flash drives or extra Windows drivers. (Still block-mode / deep-memory capture rather than infinite gapless streaming.)
      - **Option B — True Gap-Free Continuous USB Streaming (PicoScope / USB-Ethernet DAQ):** Dedicated PC-streaming instruments (e.g. **PicoScope `ps2000a/3000a/4000a/5000a` SDK**, **Digilent WaveForms**, or **LabJack T4/T7 / NI-DAQmx**) stream ADC samples continuously into PC RAM without inter-frame dead time — removing the `.REC` frame-gap limitation and enabling continuous full-stroke sweeps and exact mechanical encoder PPR/revolution verification. (Requires an optional vendor driver/DLL loaded dynamically on test stations.)
      - **Option C — Zero-Driver Watch Folder:** Optional `FileSystemWatcher` in `Launcher.cs` to auto-open new `.REC`/`.CSV` exports saved by vendor PC sync utilities.
+     - **Automatic Lossless Recording During Live Stream:** Any live-streaming session will automatically record incoming raw samples + calibration metadata to local disk in real time so every bench test is archived for offline replay and traceable PDF reporting.
 
 ## Quick Start & Build
 

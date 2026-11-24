@@ -319,4 +319,5 @@ Aşağıdaki iki tam teknik rapor, kurgusal **Meridyen Sensör & Test Lab** mark
    - **Sürücüsüz LAN SCPI (Masaüstü Osiloskoplar):** Ethernet destekli Rigol / Siglent / Keysight / Tektronix / yeni UNI-T osiloskoplardan harici sürücü kurmadan saf TCP soket üzerinden tek tıkla ikili dalga formu çekme.
    - **Kesintisiz USB Akış Cihazları (PicoScope / USB-Ethernet DAQ):** PicoScope SDK, LabJack veya endüstriyel DAQ kartları üzerinden PC belleğine kareler arası kör süre olmadan kesintisiz veri akışı sağlayarak hem tam strok süpürmelerini hem de gerçek mekanik enkoder PPR/tur sayımını doğrulama (test bilgisayarında opsiyonel cihaz sürücüsü ile).
    - **Klasör İzleme (Watch Folder):** Osiloskop PC yazılımlarının otomatik kaydettiği `.REC`/`.CSV` dosyalarını anında açma.
+   - **Canlı Yayın Sırasında Otomatik Ham Kayıt:** Bağlı cihazdan canlı akış alınırken ham dalga formu ve kalibrasyon bilgileri yerel diske kayıpsız olarak otomatik kaydedilecek; böylece her test oturumu sonradan tekrar açılabilir ve PDF raporuna izlenebilir kanıt olarak aktarılabilir.
 

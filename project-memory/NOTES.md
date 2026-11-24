@@ -202,8 +202,23 @@ Resolved on 2026-11-19 by replacing raw capture fixtures with deterministic synt
 ## TASK-0020 — Add per-finding photo attachment with preset aspect-ratio crop/zoom editor & JPEG compression for A4 PDF reports
 - Status: completed
 - Related: DEC-0007, REQ-0002, REQ-0006
-- Last updated: 2026-11-23
+- Last updated: 2026-11-24
 - History: project-memory/HISTORY.md#task-0020--add-per-finding-photo-attachment-with-preset-aspect-ratio-cropzoom-editor--jpeg-compression-for-a4-pdf-reports
+
+## TASK-0021 — Explore direct PC-streaming oscilloscope and DAQ live acquisition adapter
+- Status: proposed
+- Related: DEC-0001, REQ-0001, REQ-0002
+- Last updated: 2026-11-24
+
+### Feasibility Research & Architecture Notes (2026-11-24)
+- User-directed future roadmap exploration: evaluate connecting oscilloscopes or PC-streaming instruments directly to `Waveform Analyzer` instead of transferring files manually via USB flash drives.
+- Architectural compatibility: Our WinForms + WebView2 host (`scripts/Launcher.cs`) already bridges binary payloads to the JS engine via `PostWebMessageAsJson` with zero local HTTP server (`DEC-0001`), so live/direct capture adapters can emit the exact canonical recording structure expected by `createRecordingSession()` while preserving 100% offline operation.
+- Evaluated instrument classes and tradeoffs:
+  1. **LAN SCPI over Raw TCP Socket (Zero extra Windows drivers):** Benchtop scopes with Ethernet (Rigol, Siglent, Keysight, Tektronix, LAN-capable UNI-T UPO) accept SCPI binary waveform commands (`:STOP`, `:WAV:FORM BYTE/WORD`, `:WAV:PRE?`, `:WAV:DATA?`) over native `.NET System.Net.Sockets.TcpClient` (ports 5555/5025). Preserves single-EXE zero-install simplicity; note that benchtop scopes still operate in block-mode (trigger → deep memory → binary transfer), not infinite gapless streaming.
+  2. **USB SCPI / USBTMC (Budget USB-only bench scopes like UNI-T UTD2152 / Hantek DSO2000):** Requires Windows VISA runtime (`NI-VISA` / `Ivi.Visa`) or WinUSB/USBTMC framing; firmware SCPI dialects and memory-depth transfer speeds vary per model and must be validated against hardware.
+  3. **True Gap-Free Continuous USB Streaming (PicoScope `ps2000a/3000a/4000a/5000a` SDK, Digilent WaveForms, or USB/Ethernet DAQ such as LabJack T4/T7 / NI-DAQmx):** Streams ADC samples continuously into PC RAM via native callback (`RunStreaming`) with zero inter-frame hardware dead time — solving `.REC` frame-gap limitations and enabling continuous full-stroke sweeps and exact mechanical encoder PPR/revolution verification. Requires optional dynamically loaded vendor DLLs so offline file-only users keep zero-install behavior.
+  4. **Zero-Driver Watch Folder (`FileSystemWatcher`):** Lightweight bridge watching an export folder used by vendor PC software to auto-load newly saved `.REC`/`.CSV` files.
+- Invariant for future implementation: Any live/streaming intake must explicitly label whether timestamps/samples are verified gap-free continuous (`continuous: true`) versus block-triggered segmented captures (`continuous: false`) and never blur the two.
 
 ## TASK-0011 — Refine Report Builder, configurable Brand/Header settings, Auto-Fill, and selectable vector A4 PDF
 - Status: completed

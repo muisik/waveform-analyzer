@@ -7,8 +7,19 @@ Zero-dependency, 100% offline dual-channel oscilloscope waveform viewer, adaptiv
 - **Tested & Verified:**
   - **UNI-T `.REC`** binary multi-frame recordings (verified on UNI-T UTD2152S-E 4,208,032-byte layout — raw uint8 ADC codes, uint64 timestamps, per-frame `V/div` & offset, `validFrameCount` stale-slot protection).
   - **`.CSV`** physical-unit (`V` / `mV`) oscilloscope exports (cross-checked within `≤ 1e-9 V`).
-- **Not Yet Tested — Next Phase:**
-  - **Hantek oscilloscopes** (e.g. Hantek DSO4072C / DSO4000 series) have **NOT been tested yet**. Capturing real Hantek samples, verifying headers/scaling, and adding a dedicated Hantek parser module is the next scheduled development phase (`TASK-0014`).
+- **Not Yet Tested — Current File Format Constraint:**
+  - **Hantek oscilloscopes** (e.g. Hantek DSO4072C / DSO4000 series) have **NOT been tested yet**. Capturing real Hantek samples, verifying headers/scaling, and adding a dedicated Hantek parser module is our sole remaining near-term format constraint (`TASK-0014`).
+
+## Illustrated User Guide & Sample Reports (`docs/user-guide/`)
+
+A complete Turkish illustrated product brochure, screen-by-screen walkthrough, and two real generated example A4 PDF technical reports (built under the fictional showcase brand **Meridyen Sensör & Test Lab**) are included in [`docs/user-guide/`](docs/user-guide/) (never embedded into HTML/EXE builds):
+
+- **Single-File Illustrated Brochure & Manual PDF (12 pages):** [`docs/user-guide/Meridyen_Waveform_Analyzer_Kullanim_ve_Tanitim_Kilavuzu_TR.pdf`](docs/user-guide/Meridyen_Waveform_Analyzer_Kullanim_ve_Tanitim_Kilavuzu_TR.pdf)
+- **Illustrated Markdown Guide (TR):** [`docs/user-guide/KULLANIM_VE_TANITIM_KILAVUZU_TR.md`](docs/user-guide/KULLANIM_VE_TANITIM_KILAVUZU_TR.md)
+- **Example Generated A4 PDF Reports:**
+  - Analog 400 mm Linear Potentiometer (with 301–500 mm Group Average reference + `16:9` & `4:3` cropped photos): [`MRD-L400-2026-0412_Analog_Cetvel_Teknik_Rapor_TR.pdf`](docs/user-guide/ornek-raporlar/MRD-L400-2026-0412_Analog_Cetvel_Teknik_Rapor_TR.pdf)
+  - 24 V HTL Quadrature Pulse Encoder (missing pulse, edge glitch + `1:1` cropped optical disk photo): [`MRD-ENC24-2026-0891_Enkoder_Teknik_Rapor_TR.pdf`](docs/user-guide/ornek-raporlar/MRD-ENC24-2026-0891_Enkoder_Teknik_Rapor_TR.pdf)
+- **Oscilloscope Measurement Setup Guides:** [`docs/OSCILLOSCOPE_TEST_GUIDE_TR.md`](docs/OSCILLOSCOPE_TEST_GUIDE_TR.md) | [`docs/OSCILLOSCOPE_TEST_GUIDE_EN.md`](docs/OSCILLOSCOPE_TEST_GUIDE_EN.md)
 
 ## Ready-to-Try Synthetic Samples (`samples/`)
 
@@ -51,7 +62,17 @@ The [`samples/`](samples/) directory contains **12 ready-to-open synthetic `.REC
 - **No automated QA Pass/Fail verdicts:** Flagged anomalies are prioritized engineering review candidates — never automated warranty or production pass/fail decisions (report assessment always starts at `Not evaluated` / `Değerlendirme yapılmadı`).
 - **Not a mechanical linearity machine & no cross-role `mm` fabrication:** Equivalent `mm` fluctuation is an approximate linear voltage scaling on Position / Motion Output only — never absolute mechanical linearity and never computed from DC / Noise Monitor or Pulse Encoder channels. Unmeasured stroke spans stay gray and are never assumed healthy.
 - **No true frequency (Hz) or velocity (mm/s) across `.REC` frame gaps:** Nominal axis spans (`0.5 s/frame`) represent frame sequence rather than verified continuous physical acquisition time.
-- **Unverified oscilloscope families & live USB acquisition:** Does not connect directly to oscilloscopes over USB; **Hantek (DSO4072C / DSO4000)** captures remain unverified pending real sample files (`TASK-0014`).
+- **Unverified oscilloscope families & live device streaming:** Currently operates strictly on exported `.REC`/`.CSV` files without direct USB/LAN oscilloscope control; **Hantek (DSO4072C / DSO4000)** captures remain unverified pending real sample files (`TASK-0014`).
+
+## Roadmap / Next Steps
+
+1. **Hantek Oscilloscope File Support (`TASK-0014` — Immediate Next Release):**
+   - Currently our sole near-term format constraint. Once real Hantek capture files arrive, headers, voltage/time scaling, and dual-channel simultaneity will be verified and integrated as a dedicated parser under `src/io/` with strict regression tests.
+2. **Direct PC-Streaming Oscilloscope & DAQ Integration (`TASK-0021` — Future Exploration):**
+   - Technically feasible directly inside the existing offline C# WinForms + WebView2 host (`scripts/Launcher.cs`) via `PostWebMessageAsJson` (zero cloud, zero local HTTP server), feeding the exact same `createRecordingSession()` analysis engine:
+     - **Option A — Zero-Driver LAN SCPI (Benchtop Scopes):** Modern Rigol / Siglent / Keysight / Tektronix / LAN-capable UNI-T scopes support raw TCP Socket SCPI (`port 5555/5025`) natively via built-in `.NET TcpClient` — enabling 1-click binary waveform pull (`:WAV:FORM BYTE/WORD`, `:WAV:DATA?`) over lab Ethernet without USB flash drives or extra Windows drivers. (Still block-mode / deep-memory capture rather than infinite gapless streaming.)
+     - **Option B — True Gap-Free Continuous USB Streaming (PicoScope / USB-Ethernet DAQ):** Dedicated PC-streaming instruments (e.g. **PicoScope `ps2000a/3000a/4000a/5000a` SDK**, **Digilent WaveForms**, or **LabJack T4/T7 / NI-DAQmx**) stream ADC samples continuously into PC RAM without inter-frame dead time — removing the `.REC` frame-gap limitation and enabling continuous full-stroke sweeps and exact mechanical encoder PPR/revolution verification. (Requires an optional vendor driver/DLL loaded dynamically on test stations.)
+     - **Option C — Zero-Driver Watch Folder:** Optional `FileSystemWatcher` in `Launcher.cs` to auto-open new `.REC`/`.CSV` exports saved by vendor PC sync utilities.
 
 ## Quick Start & Build
 

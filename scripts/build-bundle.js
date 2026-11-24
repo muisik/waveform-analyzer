@@ -22,7 +22,7 @@ const rootDir = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const noFixtures = args.includes('--no-fixtures') || args.includes('--prod');
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const appVersion = pkg.version || '1.1.0';
+const appVersion = pkg.version || '1.2.0';
 
 const distDir = path.join(rootDir, 'dist');
 const htmlOutDir = noFixtures ? path.join(distDir, 'prod') : distDir;

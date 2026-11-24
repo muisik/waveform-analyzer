@@ -52,7 +52,7 @@ export const MANUAL_SECTIONS = [
     title: { tr: '2. Program Kullanım Talimatları', en: '2. Program Usage Guide' },
     blocks: {
       tr: [
-        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v1.1.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir. Üst çubuk sağındaki dil menüsü arayüzü, analiz metinlerini, raporları, dışa aktarmaları ve kılavuzu birlikte günceller (oturum tercihinde saklanır).' },
+        { type: 'callout', tone: 'info', text: 'Bu bölümdeki tüm buton, sekme ve kısayollar mevcut v1.2.0 sürümünde doğrudan çalışan gerçek işlevlerle birebir eşleştirilmiştir. Üst çubuk sağındaki dil menüsü arayüzü, analiz metinlerini, raporları, dışa aktarmaları ve kılavuzu birlikte günceller (oturum tercihinde saklanır).' },
         {
           type: 'list',
           items: [
@@ -94,7 +94,7 @@ export const MANUAL_SECTIONS = [
         }
       ],
       en: [
-        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v1.1.0. Switching the global topbar language menu updates the full UI, plots, findings, reports, and manual together while keeping your active viewport.' },
+        { type: 'callout', tone: 'info', text: 'Every control, tab, mouse gesture, and shortcut below corresponds directly to active implemented behavior in v1.2.0. Switching the global topbar language menu updates the full UI, plots, findings, reports, and manual together while keeping your active viewport.' },
         {
           type: 'list',
           items: [

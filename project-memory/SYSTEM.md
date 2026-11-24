@@ -1,6 +1,6 @@
 # System
 
-Current implemented state of Waveform Analyzer (`v1.1.0`, single-branch generic `main`). Updated solely from repository code, build configuration, tests, and verified documentation.
+Current implemented state of Waveform Analyzer (`v1.2.0`, single-branch generic `main`). Updated solely from repository code, build configuration, tests, and verified documentation.
 
 ## Purpose and Scope
 
@@ -26,6 +26,7 @@ Current implemented state of Waveform Analyzer (`v1.1.0`, single-branch generic 
 - **`src/ui/`**: `template.html`, `styles.css`, `viewer.js`, `manual-viewer.js` (single-window 3-tab Plotly v3.3.1 application with Settings [Roles, Reference Library, Adaptive Brand & Header Theme], Help Manual, Auto-Fill Report Builder, and `@media print` `#printReportRoot`).
 - **`third_party/plotly/`**: Bundled MIT-licensed `plotly-3.3.1.min.js` and `LICENSE.txt`.
 - **`docs/manual/`**: `sections.js`, `oscilloscopes.js`, `compiler.js` (single-source bilingual documentation compiled into embedded offline help and synced `docs/OSCILLOSCOPE_TEST_GUIDE_*.md`).
+- **`docs/user-guide/`**: Illustrated Turkish usage guide & product showcase (`KULLANIM_VE_TANITIM_KILAVUZU_TR.md`, 12-page printable A4 brochure `Meridyen_Waveform_Analyzer_Kullanim_ve_Tanitim_Kilavuzu_TR.pdf`, 15 screenshots in `assets/`, and 2 real generated example A4 PDF reports in `ornek-raporlar/`) under the fictional showcase brand `Meridyen Sensör & Test Lab`; excluded from HTML/EXE bundles.
 - **`scripts/`**: `build-bundle.js` (standalone HTML + single-file WinForms/WebView2 EXE packager with `--no-fixtures` mode), `Launcher.cs` (C# desktop host with `CoreWebView2.PrintToPdfAsync`), `generate-sample-fixtures.mjs` (deterministic test fixture generator for `fixtures/`), `generate-demo-samples.mjs` (generator for GitHub-only `samples/` 12-file showcase, never embedded in builds), `verify.mjs` (canonical cross-platform verification runner), ContextRail validators & coordination scripts.
 - **`samples/`**: 12 GitHub-only synthetic `.REC` recordings (10 analog across all 4 stroke brackets `0–300`, `301–500`, `501–1250`, `1251+ mm` + 2 digital 5 V / 24 V A/B pulse encoder recordings) plus `samples/README.md`; excluded from HTML/EXE bundles.
 - **`tests/` & `verify_fixtures.py`**: `run-tests.js` (36 unit, synthetic, pulse, signal-mode, dual-category reference library, photo crop geometry, adaptive theme, report stability, regression, and 3.2M-sample benchmark suites), `smoke-test.py` (headless Edge browser, Brand-first Settings, offline color picker, empty-recording report alert, Adaptive Theme, Analog/Encoder signal mode & horizontal-strip navigation, dual-category Reference Library, per-finding photo crop/compress & Vector-PDF, and `--no-fixtures` prod E2E), `verify-desktop.py` (isolated single-EXE WebView2 + `PrintToPdfAsync` smoke), `verify_fixtures.py` (SHA-256 & 3,200-sample CSV parity check).

@@ -19,8 +19,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyDescription("Offline Oscilloscope Waveform & Adaptive Stability Analyzer (WebView2 Desktop)")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyProduct("Waveform Analyzer")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace WaveformAnalyzer
 {
